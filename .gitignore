@@ -1,0 +1,32 @@
+.DS_Store
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Financial exports and local workbooks
+*.pdf
+*.csv
+!data/samples/
+data/samples/*.csv
+!data/samples/mpesa_sample.csv
+*.tsv
+*.xls
+*.xlsx
+*.xlsm
+*.xlsb
+
+# Private source files are kept locally in these folders.
+!data/
+data/statements/
+data/workbooks/
+
+# Local screenshots
+Screenshot*.png
+assets/screenshots/
+
+# Superseded, unexecuted documentation notebook
+docs/README.ipynb
