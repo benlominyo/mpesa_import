@@ -39,6 +39,7 @@ class WorkbookSnapshot:
 
     path: str
     fingerprint_sha256: str
+    month_sheets: tuple[str, ...] = ()
     transactions: tuple[LedgerTransaction, ...] = ()
     category_choices: tuple[str, ...] = ()
     formula_managed_cells: tuple[str, ...] = ()
@@ -81,3 +82,55 @@ class StatementParseResult:
     accepted_transactions: tuple[ParsedTransaction, ...] = ()
     excluded_status_counts: Mapping[str, int] = field(default_factory=dict)
     issues: tuple[ValidationIssue, ...] = ()
+
+
+@dataclass(frozen=True)
+class LedgerEdit:
+    """A transaction edit restricted to the source sheet and source row."""
+
+    source_sheet: str
+    source_row: int
+    changes: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class RowProposal:
+    """One proposed ledger row change with source traceability."""
+
+    destination_sheet: str
+    destination_row: int
+    before: Mapping[str, object] = field(default_factory=dict)
+    after: Mapping[str, object] = field(default_factory=dict)
+    category_rationale: str = ""
+    duplicate_candidate: bool = False
+    approved: bool | None = None
+
+
+@dataclass(frozen=True)
+class DuplicateCandidate:
+    """Evidence for a possible duplicate transaction."""
+
+    receipt_number: str | None
+    evidence: str
+    proposal_index: int
+    decision: str | None = None
+
+
+@dataclass(frozen=True)
+class ChangePreview:
+    """A read-only preview that can become applicable only after review."""
+
+    source_fingerprint: str
+    row_proposals: tuple[RowProposal, ...] = ()
+    duplicate_candidates: tuple[DuplicateCandidate, ...] = ()
+    issues: tuple[ValidationIssue, ...] = ()
+
+
+@dataclass(frozen=True)
+class ApplyResult:
+    """Result of a guarded workbook write attempt."""
+
+    success: bool
+    message: str
+    issues: tuple[ValidationIssue, ...] = ()
+    backup_path: str | None = None

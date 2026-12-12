@@ -1,0 +1,346 @@
+"""Compose previews and guarded apply operations for ledger workbooks."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+from datetime import date, datetime
+from pathlib import Path
+from typing import Iterable, Mapping, Sequence
+
+from openpyxl import load_workbook
+from openpyxl.cell import MergedCell
+
+from .categories import CategoryRule, suggest_category
+from .models import (
+    ApplyResult,
+    ChangePreview,
+    DuplicateCandidate,
+    LedgerEdit,
+    RowProposal,
+    ValidationIssue,
+)
+from .statement import parse_statement
+from .workbook import is_workbook_locked, read_snapshot, workbook_fingerprint, writer_lock
+
+
+def _issue(code: str, message: str, sheet: str | None = None, coordinate: str | None = None) -> ValidationIssue:
+    return ValidationIssue(code=code, message=message, sheet=sheet, coordinate=coordinate)
+
+
+def preview_edits(workbook_path: Path, edits: Sequence[LedgerEdit]) -> ChangePreview:
+    """Build an edit preview without changing the workbook."""
+    workbook_path = Path(workbook_path)
+    snapshot = read_snapshot(workbook_path)
+    issues: list[ValidationIssue] = list(snapshot.issues)
+    proposals: list[RowProposal] = []
+
+    if workbook_path.suffix.lower() == ".xlsm":
+        issues.append(_issue("unsupported_feature", "Macro-enabled workbooks are not supported for writes"))
+
+    for edit in edits:
+        if edit.source_sheet not in [t.source_sheet for t in snapshot.transactions]:
+            issues.append(_issue("source_row_not_found", f"Source row was not found: {edit.source_sheet}!{edit.source_row}", sheet=edit.source_sheet, coordinate=f"{edit.source_sheet}!{edit.source_row}"))
+            continue
+
+        transaction = next((t for t in snapshot.transactions if t.source_sheet == edit.source_sheet and t.source_row == edit.source_row), None)
+        if transaction is None:
+            continue
+        if edit.source_sheet and f"{edit.source_sheet}!G{edit.source_row}" in snapshot.formula_managed_cells:
+            issues.append(_issue("formula_managed_edit", "Formula-managed Balance cells cannot be edited", sheet=edit.source_sheet, coordinate=f"{edit.source_sheet}!G{edit.source_row}"))
+
+        before = {
+            "Month": transaction.month,
+            "Date": transaction.date,
+            "Description": transaction.description,
+            "Category": transaction.category,
+            "Income": transaction.income,
+            "Expenses": transaction.expenses,
+            "Balance": transaction.balance,
+        }
+        after = dict(before)
+        allowed = {"Date", "Description", "Category", "Income", "Expenses"}
+        for field, value in edit.changes.items():
+            if field not in allowed:
+                issues.append(_issue("readonly_field_edit", f"Field cannot be edited: {field}", sheet=edit.source_sheet, coordinate=f"{edit.source_sheet}!{edit.source_row}"))
+                continue
+            if field == "Category" and value not in snapshot.category_choices:
+                issues.append(_issue("invalid_category", f"Category is absent from workbook vocabulary: {value}", sheet=edit.source_sheet))
+            after[field] = value
+
+        proposals.append(RowProposal(
+            destination_sheet=edit.source_sheet,
+            destination_row=edit.source_row,
+            before=before,
+            after=after,
+        ))
+
+    if not edits:
+        issues.append(_issue("no_changes", "The preview contains no ledger changes"))
+
+    return ChangePreview(
+        source_fingerprint=snapshot.fingerprint_sha256,
+        row_proposals=tuple(proposals),
+        issues=tuple(issues),
+    )
+
+
+def preview_import(
+    source_pdf: Path,
+    workbook_path: Path,
+    rules: Sequence[CategoryRule] = (),
+) -> ChangePreview:
+    """Build a review-only import preview for one explicitly selected PDF."""
+    source_pdf = Path(source_pdf)
+    workbook_path = Path(workbook_path)
+    snapshot = read_snapshot(workbook_path)
+    issues: list[ValidationIssue] = list(snapshot.issues)
+
+    if workbook_path.suffix.lower() == ".xlsm":
+        issues.append(_issue("unsupported_feature", "Macro-enabled workbooks are not supported for writes"))
+
+    parsed = parse_statement(source_pdf)
+    issues.extend(parsed.issues)
+
+    proposals: list[RowProposal] = []
+    duplicates: list[DuplicateCandidate] = []
+
+    if not snapshot.fingerprint_sha256:
+        issues.append(_issue("missing_workbook", f"Workbook not found: {workbook_path}"))
+
+    for transaction in parsed.accepted_transactions:
+        timestamp = transaction.timestamp
+        month = timestamp.strftime("%B")
+        if month not in snapshot.category_choices and month not in snapshot.category_choices:
+            pass
+
+        if month not in snapshot.month_sheets:
+            issues.append(_issue(
+                "missing_month_sheet",
+                f"Import requires an existing month sheet: {month}",
+                sheet=month,
+            ))
+
+        suggestion = suggest_category(
+            transaction.description,
+            rules,
+            snapshot.category_choices,
+        )
+        if suggestion.category is None:
+            issues.append(_issue(
+                "category_review_required",
+                f"Category requires manual review: {transaction.description}",
+            ))
+
+        income = abs(transaction.paid_in) if transaction.paid_in is not None else None
+        expenses = abs(transaction.withdrawn) if transaction.withdrawn is not None else None
+
+        duplicate_evidence: list[str] = []
+        for existing in snapshot.transactions:
+            existing_date = existing.date
+            if isinstance(existing_date, datetime):
+                date_text = existing_date.strftime("%Y-%m-%d")
+            elif isinstance(existing_date, date):
+                date_text = existing_date.isoformat()
+            else:
+                date_text = str(existing_date or "")
+
+            if date_text == timestamp.strftime("%Y-%m-%d"):
+                duplicate_evidence.append("date")
+            if existing.description.casefold() == transaction.description.casefold():
+                duplicate_evidence.append("description")
+            if existing.income is not None and income is not None and abs(existing.income - income) < 0.005:
+                duplicate_evidence.append("income")
+            if existing.expenses is not None and expenses is not None and abs(existing.expenses - expenses) < 0.005:
+                duplicate_evidence.append("expense")
+
+        proposal_index = len(proposals)
+        is_duplicate = bool(duplicate_evidence)
+        if is_duplicate:
+            issues.append(_issue(
+                "duplicate_review_required",
+                f"Duplicate candidate requires an import/skip decision (evidence: {', '.join(dict.fromkeys(duplicate_evidence))})",
+            ))
+
+        proposals.append(RowProposal(
+            destination_sheet=month,
+            destination_row=0,
+            before={},
+            after={
+                "Month": month,
+                "Date": timestamp,
+                "Description": transaction.description,
+                "Category": suggestion.category,
+                "Income": income,
+                "Expenses": expenses,
+                "Balance": transaction.balance,
+                "Receipt No": transaction.receipt_number,
+            },
+            category_rationale=suggestion.reason,
+            duplicate_candidate=is_duplicate,
+        ))
+        if is_duplicate:
+            duplicates.append(DuplicateCandidate(
+                receipt_number=transaction.receipt_number,
+                evidence=", ".join(dict.fromkeys(duplicate_evidence)),
+                proposal_index=proposal_index,
+            ))
+
+    if parsed.accepted_transactions:
+        pass
+
+    return ChangePreview(
+        source_fingerprint=snapshot.fingerprint_sha256,
+        row_proposals=tuple(proposals),
+        duplicate_candidates=tuple(duplicates),
+        issues=tuple(issues),
+    )
+
+
+def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: bool) -> ApplyResult:
+    """The only workbook-writing entry point for CLI and R workflows."""
+    workbook_path = Path(workbook_path)
+
+    if not confirmed:
+        return ApplyResult(False, "Preview requires explicit confirmation", (
+            _issue("confirmation_required", "The user must confirm the preview before apply"),
+        ))
+
+    if workbook_path.exists() and workbook_fingerprint(workbook_path) != preview.source_fingerprint:
+        issue = _issue("stale_fingerprint", "Workbook changed after preview")
+        return ApplyResult(False, "Stale workbook preview", (issue,))
+
+    unresolved_duplicates = [candidate for candidate in preview.duplicate_candidates if candidate.decision not in {"import", "skip"}]
+    if unresolved_duplicates:
+        issue = _issue("duplicate_review_required", "Every duplicate candidate requires an import or skip decision")
+        return ApplyResult(False, "Duplicate decisions are required", (issue,))
+
+    blocking_codes = {
+        "missing_workbook", "unreadable_workbook", "unknown_ledger_schema",
+        "unsupported_feature", "no_changes", "missing_month_sheet",
+        "category_review_required", "invalid_category", "readonly_field_edit",
+        "formula_managed_edit", "source_row_not_found", "duplicate_review_required",
+        "malformed_transaction", "statement_header_missing", "missing_amount",
+        "password_required", "incorrect_password", "malformed_pdf", "unsupported_file",
+    }
+    blocking = [issue for issue in preview.issues if issue.code in blocking_codes or issue.severity == "error"]
+    if blocking:
+        return ApplyResult(False, "Preview is blocked by unresolved issues", tuple(blocking))
+
+    if not workbook_path.exists():
+        issue = _issue("missing_workbook", f"Workbook not found: {workbook_path}")
+        return ApplyResult(False, "Workbook is missing", (issue,))
+
+    if workbook_fingerprint(workbook_path) != preview.source_fingerprint:
+        issue = _issue("stale_fingerprint", "Workbook changed after preview")
+        return ApplyResult(False, "Stale workbook preview", (issue,))
+
+    if is_workbook_locked(workbook_path):
+        issue = _issue("workbook_locked", "Workbook is open or held by another writer")
+        return ApplyResult(False, "Workbook is locked", (issue,))
+
+    if workbook_path.suffix.lower() == ".xlsm":
+        issue = _issue("unsupported_feature", "Macro-enabled workbooks are not supported")
+        return ApplyResult(False, "Unsupported workbook feature", (issue,))
+
+    backup_dir = workbook_path.parent / "backups" / workbook_path.stem
+    backup_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with writer_lock(workbook_path):
+            if workbook_fingerprint(workbook_path) != preview.source_fingerprint:
+                return ApplyResult(False, "Workbook changed during apply", (
+                    _issue("stale_fingerprint", "Workbook changed after preview"),
+                ))
+
+            timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            backup_path = backup_dir / f"{workbook_path.stem}-{timestamp}.xlsx"
+            shutil.copy2(workbook_path, backup_path)
+
+            temp_handle = tempfile.NamedTemporaryFile(
+                prefix=".finance-preview-",
+                suffix=".xlsx",
+                dir=workbook_path.parent,
+                delete=False,
+            )
+            temp_path = Path(temp_handle.name)
+            temp_handle.close()
+
+            workbook = load_workbook(workbook_path, data_only=False)
+            try:
+                for proposal in preview.row_proposals:
+                    sheet = workbook[proposal.destination_sheet]
+                    if proposal.destination_row:
+                        target_row = proposal.destination_row
+                    else:
+                        header_row = 1
+                        for row in range(1, sheet.max_row + 1):
+                            if all(str(sheet.cell(row, column).value).strip().lower() == str(name).lower()
+                                   for column, name in zip(range(1, 8), ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance"))
+                                   if sheet.cell(row, column).value is not None):
+                                header_row = row
+                                break
+                        target_row = header_row + 1
+                        for candidate_row in range(header_row + 1, sheet.max_row + 1):
+                            if not any(sheet.cell(candidate_row, column).value is not None for column in range(1, 8)):
+                                target_row = candidate_row
+                                break
+                        else:
+                            target_row = sheet.max_row + 1
+
+                    for column, name in enumerate(("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance"), start=1):
+                        if name in proposal.after:
+                            value = proposal.after[name]
+                            cell = sheet.cell(target_row, column)
+                            if not isinstance(cell, MergedCell) and (value is None or isinstance(value, (bool, int, float, str, date, datetime))):
+                                cell.value = value
+
+                    if not proposal.destination_row:
+                        balance_cell = sheet.cell(target_row, 7)
+                        if not isinstance(balance_cell, MergedCell):
+                            balance_cell.value = f"=SUM($E$4:E{target_row})-SUM($F$4:F{target_row})"
+
+                        for table in sheet.tables.values():
+                            ref = table.ref
+                            if ":" in ref:
+                                start, end = ref.split(":", 1)
+                                end_row = int("".join(filter(str.isdigit, end)))
+                                if target_row > end_row:
+                                    table.ref = f"{start}:{end[0]}{target_row}" if end[0].isalpha() else f"{start}:G{target_row}"
+
+                workbook.save(temp_path)
+            finally:
+                workbook.close()
+
+            post_schema = read_snapshot(temp_path)
+            if post_schema.issues:
+                temp_path.unlink(missing_ok=True)
+                return ApplyResult(False, "Temporary workbook failed validation", tuple(post_schema.issues), str(backup_path))
+
+            os_replace = getattr(__import__("os"), "replace")
+            os_replace(temp_path, workbook_path)
+
+            log_dir = workbook_path.parent.parent / "local-data"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_path = log_dir / "import-log.jsonl"
+            record = {
+                "timestamp": datetime.now().isoformat(timespec="seconds"),
+                "source_basename": source_pdf_name(preview),
+                "row_count": len(preview.row_proposals),
+                "duplicate_count": len(preview.duplicate_candidates),
+                "result": "success",
+            }
+            with log_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, sort_keys=True) + "\n")
+
+            return ApplyResult(True, "Workbook updated successfully", backup_path=str(backup_path))
+    except Exception as exc:
+        return ApplyResult(False, f"Write failed safely: {exc}", (
+            _issue("write_failed", f"Original workbook was retained. Backup location: {backup_dir}"),
+        ), str(backup_dir) if backup_dir.exists() else None)
+
+
+def source_pdf_name(preview: ChangePreview) -> str:
+    """Return a privacy-safe placeholder for audit metadata."""
+    return "selected-pdf"

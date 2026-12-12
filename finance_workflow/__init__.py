@@ -2,26 +2,42 @@
 
 from .categories import CategoryRule, CategorySuggestion, suggest_category
 from .models import (
+    ApplyResult,
+    ChangePreview,
+    DuplicateCandidate,
+    LedgerEdit,
     LedgerTransaction,
     ParsedTransaction,
+    RowProposal,
     StatementParseResult,
     ValidationIssue,
     WorkbookSchema,
     WorkbookSnapshot,
 )
+from .operations import apply_preview, preview_edits, preview_import
 from .schema import inspect_schema
 from .statement import parse_statement
+from .workbook import read_snapshot
 
 __all__ = [
+    "ApplyResult",
     "CategoryRule",
     "CategorySuggestion",
+    "ChangePreview",
+    "DuplicateCandidate",
+    "LedgerEdit",
     "LedgerTransaction",
     "ParsedTransaction",
+    "RowProposal",
     "StatementParseResult",
     "ValidationIssue",
     "WorkbookSchema",
     "WorkbookSnapshot",
+    "apply_preview",
     "inspect_schema",
     "parse_statement",
+    "preview_edits",
+    "preview_import",
+    "read_snapshot",
     "suggest_category",
 ]
