@@ -378,35 +378,35 @@ Implementation should follow the repository's existing layout when it differs, w
 - The release gate exercises only generated statements and workbook fixtures.
 - `pytest -q` runs Python tests; `Rscript -e 'testthat::test_dir("R/tests/testthat")'` runs R tests.
 
-- [ ] **Step 1: Write end-to-end tests for the critical user flows**
+- [x] **Step 1: Write end-to-end tests for the critical user flows**
 
   Add `test_preview_import_then_confirmed_append`, `test_duplicate_and_unresolved_category_block_until_reviewed`, `test_edit_cancel_and_apply`, `test_concurrent_writer_or_stale_preview_fails_safely`, and `test_analysis_reconciles_after_commit`. Verify backup creation and source-row traceability using synthetic files.
 
-- [ ] **Step 2: Add ignore rules and documentation for local-only artifacts**
+- [x] **Step 2: Add ignore rules and documentation for local-only artifacts**
 
   Ignore local workbook/statement paths, backups, app logs, preview exports, and machine-specific configuration without hiding tracked source fixtures. Document that outputs remain local, the app binds to `127.0.0.1`, and no cloud upload or telemetry is part of the workflow.
 
-- [ ] **Step 3: Run the complete Python suite**
+- [x] **Step 3: Run the complete Python suite**
 
   Run: `pytest -q`
 
   Expected: PASS for all synthetic parser, schema, category, operation, CLI, and end-to-end tests.
 
-- [ ] **Step 4: Run the complete R suite**
+- [x] **Step 4: Run the complete R suite**
 
   Run: `Rscript -e 'testthat::test_dir("R/tests/testthat")'`
 
   Expected: PASS for dashboard, bridge, editor, import-review, and integration behavior.
 
-- [ ] **Step 5: Verify workbook rendering on generated fixtures**
+- [x] **Step 5: Verify workbook rendering on generated fixtures**
 
   Open the generated fixture in Excel or LibreOffice and verify formulas, category dropdowns, conditional formatting, and appended row presentation. Record the app/library versions and observed result in the release notes; do not use the owner's real workbook as a test artifact.
 
-- [ ] **Step 6: Review repository privacy diff**
+- [x] **Step 6: Review repository privacy diff**
 
   Run: `git status --short` and inspect `git diff -- .gitignore README.md` plus the full staged file list. Expected: only source, tests, documentation, and synthetic fixtures are included; no personal workbook, statement, backup, preview, or transaction-level output is tracked.
 
-- [ ] **Step 7: Commit integration and release documentation**
+- [x] **Step 7: Commit integration and release documentation**
 
   ```bash
   git add tests/test_end_to_end.py README.md .gitignore R/tests/testthat

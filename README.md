@@ -97,8 +97,14 @@ Cancel or changing the staged preview has no disk effect. Apply remains gated by
 explicit confirmation and the Python `apply_preview` operation, which rechecks
 fingerprints, locks, backups, and workbook preservation before replacement.
 
-## Privacy
+## Privacy and release gate
 
-Statement PDFs, CSV/TSV exports, Excel workbooks, screenshots, virtual
-environments, and generated packaging files are excluded from Git. Review
-`git status` before publishing and only add sample or synthetic data.
+Statement PDFs, CSV/TSV exports, Excel workbooks, backups, screenshots,
+virtual environments, machine-specific configuration, previews, and generated
+packaging files are excluded from Git. Runtime audit records contain metadata
+only, never transaction descriptions or amounts.
+
+The Shiny app binds only to `127.0.0.1`; the workflow has no cloud upload,
+telemetry, or remote workbook synchronization. Automated tests use generated
+statements and synthetic workbook fixtures only. Review `git status` and the
+staged file list before publishing, and only add sample or synthetic data.

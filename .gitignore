@@ -24,6 +24,15 @@ data/samples/*.csv
 data/statements/
 data/workbooks/
 
+# Runtime-only finance workflow data (logs, backups, and previews)
+local-data/
+backups/
+previews/
+.import*.lock
+.*.finance.lock
+~$*.xlsx
+~$*.xlsm
+
 # Local screenshots
 Screenshot*.png
 assets/screenshots/
