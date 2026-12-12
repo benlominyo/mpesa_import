@@ -59,3 +59,25 @@ class WorkbookSchema:
     supported_features: tuple[str, ...] = ()
     table_ranges: Mapping[str, str] = field(default_factory=dict)
     issues: tuple[ValidationIssue, ...] = ()
+
+
+@dataclass(frozen=True)
+class ParsedTransaction:
+    """A normalized, receipt-traceable transaction from a statement."""
+
+    timestamp: datetime
+    description: str
+    status: str
+    paid_in: float | None = None
+    withdrawn: float | None = None
+    balance: float | None = None
+    receipt_number: str | None = None
+
+
+@dataclass(frozen=True)
+class StatementParseResult:
+    """Fail-closed statement parse result with structured issues."""
+
+    accepted_transactions: tuple[ParsedTransaction, ...] = ()
+    excluded_status_counts: Mapping[str, int] = field(default_factory=dict)
+    issues: tuple[ValidationIssue, ...] = ()
