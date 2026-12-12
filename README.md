@@ -72,6 +72,25 @@ The ledger columns are Month, Date, Description, Category, Income, Expenses, and
 The shared package and R test directories are scaffolded for the local finance
 workflow. Feature modules are added as their implementation tasks are completed.
 
+## Local R dashboard
+
+Install the R packages once:
+
+```sh
+Rscript -e 'install.packages(c("shiny", "reticulate", "testthat"), repos="https://cloud.r-project.org")'
+```
+
+Start the dashboard on localhost and pass the existing workbook path:
+
+```sh
+Rscript R/app.R path/to/finance.xlsx
+```
+
+The app binds to `127.0.0.1` only. It uses Python `read_snapshot` for workbook
+inspection and never opens or writes the workbook through a second R writer.
+Refreshes are user-triggered and the transaction table retains source sheet and
+row traceability.
+
 ## Privacy
 
 Statement PDFs, CSV/TSV exports, Excel workbooks, screenshots, virtual
