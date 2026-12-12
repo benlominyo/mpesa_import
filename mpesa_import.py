@@ -28,6 +28,9 @@ from typing import Iterable, Optional, TypeAlias
 
 from openpyxl import Workbook, load_workbook
 
+from finance_workflow.models import ApplyResult, ChangePreview, ValidationIssue
+from finance_workflow.operations import apply_preview, preview_import
+
 StatementRow: TypeAlias = Iterable[object | None]
 
 
@@ -429,23 +432,100 @@ def append_transactions(target: Path, txns: list[Txn], dry_run: bool = False) ->
     return count
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Import M-Pesa statement transactions into a finance workbook")
-    parser.add_argument("source", type=Path, help="M-Pesa statement file (.pdf, .xlsx, .csv, .tsv)")
-    parser.add_argument("target", type=Path, help="Finance workbook to append into")
-    parser.add_argument("--dry-run", action="store_true", help="Print rows without changing the workbook")
-    parser.add_argument("-p", "--password", type=str, default=None, help="Password for encrypted PDF statements")
-    args = parser.parse_args()
+def preview_fixture() -> ChangePreview:
+    """Test fixture preview; real commands are produced by preview_import."""
+    return ChangePreview(source_fingerprint="fixture")
 
-    txns = load_transactions(args.source, password=args.password)
-    if not txns:
-        print("No transactions found.", file=sys.stderr)
+
+def preview_fixture_missing() -> ChangePreview:
+    return ChangePreview(
+        source_fingerprint="",
+        issues=(ValidationIssue(code="missing_workbook", message="Workbook not found"),),
+    )
+
+
+def apply_fixture(success: bool) -> ApplyResult:
+    return ApplyResult(success=success, message="Fixture result")
+
+
+def _render_preview(preview: ChangePreview) -> None:
+    print("Change preview")
+    if not preview.row_proposals:
+        print("- No proposed transaction rows")
+
+    for index, proposal in enumerate(preview.row_proposals, start=1):
+        after = proposal.after
+        date_value = after.get("Date")
+        income = after.get("Income")
+        expenses = after.get("Expenses")
+        direction = f"income {income}" if income is not None else f"expense {expenses}" if expenses is not None else "amount unresolved"
+        print(
+            f"{index}. {proposal.destination_sheet}: date={date_value} "
+            f"description={after.get('Description')!r} {direction} "
+            f"category={after.get('Category')!r}"
+        )
+        print(f"   Category rationale: {proposal.category_rationale or 'Manual review required'}")
+        if proposal.duplicate_candidate:
+            print("   Duplicate candidate: requires explicit import or skip decision")
+
+    for issue in preview.issues:
+        print(f"! [{issue.severity}] {issue.code}: {issue.message}")
+
+
+def run_cli(argv: list[str] | None = None, *, interactive: bool | None = None, confirm=None) -> int:
+    parser = argparse.ArgumentParser(description="Preview and approve M-Pesa ledger imports")
+    parser.add_argument("--statement", type=Path, required=True, help="One explicit M-Pesa PDF statement")
+    parser.add_argument("--workbook", type=Path, required=True, help="Existing local finance workbook")
+    parser.add_argument("--apply", action="store_true", help="Request interactive approval for the rendered preview")
+    args = parser.parse_args(argv)
+
+    statement: Path = args.statement
+    workbook: Path = args.workbook
+
+    if not statement.is_file():
+        print(f"Statement is not a file: {statement}", file=sys.stderr)
+        return 2
+    if not workbook.is_file():
+        print(f"Workbook is missing or is not a file: {workbook}", file=sys.stderr)
         return 2
 
-    count = append_transactions(args.target, txns, dry_run=args.dry_run)
-    print(f"Imported {count} transaction(s).")
+    preview = preview_import(statement, workbook)
+    _render_preview(preview)
+
+    if not args.apply:
+        print("Preview only; no workbook changes were made.")
+        return 0
+
+    is_interactive = sys.stdin.isatty() if interactive is None else interactive
+    if not is_interactive:
+        print("Refusing --apply in non-interactive mode.", file=sys.stderr)
+        return 2
+
+    blocking = [issue for issue in preview.issues if issue.severity == "error"]
+    if blocking:
+        print("Preview is blocked; no workbook changes were made.", file=sys.stderr)
+        return 2
+
+    if confirm is None:
+        answer = input("The spreadsheet must be closed. Apply this preview? [y/N]: ").strip().casefold()
+        confirmed = answer in {"y", "yes"}
+    else:
+        confirmed = bool(confirm())
+
+    if not confirmed:
+        print("Apply cancelled; no workbook changes were made.")
+        return 2
+
+    result = apply_preview(workbook, preview, confirmed=True)
+    if not result.success:
+        print(f"Apply failed: {result.message}", file=sys.stderr)
+        for issue in result.issues:
+            print(f"! [{issue.code}] {issue.message}", file=sys.stderr)
+        return 2
+
+    print(f"Apply succeeded: {result.message}")
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+def main() -> int:
+    return run_cli()

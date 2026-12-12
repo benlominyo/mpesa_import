@@ -7,7 +7,7 @@ import shutil
 import tempfile
 from datetime import date, datetime
 from pathlib import Path
-from typing import Iterable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
 from openpyxl import load_workbook
 from openpyxl.cell import MergedCell
@@ -90,6 +90,7 @@ def preview_import(
     source_pdf: Path,
     workbook_path: Path,
     rules: Sequence[CategoryRule] = (),
+    password_provider: Callable[[], str] | None = None,
 ) -> ChangePreview:
     """Build a review-only import preview for one explicitly selected PDF."""
     source_pdf = Path(source_pdf)
@@ -100,7 +101,7 @@ def preview_import(
     if workbook_path.suffix.lower() == ".xlsm":
         issues.append(_issue("unsupported_feature", "Macro-enabled workbooks are not supported for writes"))
 
-    parsed = parse_statement(source_pdf)
+    parsed = parse_statement(source_pdf, password_provider=password_provider)
     issues.extend(parsed.issues)
 
     proposals: list[RowProposal] = []

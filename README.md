@@ -1,8 +1,8 @@
 # M-Pesa Statement Importer
 
-A command-line tool that reads M-Pesa statements and appends completed
-transactions to an Excel finance workbook. It supports PDF, XLSX, CSV, TSV,
-and TXT input files.
+A local finance tool that previews completed transactions from one explicitly
+selected M-Pesa PDF and applies reviewed changes to an existing Excel finance
+workbook. It does not create workbooks or silently write financial data.
 
 ## Requirements
 
@@ -26,39 +26,51 @@ workspace after creating the environment if the interpreter is not detected.
 
 ## Use
 
+The CLI requires one explicitly selected PDF and one existing local workbook:
+
 ```sh
-python mpesa_import.py path/to/statement.csv path/to/finance.xlsx --dry-run
-python mpesa_import.py path/to/statement.csv path/to/finance.xlsx
+python mpesa_import.py --statement path/to/statement.pdf --workbook path/to/finance.xlsx
 ```
 
-The target workbook must already exist when using `--dry-run`. A normal run
-creates a new workbook with ledger headers if the target does not exist. Keep
-an original workbook backup before importing.
+The default is preview-only. It does not create or change the workbook. Review the proposed rows, month sheets, categories, duplicate candidates, and warnings.
 
-For password-protected PDFs, provide the password with `--password` or `-p`.
-When run in an interactive terminal, the importer can prompt for it instead.
+To request a write, run interactively:
 
-The ledger columns are Month, Date, Description, Category, Income, Expenses,
-and Balance. Completed transactions are categorized using `CATEGORY_RULES` in
-`mpesa_import.py`; unmatched transactions are labeled `Uncategorized`.
+```sh
+python mpesa_import.py --statement path/to/statement.pdf --workbook path/to/finance.xlsx --apply
+```
+
+A write requires a rendered preview, an interactive terminal, explicit confirmation, a closed spreadsheet application, a matching workbook fingerprint, and an available writer lock. Duplicate decisions and unresolved categories must be resolved before apply. `--apply` is refused in non-interactive or CI runs.
+
+The workbook is never created by the CLI. Backups and runtime audit metadata are local and ignored by Git. Password-protected PDFs use an interactive password prompt only; passwords are not command arguments or persisted settings.
+
+The ledger columns are Month, Date, Description, Category, Income, Expenses, and Balance. Category suggestions come only from explicitly supplied owner-approved rules and the workbook's own category vocabulary.
 
 ## Sample
 
-`data/samples/mpesa_sample.csv` contains non-production example rows. To preview it, first
-create a blank workbook in Excel or LibreOffice, then run:
+`data/samples/mpesa_sample.csv` is retained as synthetic test data. It is not used by the PDF preview CLI as statement input. Use a generated synthetic PDF fixture only for parser tests and do not place real statements under tracked directories.
 
-```sh
-python mpesa_import.py data/samples/mpesa_sample.csv path/to/finance.xlsx --dry-run
-```
+## Repository map
 
-## Project layout
-
+- `mpesa_import.py` — current command-line entry point; the planned workflow will delegate shared operations to the Python package
+- `finance_workflow/models.py` — shared transaction, issue, preview, and result types
+- `finance_workflow/schema.py` — workbook structure inspection
+- `finance_workflow/statement.py` — parsing of one explicitly selected statement
+- `finance_workflow/categories.py` — suggestions from owner-approved rules and workbook categories
+- `finance_workflow/workbook.py` — snapshots, feature checks, backups, locking, and guarded workbook replacement
+- `finance_workflow/operations.py` — shared preview and apply operations used by the CLI and R bridge
+- `R/app.R` and `R/modules/` — local analysis dashboard, import review, and staged transaction editor
+- `tests/` and `tests/fixtures/` — Python tests and synthetic-only input/workbook fixtures
+- `R/tests/testthat/` — R-side bridge, dashboard, and reviewed-edit tests
 - `data/samples/` — synthetic sample input
-- `data/statements/` — local statement exports; keep private
-- `data/workbooks/` — local finance workbooks; keep private
+- `data/statements/` and `data/workbooks/` — local statement exports and finance workbooks; keep private
+- `local-data/` — ignored runtime logs, backups, and previews
 - `assets/screenshots/` — project screenshots
-- `docs/` — supplementary documentation
+- `docs/` — specifications and implementation plans
 - `archive/` — legacy importer implementations
+
+The shared package and R test directories are scaffolded for the local finance
+workflow. Feature modules are added as their implementation tasks are completed.
 
 ## Privacy
 
