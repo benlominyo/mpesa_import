@@ -529,3 +529,7 @@ def run_cli(argv: list[str] | None = None, *, interactive: bool | None = None, c
 
 def main() -> int:
     return run_cli()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
