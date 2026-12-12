@@ -1,0 +1,61 @@
+"""Typed records shared by the local finance workflow."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Mapping, Sequence
+
+
+@dataclass(frozen=True)
+class LedgerTransaction:
+    """One source-traceable transaction row from a ledger workbook."""
+
+    month: str | None
+    date: date | datetime | str | None
+    description: str
+    category: str | None
+    income: float | None
+    expenses: float | None
+    balance: float | None
+    source_sheet: str
+    source_row: int
+
+
+@dataclass(frozen=True)
+class ValidationIssue:
+    """A structured, reviewable workbook or input issue."""
+
+    code: str
+    message: str
+    severity: str = "error"
+    sheet: str | None = None
+    coordinate: str | None = None
+
+
+@dataclass(frozen=True)
+class WorkbookSnapshot:
+    """A read-only view of ledger rows and a workbook fingerprint."""
+
+    path: str
+    fingerprint_sha256: str
+    transactions: tuple[LedgerTransaction, ...] = ()
+    category_choices: tuple[str, ...] = ()
+    formula_managed_cells: tuple[str, ...] = ()
+    issues: tuple[ValidationIssue, ...] = ()
+
+
+@dataclass(frozen=True)
+class WorkbookSchema:
+    """Characterized structure of a supported ledger workbook."""
+
+    path: str
+    month_sheets: tuple[str, ...] = ()
+    required_columns: Mapping[str, int] = field(default_factory=dict)
+    header_rows: Mapping[str, int] = field(default_factory=dict)
+    category_choices: tuple[str, ...] = ()
+    category_validation_sources: tuple[str, ...] = ()
+    formula_managed_cells: tuple[str, ...] = ()
+    supported_features: tuple[str, ...] = ()
+    table_ranges: Mapping[str, str] = field(default_factory=dict)
+    issues: tuple[ValidationIssue, ...] = ()
