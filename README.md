@@ -91,6 +91,12 @@ inspection and never opens or writes the workbook through a second R writer.
 Refreshes are user-triggered and the transaction table retains source sheet and
 row traceability.
 
+The dashboard also provides staged transaction edits and selected-PDF import
+review. Only Date, Description, Category, Income, and Expenses can be staged.
+Cancel or changing the staged preview has no disk effect. Apply remains gated by
+explicit confirmation and the Python `apply_preview` operation, which rechecks
+fingerprints, locks, backups, and workbook preservation before replacement.
+
 ## Privacy
 
 Statement PDFs, CSV/TSV exports, Excel workbooks, screenshots, virtual

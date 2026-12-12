@@ -1,5 +1,7 @@
 source("R/modules/dashboard.R")
 source("R/modules/transactions.R")
+source("R/modules/editor.R")
+source("R/modules/import_review.R")
 
 run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "127.0.0.1", port = 7878) {
   if (!requireNamespace("shiny", quietly = TRUE)) {
@@ -13,10 +15,24 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         shiny::textInput("workbook", "Workbook path", value = workbook_path %||% ""),
         shiny::actionButton("refresh", "Refresh from workbook"),
         shiny::selectInput("month", "Month", choices = c("All"), selected = "All"),
-        shiny::selectInput("category", "Category", choices = c("All"), selected = "All")
+        shiny::selectInput("category", "Category", choices = c("All"), selected = "All"),
+        shiny::hr(),
+        shiny::textInput("statement", "Selected M-Pesa PDF"),
+        shiny::actionButton("stageImport", "Preview selected statement"),
+        shiny::numericInput("editRow", "Edit source row", value = 4, min = 1),
+        shiny::textInput("editDescription", "New description", value = ""),
+        shiny::textInput("editCategory", "New category", value = ""),
+        shiny::numericInput("editIncome", "Income", value = NA, step = 0.01),
+        shiny::numericInput("editExpenses", "Expenses", value = NA, step = 0.01),
+        shiny::actionButton("stageEdit", "Stage transaction edit"),
+        shiny::checkboxInput("confirmApply", "I reviewed the preview and confirm apply", FALSE),
+        shiny::actionButton("applyChange", "Apply approved change")
       ),
       shiny::mainPanel(
         shiny::uiOutput("qualityWarnings"),
+        shiny::h3("Reviewed change preview"),
+        shiny::verbatimTextOutput("changePreview"),
+        shiny::textOutput("applyResult"),
         shiny::fluidRow(
           shiny::column(4, shiny::h3("Income"), shiny::textOutput("income")),
           shiny::column(4, shiny::h3("Expenses"), shiny::textOutput("expenses")),
@@ -29,6 +45,8 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
 
   server <- function(input, output, session) {
     snapshot <- shiny::reactiveVal(NULL)
+    stagedPreview <- shiny::reactiveVal(NULL)
+    applyStatus <- shiny::reactiveVal("")
 
     load_snapshot <- function() {
       path <- trimws(input$workbook)
@@ -42,6 +60,57 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
     }
 
     shiny::observeEvent(input$refresh, load_snapshot(), ignoreNULL = FALSE)
+
+    shiny::observeEvent(input$stageImport, {
+      workbook <- trimws(input$workbook)
+      statement <- trimws(input$statement)
+      preview <- stage_statement_import(statement, workbook,
+        preview_bridge = function(statement_path, workbook_path) {
+          python_stage_statement_import(statement_path, workbook_path, python_path)
+        })
+      stagedPreview(preview)
+      applyStatus("")
+    })
+
+    shiny::observeEvent(input$stageEdit, {
+      workbook <- trimws(input$workbook)
+      changes <- list()
+      if (nzchar(trimws(input$editDescription))) changes$Description <- trimws(input$editDescription)
+      if (nzchar(trimws(input$editCategory))) changes$Category <- trimws(input$editCategory)
+      if (!is.na(input$editIncome)) changes$Income <- input$editIncome
+      if (!is.na(input$editExpenses)) changes$Expenses <- input$editExpenses
+      if (!length(changes)) {
+        applyStatus("No editable fields were provided")
+        return(invisible(NULL))
+      }
+      preview <- stage_ledger_edits(workbook, list(list(
+        source_sheet = "January",
+        source_row = as.integer(input$editRow),
+        changes = changes
+      )), preview_bridge = function(workbook_path, edits) {
+        python_preview_edits(workbook_path, edits, python_path)
+      })
+      stagedPreview(preview)
+      applyStatus("")
+    })
+
+    shiny::observeEvent(input$applyChange, {
+      preview <- stagedPreview()
+      if (is.null(preview)) {
+        applyStatus("Stage a preview before apply")
+        return(invisible(NULL))
+      }
+      result <- apply_reviewed_change(trimws(input$workbook), preview,
+        isTRUE(input$confirmApply),
+        apply_bridge = function(workbook_path, reviewed_preview, confirmed) {
+          python_apply_preview(workbook_path, reviewed_preview, confirmed, python_path)
+        })
+      applyStatus(result$message)
+      if (isTRUE(result$success)) {
+        stagedPreview(NULL)
+        load_snapshot()
+      }
+    })
 
     rows <- shiny::reactive({
       current <- snapshot()
@@ -71,6 +140,26 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       expenses <- sum(filtered_rows()$expenses, na.rm = TRUE)
       format(income - expenses, big.mark = ",", scientific = FALSE)
     })
+
+    output$changePreview <- shiny::renderText({
+      preview <- stagedPreview()
+      if (is.null(preview)) return("No staged preview")
+      diff <- render_change_diff(preview)
+      if (!length(diff)) {
+        issues <- paste(vapply(preview$issues %||% list(), function(issue) {
+          paste0(issue$code %||% "issue", ": ", issue$message %||% "")
+        }, character(1)), collapse = "\n")
+        return(if (nzchar(issues)) issues else "Preview contains no proposed rows")
+      }
+      paste(vapply(diff, function(change) {
+        paste0(change$destination_sheet, " | Before: ", paste(names(change$before), change$before, sep = "=", collapse = ", "),
+          " | After: ", paste(names(change$after), change$after, sep = "=", collapse = ", "),
+          " | ", change$category_rationale,
+          if (change$duplicate_candidate) " | Duplicate decision required" else "")
+      }, character(1)), collapse = "\n")
+    })
+
+    output$applyResult <- shiny::renderText({ applyStatus() })
 
     output$qualityWarnings <- shiny::renderUI({
       current <- snapshot()
