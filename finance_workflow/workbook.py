@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import os
-from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import Iterator
 
 from openpyxl import load_workbook
 
+from .locking import is_workbook_locked as _is_workbook_locked, writer_lock
 from .models import LedgerTransaction, ValidationIssue, WorkbookSnapshot
 from .schema import inspect_schema
 
@@ -132,49 +131,9 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
     )
 
 
-@contextmanager
-def writer_lock(path: Path) -> Iterator[None]:
-    """Acquire a local cross-process lock for guarded workbook writes."""
-    import fcntl
-
-    path = Path(path)
-    lock_path = path.with_name(f".{path.name}.finance.lock")
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    handle = lock_path.open("a+")
-    try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
-    finally:
-        try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        finally:
-            handle.close()
-
-
 def is_workbook_locked(path: Path) -> bool:
     path = Path(path)
-    lock_path = path.with_name(f".{path.name}.finance.lock")
-
-    if lock_path.exists():
-        try:
-            import fcntl
-            with lock_path.open("a+") as handle:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        except BlockingIOError:
-            return True
-
     spreadsheet_lock = path.with_name(f"~${path.name}")
     if spreadsheet_lock.exists():
         return True
-
-    try:
-        import fcntl
-        if not path.exists():
-            return False
-        with path.open("rb") as handle:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        return False
-    except BlockingIOError:
-        return True
+    return _is_workbook_locked(path)
