@@ -142,6 +142,65 @@ Cancel or changing the staged preview has no disk effect. Apply remains gated by
 explicit confirmation and the Python `apply_preview` operation, which rechecks
 fingerprints, locks, backups, and workbook preservation before replacement.
 
+## OpenClaw money-pulse command
+
+The optional `/money_pulse` skill directly dispatches to a local stdio MCP
+server and bypasses the model. It reads only the repository's
+`data/workbooks/finance.xlsx` and returns completed-month totals, category
+expense aggregates, and issue counts; it does not return transaction details.
+Install its optional dependency from the repository root:
+
+```sh
+python -m pip install -r requirements-openclaw.txt
+```
+
+Register the server separately on each machine, from the repository root. On
+macOS, use the repository venv's Python and absolute paths:
+
+```sh
+openclaw mcp add finance \
+  --command "$(pwd)/.venv/bin/python" \
+  --arg "$(pwd)/openclaw/finance_mcp_server.py" \
+  --cwd "$(pwd)" \
+  --include money_pulse
+openclaw mcp doctor finance --probe
+```
+
+Set `CLAW_WORKSPACE` to the active OpenClaw workspace path for that machine,
+then install the repo-owned skill source:
+
+```sh
+CLAW_WORKSPACE="<active OpenClaw workspace path>"
+mkdir -p "$CLAW_WORKSPACE/skills/money-pulse"
+cp openclaw/skills/money-pulse/SKILL.md "$CLAW_WORKSPACE/skills/money-pulse/SKILL.md"
+```
+
+On Windows PowerShell:
+
+```powershell
+$repo = (Resolve-Path .).Path
+openclaw mcp add finance `
+  --command "$repo\.venv\Scripts\python.exe" `
+  --arg "$repo\openclaw\finance_mcp_server.py" `
+  --cwd $repo `
+  --include money_pulse
+openclaw mcp doctor finance --probe
+```
+
+Set `$clawWorkspace` to the active OpenClaw workspace path, then copy the skill:
+
+```powershell
+$clawWorkspace = "<active OpenClaw workspace path>"
+New-Item -ItemType Directory -Force "$clawWorkspace\skills\money-pulse" | Out-Null
+Copy-Item .\openclaw\skills\money-pulse\SKILL.md "$clawWorkspace\skills\money-pulse\SKILL.md"
+```
+
+On either machine, start a fresh session or refresh the skill catalog. Verify
+the skill shows as `/money_pulse` and retains direct tool dispatch. Keep each
+machine's OpenClaw configuration and workspace state local and untracked. Do
+not configure a model-routed fallback; if direct
+dispatch or MCP connectivity cannot be verified, leave the skill unavailable.
+
 ## Privacy and release gate
 
 Statement PDFs, CSV/TSV exports, Excel workbooks, backups, screenshots,
