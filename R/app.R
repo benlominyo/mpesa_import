@@ -1,9 +1,36 @@
-source("R/modules/dashboard.R")
-source("R/modules/transactions.R")
-source("R/modules/editor.R")
-source("R/modules/import_review.R")
+.finance_app_file <- local({
+  arguments <- commandArgs(trailingOnly = FALSE)
+  script_argument <- grep("^--file=", arguments, value = TRUE)
+  if (length(script_argument)) {
+    sub("^--file=", "", script_argument[[1]])
+  } else {
+    frames <- sys.frames()
+    source_files <- vapply(frames, function(frame) {
+      value <- frame$ofile
+      if (is.null(value) || !length(value)) "" else as.character(value[[1]])
+    }, character(1))
+    source_files <- source_files[nzchar(source_files)]
+    if (!length(source_files)) stop("Could not determine the path to R/app.R", call. = FALSE)
+    source_files[[length(source_files)]]
+  }
+})
+.finance_app_file <- normalizePath(path.expand(.finance_app_file), winslash = "/", mustWork = TRUE)
+source(file.path(dirname(.finance_app_file), "modules", "python_bridge.R"))
+.finance_repo_root <- finance_repo_root(.finance_app_file)
+source(file.path(.finance_repo_root, "R", "modules", "dashboard.R"))
+source(file.path(.finance_repo_root, "R", "modules", "transactions.R"))
+source(file.path(.finance_repo_root, "R", "modules", "editor.R"))
+source(file.path(.finance_repo_root, "R", "modules", "import_review.R"))
 
 run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "127.0.0.1", port = 7878) {
+  repo_root <- .finance_repo_root
+  initial_workbook <- workbook_path
+  if (!is.null(initial_workbook) && nzchar(initial_workbook)) {
+    initial_workbook <- path.expand(initial_workbook)
+    is_absolute <- grepl("^(/|[A-Za-z]:[/\\\\]|\\\\\\\\)", initial_workbook, perl = TRUE)
+    if (!is_absolute) initial_workbook <- file.path(repo_root, initial_workbook)
+  }
+
   if (!requireNamespace("shiny", quietly = TRUE)) {
     stop("The shiny R package is required")
   }
@@ -12,7 +39,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
     shiny::titlePanel("Local Finance Dashboard"),
     shiny::sidebarLayout(
       shiny::sidebarPanel(
-        shiny::textInput("workbook", "Workbook path", value = workbook_path %||% ""),
+        shiny::textInput("workbook", "Workbook path", value = initial_workbook %||% ""),
         shiny::actionButton("refresh", "Refresh from workbook"),
         shiny::selectInput("month", "Month", choices = c("All"), selected = "All"),
         shiny::selectInput("category", "Category", choices = c("All"), selected = "All"),
@@ -56,7 +83,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         )))
         return(invisible(NULL))
       }
-      snapshot(read_finance_snapshot(path, python_path = python_path))
+      snapshot(read_finance_snapshot(path, python_path = python_path, repo_root = repo_root))
     }
 
     shiny::observeEvent(input$refresh, load_snapshot(), ignoreNULL = FALSE)
@@ -66,7 +93,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       statement <- trimws(input$statement)
       preview <- stage_statement_import(statement, workbook,
         preview_bridge = function(statement_path, workbook_path) {
-          python_stage_statement_import(statement_path, workbook_path, python_path)
+          python_stage_statement_import(statement_path, workbook_path, python_path, repo_root)
         })
       stagedPreview(preview)
       applyStatus("")
@@ -88,7 +115,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         source_row = as.integer(input$editRow),
         changes = changes
       )), preview_bridge = function(workbook_path, edits) {
-        python_preview_edits(workbook_path, edits, python_path)
+        python_preview_edits(workbook_path, edits, python_path, repo_root)
       })
       stagedPreview(preview)
       applyStatus("")
@@ -103,7 +130,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       result <- apply_reviewed_change(trimws(input$workbook), preview,
         isTRUE(input$confirmApply),
         apply_bridge = function(workbook_path, reviewed_preview, confirmed) {
-          python_apply_preview(workbook_path, reviewed_preview, confirmed, python_path)
+          python_apply_preview(workbook_path, reviewed_preview, confirmed, python_path, repo_root)
         })
       applyStatus(result$message)
       if (isTRUE(result$success)) {

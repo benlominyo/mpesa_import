@@ -6,23 +6,44 @@ workbook. It does not create workbooks or silently write financial data.
 
 ## Requirements
 
-- macOS with Python 3.10 or newer
+- macOS or Windows with Python 3.10 or newer
+- R with Rscript
 - Excel-compatible workbook software for reviewing the output
 
 ## Setup
 
-From this directory, create and activate a virtual environment, then install
-the dependencies:
+Create the Python environment and install dependencies from the repository root.
+On macOS, use Bash:
 
-```sh
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
+export RETICULATE_PYTHON="$(pwd)/.venv/bin/python"
 ```
 
-The VS Code workspace is configured to use `.venv/bin/python`. Reopen the
-workspace after creating the environment if the interpreter is not detected.
+On Windows, use PowerShell:
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+$env:RETICULATE_PYTHON = (Resolve-Path .\.venv\Scripts\python.exe).Path
+```
+
+Install the R bridge packages once on either platform:
+
+```sh
+Rscript -e 'install.packages(c("shiny", "reticulate", "testthat"), repos="https://cloud.r-project.org")'
+```
+
+Keep `RETICULATE_PYTHON` set to this repository's venv interpreter when using
+the R app. The app resolves its Python package from the repository location,
+so it can be launched by an absolute `R/app.R` path while the shell is outside
+the repository. The workbook field accepts an absolute path or a path relative
+to the repository root.
 
 The repository's only canonical runtime ledger is
 `data/workbooks/finance.xlsx`. Keep it and all other real financial files local;
@@ -90,16 +111,19 @@ The shared Python package, R modules, and Python/R test suites are implemented.
 
 ## Local R dashboard
 
-Install the R packages once:
-
-```sh
-Rscript -e 'install.packages(c("shiny", "reticulate", "testthat"), repos="https://cloud.r-project.org")'
-```
-
-Start the dashboard on localhost and pass the canonical workbook path:
+Start the dashboard from the repository root and pass the canonical workbook
+path (or use an absolute path to `R/app.R` when launching from another
+directory):
 
 ```sh
 Rscript R/app.R data/workbooks/finance.xlsx
+```
+
+From outside the repository, invoke the app by its full path; the relative
+workbook argument is still resolved from the repository root:
+
+```sh
+Rscript "/path/to/mpesa_import/R/app.R" data/workbooks/finance.xlsx
 ```
 
 The app binds to `127.0.0.1` only. It uses Python `read_snapshot` for workbook
@@ -107,9 +131,10 @@ inspection and never opens or writes the workbook through a second R writer.
 Refreshes are user-triggered and the transaction table retains source sheet and
 row traceability.
 
-Sequential use from Excel, the CLI, and R is supported. Close the workbook in
-Excel before applying a CLI or R change. Simultaneous Excel/OneDrive coauthoring
-with app or CLI writes is not supported.
+Sequential use from Excel, the CLI, and R is supported on macOS and Windows.
+Close the workbook in Excel before applying a CLI or R change. Simultaneous
+Excel/OneDrive/SharePoint coauthoring with app or CLI writes is not supported;
+sequential edits on either computer are supported.
 
 The dashboard also provides staged transaction edits and selected-PDF import
 review. Only Date, Description, Category, Income, and Expenses can be staged.

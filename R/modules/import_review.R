@@ -35,10 +35,10 @@ render_change_diff <- function(preview) {
   })
 }
 
-python_stage_statement_import <- function(statement_path, workbook_path, python_path = NULL) {
+python_stage_statement_import <- function(statement_path, workbook_path, python_path = NULL, repo_root = NULL) {
   if (!requireNamespace("reticulate", quietly = TRUE)) stop("reticulate is required")
-  if (!is.null(python_path)) reticulate::use_python(python_path, required = TRUE)
-  reticulate::py_run_string("import sys; sys.path.insert(0, '.')")
+  if (is.null(repo_root)) stop("The finance repository root is required to initialize Python", call. = FALSE)
+  finance_initialize_python(repo_root, python_path)
   workflow <- reticulate::import("finance_workflow")
   preview <- workflow$preview_import(statement_path, workbook_path)
   list(preview_ready = TRUE,

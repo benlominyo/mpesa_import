@@ -13,14 +13,14 @@ dashboard_quality_warnings <- function(snapshot) {
   }, issues)
 }
 
-read_finance_snapshot <- function(workbook_path, python_path = NULL) {
+read_finance_snapshot <- function(workbook_path, python_path = NULL, repo_root = NULL) {
   if (!requireNamespace("reticulate", quietly = TRUE)) {
     stop("The reticulate R package is required")
   }
-  if (!is.null(python_path)) {
-    reticulate::use_python(python_path, required = TRUE)
+  if (is.null(repo_root)) {
+    stop("The finance repository root is required to initialize Python", call. = FALSE)
   }
-  reticulate::py_run_string("import sys; sys.path.insert(0, '.')")
+  finance_initialize_python(repo_root, python_path)
   workflow <- reticulate::import("finance_workflow")
   snapshot <- workflow$read_snapshot(reticulate::r_to_py(normalizePath(workbook_path, mustWork = TRUE)))
 

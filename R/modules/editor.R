@@ -41,10 +41,10 @@ apply_reviewed_change <- function(workbook_path, preview, user_confirmed, apply_
   list(success = FALSE, message = "Python apply bridge is required")
 }
 
-python_preview_edits <- function(workbook_path, edits, python_path = NULL) {
+python_preview_edits <- function(workbook_path, edits, python_path = NULL, repo_root = NULL) {
   if (!requireNamespace("reticulate", quietly = TRUE)) stop("reticulate is required")
-  if (!is.null(python_path)) reticulate::use_python(python_path, required = TRUE)
-  reticulate::py_run_string("import sys; sys.path.insert(0, '.')")
+  if (is.null(repo_root)) stop("The finance repository root is required to initialize Python", call. = FALSE)
+  finance_initialize_python(repo_root, python_path)
   workflow <- reticulate::import("finance_workflow")
   ledger_edits <- lapply(edits, function(edit) {
     workflow$LedgerEdit(
@@ -64,10 +64,10 @@ python_preview_edits <- function(workbook_path, edits, python_path = NULL) {
       sheet = issue$sheet, coordinate = issue$coordinate)))
 }
 
-python_apply_preview <- function(workbook_path, preview, confirmed, python_path = NULL) {
+python_apply_preview <- function(workbook_path, preview, confirmed, python_path = NULL, repo_root = NULL) {
   if (!requireNamespace("reticulate", quietly = TRUE)) stop("reticulate is required")
-  if (!is.null(python_path)) reticulate::use_python(python_path, required = TRUE)
-  reticulate::py_run_string("import sys; sys.path.insert(0, '.')")
+  if (is.null(repo_root)) stop("The finance repository root is required to initialize Python", call. = FALSE)
+  finance_initialize_python(repo_root, python_path)
   workflow <- reticulate::import("finance_workflow")
   python_preview <- preview$python_preview
   if (is.null(python_preview)) stop("No staged Python preview is available")
