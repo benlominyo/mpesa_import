@@ -247,6 +247,7 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
 
     backup_dir = workbook_path.parent / "backups" / workbook_path.stem
     backup_dir.mkdir(parents=True, exist_ok=True)
+    temp_path: Path | None = None
 
     try:
         with writer_lock(workbook_path):
@@ -337,6 +338,11 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
 
             return ApplyResult(True, "Workbook updated successfully", backup_path=str(backup_path))
     except Exception as exc:
+        if temp_path is not None:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
         return ApplyResult(False, f"Write failed safely: {exc}", (
             _issue("write_failed", f"Original workbook was retained. Backup location: {backup_dir}"),
         ), str(backup_dir) if backup_dir.exists() else None)

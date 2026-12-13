@@ -60,7 +60,10 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
 
             description = str(values.get("Description") or "").strip()
             if not description:
-                if any(values.values()):
+                # Keep summary/title markers in the Month column out of the
+                # transaction stream. Any other populated ledger field without
+                # a description remains malformed and blocks guarded writes.
+                if any(value is not None for name, value in values.items() if name != "Month"):
                     issues.append(ValidationIssue(
                         "missing_description",
                         "Ledger row has no description",
@@ -72,6 +75,11 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
             def amount(name: str) -> float | None:
                 value = values[name]
                 if value is None:
+                    return None
+                if name == "Balance" and isinstance(value, str) and value.startswith("="):
+                    # Balance is formula-managed in supported workbooks. Its
+                    # cached result may be absent or stale, so it is not a
+                    # transaction input for validation or reconciliation.
                     return None
                 if isinstance(value, (int, float)):
                     return float(value)
