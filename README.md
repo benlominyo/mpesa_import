@@ -1,8 +1,14 @@
 # M-Pesa Statement Importer
 
 A local finance tool that previews completed transactions from one explicitly
-selected M-Pesa PDF and applies reviewed changes to an existing Excel finance
-workbook. It does not create workbooks or silently write financial data.
+selected M-Pesa PDF and applies eligible reviewed changes to an existing Excel
+finance workbook. The optional template generator can create a blank workbook;
+the import path never creates one or silently writes financial data.
+
+## Guides
+
+- [Local Finance Workflow Quickstart](docs/quickstart.md) — setup and guided use
+- [Cheatsheet](docs/cheatsheet.md) — commands, safety checks, and troubleshooting
 
 ## Requirements
 
@@ -66,9 +72,9 @@ To request a write, run interactively:
 python mpesa_import.py --statement path/to/statement.pdf --workbook data/workbooks/finance.xlsx --apply
 ```
 
-A write requires a rendered preview, an interactive terminal, explicit confirmation, a closed spreadsheet application, a matching workbook fingerprint, and an available writer lock. Duplicate decisions and unresolved categories must be resolved before apply. `--apply` is refused in non-interactive or CI runs.
+A write requires a rendered preview, an interactive terminal, explicit confirmation, a closed spreadsheet application, a matching workbook fingerprint, and an available writer lock. The current CLI and R import panel do not expose controls for resolving category-review or duplicate-decision issues, so previews with those blockers cannot currently be applied. `--apply` is refused in non-interactive or CI runs.
 
-The import CLI never creates a workbook. Backups and runtime audit metadata are local and ignored by Git. Password-protected PDFs use an interactive password prompt only; passwords are not command arguments or persisted settings.
+The import CLI never creates a workbook. Backups and runtime audit metadata are local and ignored by Git. The current CLI and R import panel do not collect passwords for encrypted PDFs; they return a blocking password issue. Do not pass passwords as command arguments or store them in settings.
 
 Create a blank canonical workbook only when needed:
 
@@ -102,7 +108,8 @@ The ledger columns are Month, Date, Description, Category, Income, Expenses, and
 - `data/samples/` — synthetic sample input
 - `data/statements/` — local statement exports; keep private and untracked
 - `data/workbooks/finance.xlsx` — the sole canonical runtime ledger; keep private and untracked
-- `local-data/` — ignored runtime logs, backups, and previews
+- `data/local-data/` — ignored runtime import metadata logs
+- `data/workbooks/backups/` — ignored workbook backups
 - `assets/screenshots/` — project screenshots
 - `docs/` — specifications and implementation plans
 - `archive/` — legacy importer implementations
