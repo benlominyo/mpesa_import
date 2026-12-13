@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3, the repository's existing PDF parsing dependency, `openpyxl` only after preservation tests pass, `pytest`; R Shiny, `reticulate`, and `testthat`. Keep existing repository conventions and dependency versions where possible. Do not add a second `.xlsx` writer.
 
-**Spec:** [`docs/local-finance-workflow-plan.md`](../../local-finance-workflow-plan.md), with the owner's clarification that the R interface must allow user-reviewed edits (not be read-only) and that implementation must preserve explicit approval, local privacy, and no-silent-change safeguards.
+**Baseline:** This completed workflow plan records the baseline decisions; no separate spec file is present or needed. The owner's clarification is that the R interface must allow user-reviewed edits (not be read-only) and that implementation must preserve explicit approval, local privacy, and no-silent-change safeguards.
 
 ## Global Constraints
 
@@ -16,7 +16,7 @@
 - Production import accepts only the specific M-Pesa PDF selected by the user; it must not scan a directory for PDFs.
 - Require explicit human review before categorization or financial data is changed. R edits are supported, but suggestions are not approval and no edit is applied silently.
 - Keep statements, workbook data, analysis, previews, logs, and backups local and private by default; do not commit real financial data or derived transaction-level data.
-- Do not permit concurrent workbook writes from the app, CLI, or spreadsheet software. A write must fail safely if the spreadsheet is open, a lock is held, or the workbook changed after preview.
+- Sequential use from Excel, the CLI, and R is supported. Close the workbook in Excel before applying a CLI or R change; simultaneous Excel/OneDrive coauthoring with app or CLI writes is not supported. A write must fail safely if the spreadsheet is open, a lock is held, or the workbook changed after preview.
 - Preserve the existing monthly-sheet layout, formulas, category validation, styles, and conditional formatting. If the implementation cannot preserve a feature, stop rather than silently dropping it.
 - The workbook's existing category vocabulary is authoritative. Candidate category rules remain inactive until the owner approves them; ambiguous or unmatched rows require review.
 - v1 supports adding and editing ledger rows; it does not delete transactions, create missing month sheets, or edit formula-managed cells.

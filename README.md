@@ -24,12 +24,17 @@ python -m pip install -r requirements.txt
 The VS Code workspace is configured to use `.venv/bin/python`. Reopen the
 workspace after creating the environment if the interpreter is not detected.
 
+The repository's only canonical runtime ledger is
+`data/workbooks/finance.xlsx`. Keep it and all other real financial files local;
+Git ignores them. The Python package, R app/modules, and Python/R test suites
+are implemented. Automated tests use synthetic fixtures only.
+
 ## Use
 
 The CLI requires one explicitly selected PDF and one existing local workbook:
 
 ```sh
-python mpesa_import.py --statement path/to/statement.pdf --workbook path/to/finance.xlsx
+python mpesa_import.py --statement path/to/statement.pdf --workbook data/workbooks/finance.xlsx
 ```
 
 The default is preview-only. It does not create or change the workbook. Review the proposed rows, month sheets, categories, duplicate candidates, and warnings.
@@ -37,7 +42,7 @@ The default is preview-only. It does not create or change the workbook. Review t
 To request a write, run interactively:
 
 ```sh
-python mpesa_import.py --statement path/to/statement.pdf --workbook path/to/finance.xlsx --apply
+python mpesa_import.py --statement path/to/statement.pdf --workbook data/workbooks/finance.xlsx --apply
 ```
 
 A write requires a rendered preview, an interactive terminal, explicit confirmation, a closed spreadsheet application, a matching workbook fingerprint, and an available writer lock. Duplicate decisions and unresolved categories must be resolved before apply. `--apply` is refused in non-interactive or CI runs.
@@ -52,7 +57,7 @@ The ledger columns are Month, Date, Description, Category, Income, Expenses, and
 
 ## Repository map
 
-- `mpesa_import.py` — current command-line entry point; the planned workflow will delegate shared operations to the Python package
+- `mpesa_import.py` — command-line entry point using the shared Python operations
 - `finance_workflow/models.py` — shared transaction, issue, preview, and result types
 - `finance_workflow/schema.py` — workbook structure inspection
 - `finance_workflow/statement.py` — parsing of one explicitly selected statement
@@ -63,14 +68,14 @@ The ledger columns are Month, Date, Description, Category, Income, Expenses, and
 - `tests/` and `tests/fixtures/` — Python tests and synthetic-only input/workbook fixtures
 - `R/tests/testthat/` — R-side bridge, dashboard, and reviewed-edit tests
 - `data/samples/` — synthetic sample input
-- `data/statements/` and `data/workbooks/` — local statement exports and finance workbooks; keep private
+- `data/statements/` — local statement exports; keep private and untracked
+- `data/workbooks/finance.xlsx` — the sole canonical runtime ledger; keep private and untracked
 - `local-data/` — ignored runtime logs, backups, and previews
 - `assets/screenshots/` — project screenshots
 - `docs/` — specifications and implementation plans
 - `archive/` — legacy importer implementations
 
-The shared package and R test directories are scaffolded for the local finance
-workflow. Feature modules are added as their implementation tasks are completed.
+The shared Python package, R modules, and Python/R test suites are implemented.
 
 ## Local R dashboard
 
@@ -80,16 +85,20 @@ Install the R packages once:
 Rscript -e 'install.packages(c("shiny", "reticulate", "testthat"), repos="https://cloud.r-project.org")'
 ```
 
-Start the dashboard on localhost and pass the existing workbook path:
+Start the dashboard on localhost and pass the canonical workbook path:
 
 ```sh
-Rscript R/app.R path/to/finance.xlsx
+Rscript R/app.R data/workbooks/finance.xlsx
 ```
 
 The app binds to `127.0.0.1` only. It uses Python `read_snapshot` for workbook
 inspection and never opens or writes the workbook through a second R writer.
 Refreshes are user-triggered and the transaction table retains source sheet and
 row traceability.
+
+Sequential use from Excel, the CLI, and R is supported. Close the workbook in
+Excel before applying a CLI or R change. Simultaneous Excel/OneDrive coauthoring
+with app or CLI writes is not supported.
 
 The dashboard also provides staged transaction edits and selected-PDF import
 review. Only Date, Description, Category, Income, and Expenses can be staged.
