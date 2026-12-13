@@ -47,6 +47,25 @@ class WorkbookSnapshot:
 
 
 @dataclass(frozen=True)
+class MoneyPulsePeriod:
+    """Aggregated totals for one completed calendar month."""
+
+    period: str
+    income_total: float
+    expense_total: float
+    net_total: float
+    expense_totals_by_category: Mapping[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class MoneyPulseReport:
+    """Privacy-minimized monthly aggregates and data-quality counts."""
+
+    periods: tuple[MoneyPulsePeriod, ...]
+    issue_counts: Mapping[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class WorkbookSchema:
     """Characterized structure of a supported ledger workbook."""
 
