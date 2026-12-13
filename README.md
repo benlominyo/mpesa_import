@@ -208,6 +208,13 @@ virtual environments, machine-specific configuration, previews, and generated
 packaging files are excluded from Git. Runtime audit records contain metadata
 only, never transaction descriptions or amounts.
 
+The `.github/workflows/tests.yml` workflow runs the Python and R test suites on
+macOS and Windows. It installs the Python requirements used by both suites and
+the OpenClaw MCP tests, then runs only the synthetic fixtures. A pre-test guard
+rejects tracked files in the local statement, workbook, log, and preview
+directories; the workflow has read-only repository permissions and uploads no
+artifacts. It does not use the canonical `finance.xlsx` or real statements.
+
 The Shiny app binds only to `127.0.0.1`; the workflow has no cloud upload,
 telemetry, or remote workbook synchronization. Automated tests use generated
 statements and synthetic workbook fixtures only. Review `git status` and the
