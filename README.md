@@ -47,7 +47,18 @@ python mpesa_import.py --statement path/to/statement.pdf --workbook data/workboo
 
 A write requires a rendered preview, an interactive terminal, explicit confirmation, a closed spreadsheet application, a matching workbook fingerprint, and an available writer lock. Duplicate decisions and unresolved categories must be resolved before apply. `--apply` is refused in non-interactive or CI runs.
 
-The workbook is never created by the CLI. Backups and runtime audit metadata are local and ignored by Git. Password-protected PDFs use an interactive password prompt only; passwords are not command arguments or persisted settings.
+The import CLI never creates a workbook. Backups and runtime audit metadata are local and ignored by Git. Password-protected PDFs use an interactive password prompt only; passwords are not command arguments or persisted settings.
+
+Create a blank canonical workbook only when needed:
+
+```sh
+python scripts/create_finance_template.py
+```
+
+The generator refuses to overwrite an existing workbook by default. To replace
+one, use `--replace`; it makes a timestamped copy under
+`data/workbooks/backups/` and requires typing `REPLACE` in an interactive
+terminal before writing the new template.
 
 The ledger columns are Month, Date, Description, Category, Income, Expenses, and Balance. Category suggestions come only from explicitly supplied owner-approved rules and the workbook's own category vocabulary.
 
