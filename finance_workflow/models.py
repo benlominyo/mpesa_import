@@ -31,6 +31,7 @@ class ValidationIssue:
     severity: str = "error"
     sheet: str | None = None
     coordinate: str | None = None
+    label_id: str | None = None
 
 
 @dataclass(frozen=True)
