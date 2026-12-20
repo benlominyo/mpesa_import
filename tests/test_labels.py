@@ -1,3 +1,6 @@
+import pytest
+
+from finance_workflow import labels
 from finance_workflow.labels import (
     approve_classification,
     classify_with_approved_rules,
@@ -26,6 +29,12 @@ SYNTHETIC_MERCHANTS = (Merchant("merchant_market", "Market", True),)
 SYNTHETIC_ALIASES = (
     MerchantAlias("alias_market", "merchant_market", "synthetic market", "exact", True),
 )
+
+
+def _validate_import_assignment(*args):
+    validator = getattr(labels, "validate_import_assignment", None)
+    assert callable(validator), "labels.validate_import_assignment must validate reviewed imports"
+    return validator(*args)
 
 
 def snapshot_with_labels(labels: tuple[TransactionLabel, ...]) -> WorkbookSnapshot:
@@ -118,3 +127,47 @@ def test_owner_approval_is_explicit() -> None:
     labels = approve_classification("tx-1", approved)
     assert len(labels) == 3
     assert all(label.review_status == "owner-approved" for label in labels)
+
+
+def test_import_assignment_requires_active_purpose_leaf_and_valid_selected_facets() -> None:
+    assignment = ClassificationAssignment(
+        "tx-1", "flow_expense", "purpose_food", ("tag_essential",),
+        "merchant_market", "manual", 1.0, "Owner reviewed", "owner-approved",
+    )
+
+    assert _validate_import_assignment(assignment, SYNTHETIC_NODES, SYNTHETIC_MERCHANTS) == ()
+
+
+@pytest.mark.parametrize(
+    "assignment, expected_code",
+    [
+        (
+            ClassificationAssignment("tx-1", None, None, (), None, "manual", None, "", "owner-approved"),
+            "purpose_required",
+        ),
+        (
+            ClassificationAssignment("tx-1", "flow_expense", "purpose_food", (), None, "manual", None, "", "pending"),
+            "owner_approval_required",
+        ),
+        (
+            ClassificationAssignment("tx-1", "flow_unknown", "purpose_food", (), None, "manual", None, "", "owner-approved"),
+            "invalid_flow",
+        ),
+        (
+            ClassificationAssignment("tx-1", "flow_expense", "purpose_food", ("purpose_food",), None, "manual", None, "", "owner-approved"),
+            "invalid_tag",
+        ),
+        (
+            ClassificationAssignment("tx-1", "flow_expense", "purpose", (), None, "manual", None, "", "owner-approved"),
+            "purpose_not_leaf",
+        ),
+        (
+            ClassificationAssignment("tx-1", "flow_expense", "purpose_food", (), "merchant_unknown", "manual", None, "", "owner-approved"),
+            "invalid_merchant",
+        ),
+    ],
+)
+def test_import_assignment_validation_fails_closed(assignment, expected_code: str) -> None:
+    issues = _validate_import_assignment(assignment, SYNTHETIC_NODES, SYNTHETIC_MERCHANTS)
+
+    assert expected_code in {issue.code for issue in issues}

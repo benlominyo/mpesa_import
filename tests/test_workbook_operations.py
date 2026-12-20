@@ -1,17 +1,102 @@
 import builtins
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
 
-from finance_workflow.models import ChangePreview, RowProposal
+from finance_workflow.models import ChangePreview, DuplicateCandidate, RowProposal, ValidationIssue
 from finance_workflow.operations import apply_preview, preview_edits, preview_import
 from finance_workflow.statement import parse_statement
+from finance_workflow.taxonomy import ClassificationAssignment, taxonomy_fingerprint
 from finance_workflow.workbook import read_snapshot, workbook_fingerprint, writer_lock
 from tests.fixtures.statements import write_synthetic_pdf
 from tests.fixtures.workbooks import create_supported_workbook
+
+
+def _classification_workbook(path: Path) -> Path:
+    workbook_path = create_supported_workbook(path)
+    workbook = load_workbook(workbook_path)
+
+    taxonomy = workbook["Taxonomy"]
+    for row_index, values in enumerate(
+        (
+            ("purpose_root", "purpose", "Purpose", None, True),
+            ("purpose_food", "purpose", "Food", "purpose_root", True),
+            ("purpose_groceries", "purpose", "Groceries", "purpose_food", True),
+            ("purpose_inactive", "purpose", "Inactive", None, False),
+            ("tag_essential", "tag", "Essential", None, True),
+            ("tag_inactive", "tag", "Inactive Tag", None, False),
+            ("flow_expense", "flow", "Expense", None, True),
+            ("flow_inactive", "flow", "Inactive Flow", None, False),
+        ),
+        start=2,
+    ):
+        for column, value in enumerate(values, start=1):
+            taxonomy.cell(row_index, column, value)
+    taxonomy.tables["TaxonomyTable"].ref = "A1:E9"
+
+    merchants = workbook["Merchants"]
+    for row_index, values in enumerate(
+        (
+            ("merchant_market", "Synthetic Market", True),
+            ("merchant_other", "Synthetic Other Merchant", True),
+            ("merchant_inactive", "Inactive Merchant", False),
+        ),
+        start=2,
+    ):
+        for column, value in enumerate(values, start=1):
+            merchants.cell(row_index, column, value)
+    merchants.tables["MerchantsTable"].ref = "A1:C4"
+
+    workbook.save(workbook_path)
+    workbook.close()
+    return workbook_path
+
+
+def _approved_assignment(transaction_id: str) -> ClassificationAssignment:
+    return ClassificationAssignment(
+        transaction_id,
+        "flow_expense",
+        "purpose_groceries",
+        ("tag_essential",),
+        "merchant_market",
+        "manual",
+        1.0,
+        "Explicit synthetic owner decision",
+        "owner-approved",
+    )
+
+
+def _import_proposal(transaction_id: str, description: str, classification=None) -> RowProposal:
+    return RowProposal(
+        "January",
+        0,
+        after={
+            "Month": "January",
+            "Date": "2026-01-20",
+            "Description": description,
+            "Category": None,
+            "Income": None,
+            "Expenses": 7.5,
+            "Balance": None,
+            "Transaction ID": transaction_id,
+        },
+        classification=classification,
+    )
+
+
+def _reviewed_import_preview(workbook: Path, proposals, duplicate_candidates=(), issues=()) -> ChangePreview:
+    snapshot = read_snapshot(workbook)
+    return ChangePreview(
+        source_fingerprint=snapshot.fingerprint_sha256,
+        row_proposals=tuple(proposals),
+        duplicate_candidates=tuple(duplicate_candidates),
+        issues=tuple(issues),
+        taxonomy_fingerprint=taxonomy_fingerprint(snapshot.taxonomy_nodes, snapshot.merchant_aliases),
+    )
 
 
 def test_preview_does_not_mutate_workbook(tmp_path: Path) -> None:
@@ -210,4 +295,174 @@ def test_excel_lock_file_blocks_apply(tmp_path: Path) -> None:
 
     assert not result.success
     assert any(issue.code == "workbook_locked" for issue in result.issues)
+    assert workbook.read_bytes() == before
+
+
+def test_mixed_duplicate_skip_does_not_write_skipped_row(tmp_path: Path) -> None:
+    workbook = _classification_workbook(tmp_path / "private" / "ledger.xlsx")
+    preview = _reviewed_import_preview(
+        workbook,
+        (
+            _import_proposal("tx-skipped", "Synthetic Skipped Purchase"),
+            _import_proposal("tx-accepted", "Synthetic Accepted Purchase", _approved_assignment("tx-accepted")),
+        ),
+        (
+            DuplicateCandidate(None, "synthetic duplicate", 0, "skip"),
+            DuplicateCandidate(None, "synthetic duplicate", 1, "import"),
+        ),
+    )
+
+    result = apply_preview(workbook, preview, confirmed=True)
+
+    assert result.success
+    snapshot = read_snapshot(workbook)
+    assert "tx-accepted" in {row.transaction_id for row in snapshot.transactions}
+    assert "tx-skipped" not in {row.transaction_id for row in snapshot.transactions}
+    assert {label.transaction_id for label in snapshot.transaction_labels} == {"tx-accepted"}
+    record = json.loads((tmp_path / "local-data" / "import-log.jsonl").read_text().splitlines()[0])
+    assert record["row_count"] == 1
+
+
+def test_all_duplicate_rows_skipped_do_not_write(tmp_path: Path) -> None:
+    workbook = _classification_workbook(tmp_path / "ledger.xlsx")
+    before = workbook.read_bytes()
+    preview = _reviewed_import_preview(
+        workbook,
+        (_import_proposal("tx-skipped", "Synthetic Skipped Purchase"),),
+        (DuplicateCandidate(None, "synthetic duplicate", 0, "skip"),),
+    )
+
+    result = apply_preview(workbook, preview, confirmed=True)
+
+    assert not result.success
+    assert any(issue.code == "no_apply_rows" for issue in result.issues)
+    assert workbook.read_bytes() == before
+
+
+def test_resolved_duplicate_review_issue_does_not_block_apply(tmp_path: Path) -> None:
+    workbook = _classification_workbook(tmp_path / "ledger.xlsx")
+    preview = _reviewed_import_preview(
+        workbook,
+        (_import_proposal("tx-reviewed", "Synthetic Reviewed Purchase", _approved_assignment("tx-reviewed")),),
+        (DuplicateCandidate(None, "synthetic duplicate", 0, "import"),),
+        (ValidationIssue("duplicate_review_required", "Synthetic duplicate requires a decision"),),
+    )
+
+    result = apply_preview(workbook, preview, confirmed=True)
+
+    assert result.success
+    assert "tx-reviewed" in {row.transaction_id for row in read_snapshot(workbook).transactions}
+
+
+@pytest.mark.parametrize(
+    "case",
+    (
+        "missing_classification",
+        "pending_classification",
+        "unknown_purpose",
+        "inactive_purpose",
+        "unknown_flow",
+        "inactive_flow",
+        "wrong_flow_dimension",
+        "wrong_tag_dimension",
+        "unknown_tag",
+        "inactive_tag",
+        "duplicate_tag",
+        "non_leaf_purpose",
+        "unknown_merchant",
+        "inactive_merchant",
+    ),
+)
+def test_import_apply_rejects_missing_or_invalid_assignment(tmp_path: Path, case: str) -> None:
+    workbook = _classification_workbook(tmp_path / "ledger.xlsx")
+    before = workbook.read_bytes()
+    assignment = _approved_assignment("tx-invalid")
+    if case == "missing_classification":
+        assignment = None
+    elif case == "pending_classification":
+        assignment = replace(assignment, review_status="pending")
+    elif case == "unknown_purpose":
+        assignment = replace(assignment, purpose_leaf_id="purpose_unknown")
+    elif case == "inactive_purpose":
+        assignment = replace(assignment, purpose_leaf_id="purpose_inactive")
+    elif case == "unknown_flow":
+        assignment = replace(assignment, flow_id="flow_unknown")
+    elif case == "inactive_flow":
+        assignment = replace(assignment, flow_id="flow_inactive")
+    elif case == "wrong_flow_dimension":
+        assignment = replace(assignment, flow_id="purpose_groceries")
+    elif case == "wrong_tag_dimension":
+        assignment = replace(assignment, tag_ids=("purpose_groceries",))
+    elif case == "unknown_tag":
+        assignment = replace(assignment, tag_ids=("tag_unknown",))
+    elif case == "inactive_tag":
+        assignment = replace(assignment, tag_ids=("tag_inactive",))
+    elif case == "duplicate_tag":
+        assignment = replace(assignment, tag_ids=("tag_essential", "tag_essential"))
+    elif case == "non_leaf_purpose":
+        assignment = replace(assignment, purpose_leaf_id="purpose_food")
+    elif case == "unknown_merchant":
+        assignment = replace(assignment, merchant_id="merchant_unknown")
+    elif case == "inactive_merchant":
+        assignment = replace(assignment, merchant_id="merchant_inactive")
+    preview = _reviewed_import_preview(
+        workbook,
+        (_import_proposal("tx-invalid", "Synthetic Invalid Purchase", assignment),),
+    )
+
+    result = apply_preview(workbook, preview, confirmed=True)
+
+    assert not result.success
+    assert result.issues
+    assert workbook.read_bytes() == before
+    assert not (tmp_path / "backups" / "ledger").exists()
+
+
+def test_approved_classification_and_merchant_rule_round_trip(tmp_path: Path) -> None:
+    workbook = _classification_workbook(tmp_path / "ledger.xlsx")
+    preview = _reviewed_import_preview(
+        workbook,
+        (_import_proposal("tx-approved", "Synthetic Grocery Purchase", _approved_assignment("tx-approved")),),
+    )
+
+    result = apply_preview(workbook, preview, confirmed=True)
+
+    assert result.success
+    snapshot = read_snapshot(workbook)
+    labels = {label.dimension: label for label in snapshot.transaction_labels}
+    assert set(labels) == {"purpose", "flow", "tag"}
+    assert labels["purpose"].label_id == "purpose_groceries"
+    assert labels["purpose"].review_status == "owner-approved"
+    assert labels["flow"].label_id == "flow_expense"
+    assert labels["tag"].label_id == "tag_essential"
+    assert len(snapshot.merchant_aliases) == 1
+    alias = snapshot.merchant_aliases[0]
+    assert alias.merchant_id == "merchant_market"
+    assert alias.normalized_pattern == "synthetic grocery purchase"
+    assert alias.match_type == "exact"
+
+    saved = load_workbook(workbook)
+    assert saved["Transaction Labels"].tables["TransactionLabelsTable"].ref == "A1:E4"
+    assert saved["Merchant Aliases"].tables["MerchantAliasesTable"].ref == "A1:E2"
+    saved.close()
+
+
+def test_conflicting_merchant_alias_blocks_apply(tmp_path: Path) -> None:
+    workbook = _classification_workbook(tmp_path / "ledger.xlsx")
+    saved = load_workbook(workbook)
+    aliases = saved["Merchant Aliases"]
+    aliases.append(["alias-conflict", "merchant_other", "synthetic grocery purchase", "exact", True])
+    aliases.tables["MerchantAliasesTable"].ref = "A1:E2"
+    saved.save(workbook)
+    saved.close()
+    before = workbook.read_bytes()
+    preview = _reviewed_import_preview(
+        workbook,
+        (_import_proposal("tx-approved", "Synthetic Grocery Purchase", _approved_assignment("tx-approved")),),
+    )
+
+    result = apply_preview(workbook, preview, confirmed=True)
+
+    assert not result.success
+    assert result.issues
     assert workbook.read_bytes() == before
