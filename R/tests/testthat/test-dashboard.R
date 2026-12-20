@@ -1,4 +1,5 @@
 source("../../modules/dashboard.R")
+source("../../modules/classification.R")
 source("../../modules/transactions.R")
 
 test_that("dashboard totals use ledger values and report quality warnings", {
@@ -37,4 +38,46 @@ test_that("refresh policy reloads only on action or file change", {
   expect_true(should_refresh_snapshot(last_mtime = 10, current_mtime = 11))
   expect_false(should_refresh_snapshot(last_mtime = 10, current_mtime = 10))
   expect_true(should_refresh_snapshot(last_mtime = 10, current_mtime = 10, user_action = TRUE))
+})
+
+
+test_that("cluster summary carries aggregate diagnostics without exposing row details", {
+  report <- list(period = "2026-05", chosen_cluster_count = 2, random_state = 42,
+    feature_mode = "spending_pattern", provisional = TRUE, quality = 10.5,
+    stability = NULL, suppressed_reason = "", aggregate_descriptors = list(
+      list(provisional_cluster_id = "provisional-0", member_count = 3,
+        aggregate_mean = 25, transaction_id = "private-tx", description = "private")))
+
+  summary <- dashboard_cluster_summary(report)
+  display <- dashboard_cluster_summary_text(summary)
+
+  expect_equal(summary$quality, 10.5)
+  expect_equal(summary$aggregate_descriptors[[1]]$member_count, 3L)
+  expect_match(display, "Provisional exploration only")
+  expect_match(display, "spending_pattern")
+  expect_false(any(grepl("private-tx|private|source_row", paste(unlist(summary), collapse = " "))))
+})
+
+
+test_that("analytics request validation requires explicit semantic mappings", {
+  snapshot <- list(transactions = list(list(period = "2026-06")), taxonomy_nodes = list(
+    list(label_id = "purpose_food", dimension = "purpose", display_name = "Food", parent_id = NULL, active = TRUE),
+    list(label_id = "flow_1", dimension = "flow", display_name = "One", parent_id = NULL, active = TRUE),
+    list(label_id = "flow_2", dimension = "flow", display_name = "Two", parent_id = NULL, active = TRUE),
+    list(label_id = "flow_3", dimension = "flow", display_name = "Three", parent_id = NULL, active = TRUE),
+    list(label_id = "flow_4", dimension = "flow", display_name = "Four", parent_id = NULL, active = TRUE)
+  ))
+  flows <- list(expense = "flow_1", income = "flow_2", transfer = "flow_3", refund = "flow_4")
+
+  missing <- analytics_request_validation(snapshot, "2026-06", "purpose_food", flows[1:2], 2, "text_merchant")
+  valid <- analytics_request_validation(snapshot, "2026-06", "purpose_food", flows, 2, "text_merchant")
+
+  expect_false(missing$valid)
+  expect_match(missing$reason, "Flow")
+  expect_true(valid$valid)
+  expect_equal(valid$period, "2026-06")
+  expect_equal(valid$food_purpose_ids, "purpose_food")
+  expect_identical(valid$flow_mapping, flows)
+  expect_equal(valid$n_clusters, 2L)
+  expect_equal(valid$feature_mode, "text_merchant")
 })

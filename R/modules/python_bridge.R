@@ -112,3 +112,153 @@ finance_initialize_python <- function(repo_root, python_path = NULL) {
 
   invisible(selected_python)
 }
+
+analytics_python_field <- function(value, name, default = NULL) {
+  field <- if (is.list(value) && name %in% names(value)) {
+    value[[name]]
+  } else if (requireNamespace("reticulate", quietly = TRUE) && reticulate::is_py_object(value)) {
+    reticulate::py_get_attr(value, name)
+  } else {
+    default
+  }
+  if (is.null(field)) return(default)
+  if (requireNamespace("reticulate", quietly = TRUE) && reticulate::is_py_object(field)) {
+    field <- reticulate::py_to_r(field)
+  }
+  if (is.null(field)) default else field
+}
+
+analytics_scalar_number <- function(value, default = NA_real_) {
+  converted <- suppressWarnings(as.numeric(value))
+  if (length(converted) != 1L || is.na(converted)) default else converted
+}
+
+analytics_scalar_integer <- function(value, default = 0L) {
+  converted <- suppressWarnings(as.integer(value))
+  if (length(converted) != 1L || is.na(converted)) default else converted
+}
+
+analytics_plain_descriptors <- function(value) {
+  if (is.null(value)) return(list())
+  if (requireNamespace("reticulate", quietly = TRUE) && reticulate::is_py_object(value)) {
+    value <- reticulate::py_to_r(value)
+  }
+  lapply(value, function(item) list(
+    provisional_cluster_id = as.character(analytics_python_field(item, "provisional_cluster_id", "")),
+    member_count = analytics_scalar_integer(analytics_python_field(item, "member_count", 0L)),
+    aggregate_mean = analytics_scalar_number(analytics_python_field(item, "aggregate_mean", NA_real_))
+  ))
+}
+
+analytics_plain_food_share_report <- function(report) {
+  list(
+    period = as.character(analytics_python_field(report, "period", "")),
+    gross_purchase_amount = analytics_scalar_number(analytics_python_field(report, "gross_purchase_amount", 0), 0),
+    gross_purchase_count = analytics_scalar_integer(analytics_python_field(report, "gross_purchase_count", 0L)),
+    food_numerator_amount = analytics_scalar_number(analytics_python_field(report, "food_numerator_amount", 0), 0),
+    food_numerator_count = analytics_scalar_integer(analytics_python_field(report, "food_numerator_count", 0L)),
+    gross_amount_share = analytics_scalar_number(analytics_python_field(report, "gross_amount_share", NA_real_)),
+    gross_count_share = analytics_scalar_number(analytics_python_field(report, "gross_count_share", NA_real_)),
+    classified_only_amount_share = analytics_scalar_number(analytics_python_field(report, "classified_only_amount_share", NA_real_)),
+    purpose_coverage_amount = analytics_scalar_number(analytics_python_field(report, "purpose_coverage_amount", 0), 0),
+    purpose_coverage_count = analytics_scalar_number(analytics_python_field(report, "purpose_coverage_count", 0), 0),
+    excluded_income_amount = analytics_scalar_number(analytics_python_field(report, "excluded_income_amount", 0), 0),
+    excluded_transfer_amount = analytics_scalar_number(analytics_python_field(report, "excluded_transfer_amount", 0), 0),
+    excluded_refund_amount = analytics_scalar_number(analytics_python_field(report, "excluded_refund_amount", 0), 0),
+    suppressed_reason = as.character(analytics_python_field(report, "suppressed_reason", ""))
+  )
+}
+
+analytics_plain_cluster_report <- function(report, source_fingerprint = NULL) {
+  fingerprint <- analytics_python_field(report, "source_fingerprint", source_fingerprint %||% "")
+  list(
+    period = as.character(analytics_python_field(report, "period", "")),
+    chosen_cluster_count = analytics_scalar_integer(analytics_python_field(report, "chosen_cluster_count", 0L)),
+    random_state = analytics_scalar_integer(analytics_python_field(report, "random_state", 42L), 42L),
+    feature_mode = as.character(analytics_python_field(report, "feature_mode", "text_merchant")),
+    provisional = isTRUE(analytics_python_field(report, "provisional", TRUE)),
+    quality = analytics_scalar_number(analytics_python_field(report, "quality", NA_real_)),
+    stability = analytics_scalar_number(analytics_python_field(report, "stability", NA_real_)),
+    suppressed_reason = as.character(analytics_python_field(report, "suppressed_reason", "")),
+    aggregate_descriptors = analytics_plain_descriptors(analytics_python_field(report, "aggregate_descriptors", list())),
+    source_fingerprint = as.character(fingerprint %||% "")
+  )
+}
+
+analytics_food_share_from_snapshot <- function(snapshot, period, food_purpose_ids, flow_mapping, builder) {
+  if (!is.function(builder) && !(requireNamespace("reticulate", quietly = TRUE) && reticulate::is_py_object(builder))) {
+    stop("A Python Food-share builder is required", call. = FALSE)
+  }
+  raw <- builder(snapshot, period = period,
+    food_purpose_ids = as.list(unique(as.character(food_purpose_ids))),
+    flow_mapping = as.list(flow_mapping))
+  analytics_plain_food_share_report(raw)
+}
+
+analytics_cluster_report_from_snapshot <- function(snapshot, period, n_clusters, random_state = 42L,
+    feature_mode = "text_merchant", source_fingerprint = "", builder) {
+  if (!is.function(builder) && !(requireNamespace("reticulate", quietly = TRUE) && reticulate::is_py_object(builder))) {
+    stop("A Python cluster builder is required", call. = FALSE)
+  }
+  raw <- builder(snapshot, period = period, n_clusters = as.integer(n_clusters),
+    random_state = as.integer(random_state), feature_mode = feature_mode)
+  analytics_plain_cluster_report(raw, source_fingerprint)
+}
+
+analytics_cluster_members_from_python <- function(members) {
+  if (requireNamespace("reticulate", quietly = TRUE) && reticulate::is_py_object(members)) {
+    members <- reticulate::py_to_r(members)
+  }
+  rows <- lapply(members, function(member) {
+    date <- analytics_python_field(member, "date", "")
+    if (inherits(date, "Date") || inherits(date, "POSIXt")) date <- as.character(date)
+    data.frame(
+      date = as.character(date %||% ""),
+      description = as.character(analytics_python_field(member, "description", "")),
+      income = analytics_scalar_number(analytics_python_field(member, "income", NA_real_)),
+      expenses = analytics_scalar_number(analytics_python_field(member, "expenses", NA_real_)),
+      stringsAsFactors = FALSE
+    )
+  })
+  if (!length(rows)) return(data.frame(date = character(), description = character(), income = numeric(), expenses = numeric()))
+  do.call(rbind, rows)
+}
+
+finance_analytics_context <- function(workbook_path, python_path = NULL, repo_root = NULL) {
+  if (is.null(repo_root)) stop("The finance repository root is required to initialize Python", call. = FALSE)
+  finance_initialize_python(repo_root, python_path)
+  workflow <- reticulate::import("finance_workflow", convert = FALSE)
+  analytics <- reticulate::import("finance_workflow.analytics", convert = FALSE)
+  snapshot <- workflow$read_snapshot(reticulate::r_to_py(normalizePath(workbook_path, mustWork = TRUE)))
+  list(snapshot = snapshot, analytics = analytics)
+}
+
+python_food_share_report <- function(workbook_path, period, food_purpose_ids, flow_mapping,
+    python_path = NULL, repo_root = NULL) {
+  context <- finance_analytics_context(workbook_path, python_path, repo_root)
+  report <- analytics_food_share_from_snapshot(context$snapshot, period, food_purpose_ids, flow_mapping,
+    context$analytics$build_food_share)
+  report$source_fingerprint <- as.character(reticulate::py_to_r(context$snapshot$fingerprint_sha256))
+  report
+}
+
+python_cluster_report <- function(workbook_path, period, n_clusters, feature_mode = "text_merchant",
+    random_state = 42L, python_path = NULL, repo_root = NULL) {
+  context <- finance_analytics_context(workbook_path, python_path, repo_root)
+  fingerprint <- as.character(reticulate::py_to_r(context$snapshot$fingerprint_sha256))
+  analytics_cluster_report_from_snapshot(context$snapshot, period, n_clusters, random_state,
+    feature_mode, fingerprint, context$analytics$discover_clusters)
+}
+
+python_cluster_members <- function(workbook_path, period, n_clusters, feature_mode, cluster_id,
+    expected_source_fingerprint, random_state = 42L, python_path = NULL, repo_root = NULL) {
+  context <- finance_analytics_context(workbook_path, python_path, repo_root)
+  fingerprint <- as.character(reticulate::py_to_r(context$snapshot$fingerprint_sha256))
+  if (!nzchar(expected_source_fingerprint) || !identical(fingerprint, expected_source_fingerprint)) {
+    stop("The workbook changed after cluster analysis; rerun analytics before drilling down.", call. = FALSE)
+  }
+  report <- context$analytics$discover_clusters(context$snapshot, period = period,
+    n_clusters = as.integer(n_clusters), random_state = as.integer(random_state), feature_mode = feature_mode)
+  members <- context$analytics$cluster_members(context$snapshot, report, cluster_id)
+  analytics_cluster_members_from_python(members)
+}

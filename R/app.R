@@ -55,7 +55,10 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         shiny::numericInput("editExpenses", "Expenses", value = NA, step = 0.01),
         shiny::actionButton("stageEdit", "Stage transaction edit"),
         shiny::checkboxInput("confirmApply", "I reviewed the preview and confirm apply", FALSE),
-        shiny::actionButton("applyChange", "Apply approved change")
+        shiny::actionButton("applyChange", "Apply approved change"),
+        shiny::hr(),
+        shiny::h3("Local spending analytics"),
+        shiny::uiOutput("analyticsControls")
       ),
       shiny::mainPanel(
         shiny::uiOutput("qualityWarnings"),
@@ -67,8 +70,11 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         shiny::verbatimTextOutput("changePreview"),
         shiny::textOutput("applyResult"),
         shiny::h3("Classification analytics"),
-        shiny::textOutput("foodShareAnalytics"),
-        shiny::textOutput("clusterAnalytics"),
+        shiny::verbatimTextOutput("foodShareAnalytics"),
+        shiny::verbatimTextOutput("clusterAnalytics"),
+        shiny::tableOutput("clusterSummaryTable"),
+        shiny::uiOutput("clusterDrilldownControl"),
+        shiny::tableOutput("clusterMemberRows"),
         shiny::fluidRow(
           shiny::column(4, shiny::h3("Income"), shiny::textOutput("income")),
           shiny::column(4, shiny::h3("Expenses"), shiny::textOutput("expenses")),
@@ -83,6 +89,10 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
     snapshot <- shiny::reactiveVal(NULL)
     stagedPreview <- shiny::reactiveVal(NULL)
     applyStatus <- shiny::reactiveVal("")
+    foodShareReport <- shiny::reactiveVal(NULL)
+    clusterReport <- shiny::reactiveVal(NULL)
+    clusterMemberRows <- shiny::reactiveVal(NULL)
+    analyticsStatus <- shiny::reactiveVal("Mapping required: choose a period, a Purpose subtree, and four distinct Flow meanings.")
     reset_apply_confirmation <- function() {
       shiny::updateCheckboxInput(session, "confirmApply", value = FALSE)
     }
@@ -91,6 +101,10 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       path <- trimws(input$workbook)
       if (!nzchar(path) || !file.exists(path)) {
         stagedPreview(NULL)
+        foodShareReport(NULL)
+        clusterReport(NULL)
+        clusterMemberRows(NULL)
+        analyticsStatus("Mapping required: choose a period, a Purpose subtree, and four distinct Flow meanings.")
         reset_apply_confirmation()
         snapshot(list(transactions = list(), issues = list(
           list(code = "missing_workbook", severity = "error", message = "Select an existing local workbook")
@@ -111,6 +125,10 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         }
       }
       snapshot(current)
+      foodShareReport(NULL)
+      clusterReport(NULL)
+      clusterMemberRows(NULL)
+      analyticsStatus("Mapping required: choose a period, a Purpose subtree, and four distinct Flow meanings.")
     }
 
     shiny::observeEvent(input$refresh, load_snapshot(), ignoreNULL = FALSE)
@@ -246,6 +264,110 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       }
     })
 
+    output$analyticsControls <- shiny::renderUI({
+      current <- snapshot()
+      if (is.null(current)) return(shiny::p("Mapping required: load a local workbook first."))
+      periods <- analytics_period_choices(current)
+      purpose_choices <- analytics_active_purpose_choices(current)
+      flow_choices <- analytics_active_flow_choices(current)
+      shiny::tagList(
+        shiny::selectInput("analyticsPeriod", "Year-month", choices = c("Select period" = "", stats::setNames(periods, periods))),
+        shiny::selectInput("foodPurposeRoot", "Food Purpose subtree", choices = c("Select Purpose" = "", purpose_choices)),
+        shiny::helpText("Choose the Purpose node whose active descendants make up the Food numerator."),
+        shiny::selectInput("flowExpense", "Flow meaning: expense", choices = c("Select Flow ID" = "", flow_choices)),
+        shiny::selectInput("flowIncome", "Flow meaning: income", choices = c("Select Flow ID" = "", flow_choices)),
+        shiny::selectInput("flowTransfer", "Flow meaning: transfer", choices = c("Select Flow ID" = "", flow_choices)),
+        shiny::selectInput("flowRefund", "Flow meaning: refund", choices = c("Select Flow ID" = "", flow_choices)),
+        shiny::numericInput("clusterCount", "Provisional cluster count", value = 3, min = 2, step = 1),
+        shiny::selectInput("clusterFeatureMode", "Cluster features", choices = c(
+          "Text and merchant patterns" = "text_merchant",
+          "Spending pattern (text + scaled amounts)" = "spending_pattern"
+        )),
+        shiny::actionButton("runAnalytics", "Run local analytics")
+      )
+    })
+
+    shiny::observeEvent(input$runAnalytics, {
+      current <- snapshot()
+      if (is.null(current)) {
+        analyticsStatus("Mapping required: load a local workbook and select its analytics controls.")
+        foodShareReport(NULL)
+        clusterReport(NULL)
+        return(invisible(NULL))
+      }
+      flow_selections <- list(
+        expense = input$flowExpense %||% "",
+        income = input$flowIncome %||% "",
+        transfer = input$flowTransfer %||% "",
+        refund = input$flowRefund %||% ""
+      )
+      selection <- analytics_request_validation(current, input$analyticsPeriod,
+        input$foodPurposeRoot, flow_selections, input$clusterCount, input$clusterFeatureMode)
+      if (!isTRUE(selection$valid)) {
+        analyticsStatus(paste("Mapping required:", selection$reason))
+        foodShareReport(NULL)
+        clusterReport(NULL)
+        clusterMemberRows(NULL)
+        return(invisible(NULL))
+      }
+
+      workbook <- trimws(input$workbook)
+      analyticsStatus("Running validated local reports…")
+      food <- tryCatch(python_food_share_report(workbook, selection$period,
+        selection$food_purpose_ids, selection$flow_mapping, python_path, repo_root),
+        error = function(error) list(period = selection$period, suppressed_reason =
+          "Food analytics unavailable; check the workbook and local Python setup, then retry."))
+      clusters <- tryCatch(python_cluster_report(workbook, selection$period,
+        selection$n_clusters, selection$feature_mode, selection$random_state, python_path, repo_root),
+        error = function(error) list(period = selection$period, chosen_cluster_count = selection$n_clusters,
+          random_state = selection$random_state, feature_mode = selection$feature_mode,
+          provisional = TRUE, quality = NA_real_, stability = NA_real_, aggregate_descriptors = list(),
+          suppressed_reason = "Cluster analytics unavailable; check the workbook and local Python setup, then retry.",
+          source_fingerprint = ""))
+
+      if (!identical(as.character(food$source_fingerprint %||% ""), as.character(current$fingerprint %||% "")) ||
+          !identical(as.character(clusters$source_fingerprint %||% ""), as.character(current$fingerprint %||% ""))) {
+        food$suppressed_reason <- "The workbook changed during analytics; refresh the snapshot and rerun."
+        clusters$suppressed_reason <- "The workbook changed during analytics; refresh the snapshot and rerun."
+        clusters$aggregate_descriptors <- list()
+        clusters$source_fingerprint <- ""
+      }
+      foodShareReport(food)
+      clusterReport(clusters)
+      clusterMemberRows(NULL)
+      analyticsStatus("")
+    }, ignoreInit = TRUE)
+
+    output$clusterDrilldownControl <- shiny::renderUI({
+      report <- clusterReport()
+      if (is.null(report)) return(NULL)
+      summary <- dashboard_cluster_summary(report)
+      descriptors <- dashboard_cluster_descriptor_table(summary)
+      if (nzchar(summary$suppressed_reason) || !nrow(descriptors)) {
+        return(shiny::p(summary$suppressed_reason %||% "No clusters are available for drill-down."))
+      }
+      labels <- paste0(descriptors$provisional_cluster_id, " (", descriptors$member_count, " rows)")
+      shiny::tagList(
+        shiny::selectInput("clusterDrilldown", "Inspect one provisional cluster",
+          choices = stats::setNames(descriptors$provisional_cluster_id, labels)),
+        shiny::actionButton("viewClusterMembers", "View selected local members")
+      )
+    })
+
+    shiny::observeEvent(input$viewClusterMembers, {
+      report <- clusterReport()
+      current <- snapshot()
+      if (is.null(report) || is.null(current) || !nzchar(input$clusterDrilldown %||% "")) {
+        clusterMemberRows(NULL)
+        return(invisible(NULL))
+      }
+      rows <- tryCatch(python_cluster_members(trimws(input$workbook), report$period,
+        report$chosen_cluster_count, report$feature_mode, input$clusterDrilldown,
+        report$source_fingerprint, report$random_state, python_path, repo_root),
+        error = function(error) NULL)
+      clusterMemberRows(rows)
+    }, ignoreInit = TRUE)
+
     rows <- shiny::reactive({
       current <- snapshot()
       if (is.null(current)) return(normalize_ledger_rows(list(transactions = list())))
@@ -367,12 +489,28 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
     output$applyResult <- shiny::renderText({ applyStatus() })
 
     output$foodShareAnalytics <- shiny::renderText({
-      "Food share: refresh through the validated approved Purpose/Flow labels."
+      report <- foodShareReport()
+      if (is.null(report)) return(analyticsStatus())
+      dashboard_food_share_text(dashboard_food_share_summary(report))
     })
 
     output$clusterAnalytics <- shiny::renderText({
-      "Provisional exploration only; clusters are not taxonomy labels or import decisions."
+      report <- clusterReport()
+      if (is.null(report)) return("Provisional clustering: run analytics after the period, Purpose subtree, Flow mapping, count, and feature mode are selected.")
+      dashboard_cluster_summary_text(dashboard_cluster_summary(report))
     })
+
+    output$clusterSummaryTable <- shiny::renderTable({
+      report <- clusterReport()
+      if (is.null(report)) return(data.frame())
+      dashboard_cluster_descriptor_table(dashboard_cluster_summary(report))
+    }, bordered = TRUE, striped = TRUE)
+
+    output$clusterMemberRows <- shiny::renderTable({
+      member_rows <- clusterMemberRows()
+      if (is.null(member_rows)) return(data.frame())
+      member_rows
+    }, bordered = TRUE, striped = TRUE)
 
     output$qualityWarnings <- shiny::renderUI({
       current <- snapshot()

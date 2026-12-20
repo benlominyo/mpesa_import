@@ -305,25 +305,25 @@ The findings are cross-cutting but share one acceptance boundary: a reviewed cla
 - `dashboard_cluster_summary(report)` displays provisional state, period, chosen cluster count, diagnostics, and suppression reason; member rows are requested only after deliberate local drill-down.
 - The Shiny analytics controls select a concrete year-month, one active Purpose node whose active descendants define the Food numerator, four distinct active Flow nodes for `expense`/`income`/`transfer`/`refund`, cluster count, and feature mode. No semantic ID is inferred from its display text. Until required selections are valid, show a safe “mapping required” state.
 
-- [ ] **Step 1: Add failing R tests for actual report bridge outputs and displayed values**
+- [x] **Step 1: Add failing R tests for actual report bridge outputs and displayed values**
 
   Extend analytics tests to verify required values and exclusions survive conversion, denominator labels are explicit, missing/duplicate Flow selections disable Food shares, and no description/transaction ID/source row enters aggregate summaries. Verify cluster selection controls pass the selected period, `k`, and feature mode.
 
-- [ ] **Step 2: Run targeted tests and confirm only placeholder panels exist**
+- [x] **Step 2: Run targeted tests and confirm only placeholder panels exist**
 
   Run: `Rscript -e 'testthat::test_file("R/tests/testthat/test-classification-analytics.R"); testthat::test_file("R/tests/testthat/test-dashboard.R")'`
   Expected: FAIL because `R/app.R` currently renders fixed explanatory strings.
 
-- [ ] **Step 3: Bridge real validated aggregate results and replace placeholders**
+- [x] **Step 3: Bridge real validated aggregate results and replace placeholders**
 
   Request Python reports from the selected workbook snapshot using the selected year-month, active Purpose subtree, and four distinct Flow IDs. Provide selectors for cluster count and the two declared feature modes. Display returned values and a deliberate per-cluster drill-down table by calling `cluster_members`; if mappings/data are insufficient, show the Python safe suppression reason. Never infer Flow meaning from ID/display text, synthesize a Food result, or name clusters semantically.
 
-- [ ] **Step 4: Run R analytics and full R test suites**
+- [x] **Step 4: Run R analytics and full R test suites**
 
   Run: `Rscript -e 'testthat::test_dir("R/tests/testthat")'`
   Expected: PASS; Food and cluster panels are backed by real Python aggregate APIs and remain privacy-minimized.
 
-- [ ] **Step 5: Commit the live analytics panels**
+- [x] **Step 5: Commit the live analytics panels**
 
   ```bash
   git add R/modules/dashboard.R R/modules/python_bridge.R R/app.R R/tests/testthat/test-classification-analytics.R R/tests/testthat/test-dashboard.R
