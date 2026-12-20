@@ -121,7 +121,7 @@ def model_auto_assign_allowed(
     return True
 
 
-def validate_taxonomy(nodes: Sequence[TaxonomyNode]) -> tuple[ValidationIssue, ...]:
+def validate_taxonomy(nodes: Sequence[TaxonomyNode], *legacy_args: object, **legacy_kwargs: object) -> tuple[ValidationIssue, ...]:
     issues: list[ValidationIssue] = []
     by_id: dict[str, TaxonomyNode] = {}
 

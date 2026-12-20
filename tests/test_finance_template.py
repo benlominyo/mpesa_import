@@ -37,7 +37,7 @@ CATEGORIES = (
     "Data",
     "Uncategorized",
 )
-HEADERS = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance")
+HEADERS = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID")
 
 
 def _create_template():
@@ -63,7 +63,7 @@ def test_template_schema_and_validation(tmp_path: Path) -> None:
 
     assert result == path
     workbook = load_workbook(path, data_only=False)
-    assert workbook.sheetnames == ["Categories", *MONTHS]
+    assert workbook.sheetnames == ["Categories", *MONTHS, "Taxonomy", "Merchants", "Merchant Aliases", "Transaction Labels", "Monthly Analysis"]
     assert workbook["Categories"].sheet_state == "hidden"
     assert tuple(workbook["Categories"].cell(row, 1).value for row in range(1, 9)) == CATEGORIES
 
@@ -71,12 +71,12 @@ def test_template_schema_and_validation(tmp_path: Path) -> None:
         sheet = workbook[month]
         assert sheet["A1"].value == f"{month} Finance Ledger"
         assert all(sheet.cell(2, column).value is None for column in range(1, 8))
-        assert tuple(sheet.cell(3, column).value for column in range(1, 8)) == HEADERS
+        assert tuple(sheet.cell(3, column).value for column in range(1, 9)) == HEADERS
         assert all(sheet.cell(3, column).fill.fgColor.rgb == "00D9EAD3" for column in range(1, 8))
         assert all(sheet.cell(3, column).font.bold for column in range(1, 8))
 
         table = sheet.tables[f"Ledger_{month}"]
-        assert table.ref == "A3:G203"
+        assert table.ref == "A3:H203"
         assert table.tableStyleInfo.name == "TableStyleMedium2"
         assert sheet["G4"].value == "=SUM($E$4:E4)-SUM($F$4:F4)"
         assert sheet["G203"].value == "=SUM($E$4:E203)-SUM($F$4:F203)"
@@ -100,6 +100,87 @@ def test_template_schema_and_validation(tmp_path: Path) -> None:
     assert schema.category_choices == CATEGORIES
     assert schema.category_validation_sources == ("Categories!$A$1:$A$8",)
     assert not schema.issues
+
+
+def test_template_contains_classification_tables_and_transaction_ids(tmp_path: Path) -> None:
+    path = tmp_path / "synthetic_finance.xlsx"
+    _create_template()(path)
+
+    workbook = load_workbook(path, data_only=False)
+    expected_tables = {
+        "Taxonomy": ("TaxonomyTable", "A1:E1"),
+        "Merchants": ("MerchantsTable", "A1:C1"),
+        "Merchant Aliases": ("MerchantAliasesTable", "A1:E1"),
+        "Transaction Labels": ("TransactionLabelsTable", "A1:E1"),
+        "Monthly Analysis": ("MonthlyAnalysisTable", "A1:G1"),
+    }
+    for sheet_name, (table_name, table_ref) in expected_tables.items():
+        sheet = workbook[sheet_name]
+        assert table_name in sheet.tables
+        assert sheet.tables[table_name].ref == table_ref
+
+    for month in MONTHS:
+        sheet = workbook[month]
+        assert sheet.cell(3, 8).value == "Transaction ID"
+        assert sheet.tables[f"Ledger_{month}"].ref == "A3:H203"
+    workbook.close()
+
+
+def test_classification_validations_use_active_taxonomy(tmp_path: Path) -> None:
+    path = tmp_path / "synthetic_finance.xlsx"
+    _create_template()(path)
+
+    workbook = load_workbook(path, data_only=False)
+    taxonomy = workbook["Taxonomy"]
+    labels = workbook["Transaction Labels"]
+    aliases = workbook["Merchant Aliases"]
+
+    assert taxonomy["E1"].value == "Active"
+    label_validation = next(
+        validation for validation in labels.data_validations.dataValidation
+        if validation.sqref and "C2:C1000" in str(validation.sqref)
+    )
+    assert label_validation.formula1 == "Taxonomy!$A$2:$A$203"
+
+    alias_validation = next(
+        validation for validation in aliases.data_validations.dataValidation
+        if validation.sqref and "B2:B1000" in str(validation.sqref)
+    )
+    assert alias_validation.formula1 == "Merchants!$A$2:$A$203"
+    workbook.close()
+
+
+def test_append_preserves_new_tables_formulas_validation_and_charts(tmp_path: Path) -> None:
+    from finance_workflow.operations import apply_preview
+    from finance_workflow.models import ChangePreview, RowProposal
+    from finance_workflow.workbook import workbook_fingerprint
+
+    workbook_path = tmp_path / "synthetic_finance.xlsx"
+    _create_template()(workbook_path)
+    preview = ChangePreview(
+        source_fingerprint=workbook_fingerprint(workbook_path),
+        row_proposals=(RowProposal(
+            "January",
+            4,
+            after={"Month": "January", "Date": "2026-01-01", "Description": "Synthetic row", "Category": "Food", "Income": None, "Expenses": 1.0, "Balance": None, "Transaction ID": "synthetic-transaction-1"},
+        ),),
+    )
+
+    result = apply_preview(workbook_path, preview, confirmed=True)
+    assert result.success
+
+    saved = load_workbook(workbook_path, data_only=False)
+    assert "Taxonomy" in saved.sheetnames
+    assert "Merchants" in saved.sheetnames
+    assert "Merchant Aliases" in saved.sheetnames
+    assert "Transaction Labels" in saved.sheetnames
+    assert "Monthly Analysis" in saved.sheetnames
+    assert saved["January"]["G4"].value == "=SUM($E$4:E4)-SUM($F$4:F4)"
+    assert saved["January"]["H4"].value == "synthetic-transaction-1"
+    assert saved["January"].tables["Ledger_January"].ref == "A3:H203"
+    assert len(saved["January"].data_validations.dataValidation) == 1
+    assert len(saved["January"].conditional_formatting) == 1
+    saved.close()
 
 
 def test_template_refuses_unsafe_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

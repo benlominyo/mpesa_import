@@ -98,7 +98,7 @@ def test_confirmed_append_preserves_workbook_and_logs_metadata_only(tmp_path: Pa
     sheet = saved["January"]
     assert sheet["G6"].value == "=SUM($E$4:E6)-SUM($F$4:F6)"
     assert sheet["A100"].value == "Synthetic summary row"
-    assert sheet.tables["Ledger_January"].ref == "A3:G6"
+    assert sheet.tables["Ledger_January"].ref == "A3:H6"
     assert len(sheet.data_validations.dataValidation) == 1
     assert "D4:D100" in str(sheet.data_validations.dataValidation[0].sqref)
     assert len(sheet.conditional_formatting) == 1

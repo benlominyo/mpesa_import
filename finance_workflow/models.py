@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Mapping, Sequence
+from typing import TYPE_CHECKING, Mapping, Sequence
 
-from .taxonomy import Merchant, MerchantAlias, TaxonomyNode, TransactionLabel
+if TYPE_CHECKING:
+    from .taxonomy import Merchant, MerchantAlias, TaxonomyNode, TransactionLabel
 
 
 @dataclass(frozen=True)

@@ -29,17 +29,17 @@ def create_supported_workbook(path: Path) -> Path:
         sheet = workbook.create_sheet(sheet_name)
         sheet.append(["Synthetic Ledger"])
         sheet.append([])
-        sheet.append(VISIBLE_COLUMNS)
+        sheet.append([*VISIBLE_COLUMNS, "Transaction ID"])
 
         header_row = 3
         if sheet_name == "January":
             rows = [
-                ["January", "2026-01-05", "Synthetic salary", "Income", 1000.0, None, None],
-                ["January", "2026-01-06", "Synthetic groceries", "Food", None, 125.0, None],
+                ["January", "2026-01-05", "Synthetic salary", "Income", 1000.0, None, None, "tx-jan-salary"],
+                ["January", "2026-01-06", "Synthetic groceries", "Food", None, 125.0, None, "tx-jan-groceries"],
             ]
         else:
             rows = [
-                ["February", "2026-02-02", "Synthetic rent", "Utilities", None, 500.0, None],
+                ["February", "2026-02-02", "Synthetic rent", "Utilities", None, 500.0, None, "tx-feb-rent"],
             ]
 
         for offset, row in enumerate(rows, start=1):
@@ -48,7 +48,7 @@ def create_supported_workbook(path: Path) -> Path:
             sheet.cell(excel_row, 7, f"=SUM($E$4:E{excel_row})-SUM($F$4:F{excel_row})")
 
         last_row = header_row + len(rows)
-        table = Table(displayName=f"Ledger_{sheet_name}", ref=f"A3:G{last_row}")
+        table = Table(displayName=f"Ledger_{sheet_name}", ref=f"A3:H{last_row}")
         table.tableStyleInfo = TableStyleInfo(
             name="TableStyleMedium2", showRowStripes=True, showColumnStripes=False
         )
@@ -79,6 +79,20 @@ def create_supported_workbook(path: Path) -> Path:
         )
 
         sheet["A100"] = "Synthetic summary row"
+
+    for sheet_name, headers, table_name in (
+        ("Taxonomy", ["Label ID", "Dimension", "Display Name", "Parent ID", "Active"], "TaxonomyTable"),
+        ("Merchants", ["Merchant ID", "Display Name", "Active"], "MerchantsTable"),
+        ("Merchant Aliases", ["Alias ID", "Merchant ID", "Normalized Pattern", "Match Type", "Active"], "MerchantAliasesTable"),
+        ("Transaction Labels", ["Transaction ID", "Dimension", "Label ID", "Assignment Method", "Review Status"], "TransactionLabelsTable"),
+        ("Monthly Analysis", ["Period", "Income", "Expenses", "Net", "Unknown Purpose Expense", "Purpose Coverage", "Notes"], "MonthlyAnalysisTable"),
+    ):
+        sheet = workbook.create_sheet(sheet_name)
+        sheet.append(headers)
+        end_column = chr(ord("A") + len(headers) - 1)
+        table = Table(displayName=table_name, ref=f"A1:{end_column}1")
+        table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
+        sheet.add_table(table)
 
     workbook.save(path)
     return path

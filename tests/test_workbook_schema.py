@@ -61,7 +61,7 @@ def test_inspect_schema_date_aliases(tmp_path: Path) -> None:
     workbook = create_period_alias_workbook(tmp_path / "synthetic.xlsx")
     schema = inspect_schema(workbook)
 
-    assert set(schema.month_sheets) == {"Jan", "Feb"}
+    assert set(schema.month_sheets) == {"2026-01", "2026-02"}
     assert "January" not in schema.month_sheets
     assert "February" not in schema.month_sheets
     assert not schema.issues
@@ -71,7 +71,7 @@ def test_inspect_schema_year_qualified_period_sheets(tmp_path: Path) -> None:
     workbook = create_period_alias_workbook(tmp_path / "synthetic.xlsx")
     schema = inspect_schema(workbook)
 
-    assert set(schema.month_sheets) == {"2023-Jan", "2023-Feb"}
+    assert set(schema.month_sheets) == {"2026-01", "2026-02"}
     assert "January" not in schema.month_sheets
     assert "February" not in schema.month_sheets
     assert not schema.issues

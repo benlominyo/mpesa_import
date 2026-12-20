@@ -67,7 +67,11 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
                 # Keep summary/title markers in the Month column out of the
                 # transaction stream. Any other populated ledger field without
                 # a description remains malformed and blocks guarded writes.
-                if any(value is not None for name, value in values.items() if name != "Month"):
+                meaningful_values = (
+                    value for name, value in values.items()
+                    if name != "Month" and not (isinstance(value, str) and value.startswith("="))
+                )
+                if any(value is not None for value in meaningful_values):
                     issues.append(ValidationIssue(
                         "missing_description",
                         "Ledger row has no description",
@@ -99,6 +103,15 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
                     return None
 
             month = str(values.get("Month") or "").strip() or None
+            category = str(values.get("Category") or "").strip() or None
+            if category is not None and category not in schema.category_choices:
+                issues.append(ValidationIssue(
+                    "category_not_in_validation",
+                    "Ledger category is absent from workbook vocabulary",
+                    sheet=sheet_name,
+                    coordinate=f"{sheet_name}!{column_numbers['Category']}{source_row}",
+                ))
+
             date_value = values.get("Date")
             if not isinstance(date_value, (date, datetime, str)) and date_value is not None:
                 date_value = str(date_value)

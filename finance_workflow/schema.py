@@ -289,7 +289,11 @@ def inspect_schema(path: Path) -> WorkbookSchema:
     transaction_label_records = ()
     node_records = ()
 
+    nodes: list[TaxonomyNode] = []
     merchants: list[Merchant] = []
+    aliases: list[MerchantAlias] = []
+    transaction_labels: list[TransactionLabel] = []
+
     for record in merchant_records:
         if not isinstance(record.get("Name"), str) or not record["Name"].strip():
             taxonomy_issues.append(ValidationIssue("invalid_merchant", f"Merchant record is missing a valid name: {record}"))
@@ -301,7 +305,6 @@ def inspect_schema(path: Path) -> WorkbookSchema:
         )
         merchants.append(merchant)
 
-    aliases: list[MerchantAlias] = []
     for record in alias_records:
         if not isinstance(record.get("Alias"), str) or not record["Alias"].strip():
             taxonomy_issues.append(ValidationIssue("invalid_alias", f"Alias record is missing a valid alias: {record}"))
@@ -313,7 +316,6 @@ def inspect_schema(path: Path) -> WorkbookSchema:
         )
         aliases.append(alias)
 
-    transaction_labels: list[TransactionLabel] = []
     for record in transaction_label_records:
         if not isinstance(record.get("Label"), str) or not record["Label"].strip():
             taxonomy_issues.append(ValidationIssue("invalid_transaction_label", f"Transaction label record is missing a valid label: {record}"))
@@ -325,7 +327,6 @@ def inspect_schema(path: Path) -> WorkbookSchema:
         )
         transaction_labels.append(transaction_label)
 
-    nodes: list[TaxonomyNode] = []
     for record in node_records:
         if not isinstance(record.get("Node"), str) or not record["Node"].strip():
             taxonomy_issues.append(ValidationIssue("invalid_taxonomy_node", f"Taxonomy node record is missing a valid node: {record}"))

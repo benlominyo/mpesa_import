@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
+import uuid
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
@@ -279,24 +280,31 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
                         header_row = 1
                         for row in range(1, sheet.max_row + 1):
                             if all(str(sheet.cell(row, column).value).strip().lower() == str(name).lower()
-                                   for column, name in zip(range(1, 8), ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance"))
+                                   for column, name in zip(range(1, 9), ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID"))
                                    if sheet.cell(row, column).value is not None):
                                 header_row = row
                                 break
                         target_row = header_row + 1
                         for candidate_row in range(header_row + 1, sheet.max_row + 1):
-                            if not any(sheet.cell(candidate_row, column).value is not None for column in range(1, 8)):
+                            if not any(sheet.cell(candidate_row, column).value is not None for column in range(1, 9)):
                                 target_row = candidate_row
                                 break
                         else:
                             target_row = sheet.max_row + 1
 
-                    for column, name in enumerate(("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance"), start=1):
+                    for column, name in enumerate(("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID"), start=1):
                         if name in proposal.after:
                             value = proposal.after[name]
                             cell = sheet.cell(target_row, column)
                             if not isinstance(cell, MergedCell) and (value is None or isinstance(value, (bool, int, float, str, date, datetime))):
                                 cell.value = value
+                    fact_headers = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID")
+                    balance_cell = sheet.cell(target_row, 7)
+                    if not isinstance(balance_cell, MergedCell):
+                        balance_cell.value = f"=SUM($E$4:E{target_row})-SUM($F$4:F{target_row})"
+
+                    if proposal.destination_row == 0 and not proposal.after.get("Transaction ID"):
+                        sheet.cell(target_row, 8).value = str(uuid.uuid4())
 
                     if not proposal.destination_row:
                         balance_cell = sheet.cell(target_row, 7)
