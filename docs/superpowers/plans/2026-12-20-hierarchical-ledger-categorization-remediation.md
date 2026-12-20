@@ -243,6 +243,7 @@ The findings are cross-cutting but share one acceptance boundary: a reviewed cla
 ### Task 5: Make Flow semantics and K-means features explicit; return correct cluster members
 
 **Files:**
+
 - Modify: `finance_workflow/analytics.py`
 - Modify: `finance_workflow/models.py`
 - Modify: `R/modules/dashboard.R`
@@ -251,35 +252,36 @@ The findings are cross-cutting but share one acceptance boundary: a reviewed cla
 - Test: `R/tests/testthat/test-classification-analytics.R`
 
 **Interfaces:**
+
 - Change `build_food_share(snapshot, *, period, food_purpose_ids, flow_mapping: Mapping[str, str]) -> FoodShareReport`; mapping keys are exactly `expense`, `income`, `transfer`, and `refund`, values are owner-defined active Flow IDs. Missing/ambiguous mappings set `suppressed_reason` and return no shares instead of guessing from literal IDs. For rows without approved Flow, infer only income/expense when exactly one corresponding ledger amount is populated; never infer transfer/refund, and suppress if the remaining rows cannot be safely classified.
 - Change `discover_clusters(snapshot, *, period, n_clusters, random_state=42, feature_mode="text_merchant") -> ClusterReport`; valid feature modes are `text_merchant` (normalized local text/merchant features) and `spending_pattern` (those features plus explicitly scaled numeric spending features). Pass `random_state` to K-means and retain it with the selected feature mode/count in the report.
 - `ClusterReport` stores period, selected cluster count, random seed, selected feature mode, diagnostics, aggregate-only descriptors, and the in-memory source fingerprint needed to reject stale drill-downs; it stores no transaction text or row IDs.
 - `cluster_members(snapshot, report, cluster_id) -> tuple[LedgerTransaction, ...]` deterministically reconstructs the same feature pipeline/model from `report.period`, `chosen_cluster_count`, `random_state`, and `feature_mode`, then returns only rows assigned to that cluster. Reject invalid cluster IDs, a changed source fingerprint, and suppressed reports.
 
-- [ ] **Step 1: Add failing custom-Flow and cluster-membership tests**
+- [x] **Step 1: Add failing custom-Flow and cluster-membership tests**
 
   Add `test_food_share_uses_owner_defined_flow_ids`, `test_food_share_suppresses_missing_or_conflicting_flow_mapping`, `test_cluster_members_filters_period_and_requested_cluster`, `test_cluster_fit_uses_random_state`, and `test_cluster_modes_use_the_declared_features`. Assert noncanonical synthetic Flow IDs work, missing semantics do not produce shares, returned rows match the requested period/cluster, the configured seed reaches K-means, the default mode includes normalized text/merchant features, and `ClusterReport` serialization contains no transaction IDs/descriptions.
 
-- [ ] **Step 2: Run focused analytics tests and confirm the hard-coded/membership gaps**
+- [x] **Step 2: Run focused analytics tests and confirm the hard-coded/membership gaps**
 
   Run: `./.venv/bin/python -m pytest tests/test_classification_analytics.py -q`
   Expected: FAIL because the current implementation recognizes hard-coded Flow IDs and returns every row as a cluster member.
 
-- [ ] **Step 3: Require explicit semantic Flow mapping for Food shares**
+- [x] **Step 3: Require explicit semantic Flow mapping for Food shares**
 
   Resolve each transaction's approved Flow link through the passed mapping; exclude income/transfers, separate refunds, preserve unknown-purpose expenses in all-expense denominators, and suppress the report when the mapping cannot classify cash-flow semantics safely.
 
-- [ ] **Step 4: Reproduce cluster membership from report parameters**
+- [x] **Step 4: Reproduce cluster membership from report parameters**
 
   Extract one deterministic feature/fit helper used by both `discover_clusters` and `cluster_members`. Use normalized text/merchant features by default; add scaled spending columns only in explicit `spending_pattern` mode. Pass and store the requested seed and fit parameters, keep cluster IDs provisional/ephemeral, and do not add member IDs to serialized reports, logs, or workbook data.
 
-- [ ] **Step 5: Run analytics Python and R tests**
+- [x] **Step 5: Run analytics Python and R tests**
 
   Run: `./.venv/bin/python -m pytest tests/test_classification_analytics.py -q`
   Run: `Rscript -e 'testthat::test_file("R/tests/testthat/test-classification-analytics.R")'`
   Expected: PASS; Food shares use caller-provided semantics and drill-downs contain only members of the requested cluster.
 
-- [ ] **Step 6: Commit the analytics contract fix**
+- [x] **Step 6: Commit the analytics contract fix**
 
   ```bash
   git add finance_workflow/analytics.py finance_workflow/models.py tests/test_classification_analytics.py tests/fixtures/analytics.py R/modules/dashboard.R R/tests/testthat/test-classification-analytics.R

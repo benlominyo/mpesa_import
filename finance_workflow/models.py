@@ -151,6 +151,7 @@ class FoodShareReport:
     excluded_income_amount: float
     excluded_transfer_amount: float
     excluded_refund_amount: float
+    suppressed_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -162,6 +163,9 @@ class ClusterReport:
     aggregate_descriptors: tuple[Mapping[str, object], ...] = ()
     provisional: bool = True
     suppressed_reason: str | None = None
+    random_state: int = 42
+    feature_mode: str = "text_merchant"
+    source_fingerprint: str | None = None
 
 
 @dataclass(frozen=True)

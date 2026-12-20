@@ -12,7 +12,8 @@ dashboard_food_share_summary <- function(report) {
     purpose_coverage_count = suppressWarnings(as.numeric(report$purpose_coverage_count %||% 0)),
     excluded_income_amount = suppressWarnings(as.numeric(report$excluded_income_amount %||% 0)),
     excluded_transfer_amount = suppressWarnings(as.numeric(report$excluded_transfer_amount %||% 0)),
-    excluded_refund_amount = suppressWarnings(as.numeric(report$excluded_refund_amount %||% 0))
+    excluded_refund_amount = suppressWarnings(as.numeric(report$excluded_refund_amount %||% 0)),
+    suppressed_reason = as.character(report$suppressed_reason %||% "")
   )
 }
 
@@ -21,6 +22,8 @@ dashboard_cluster_summary <- function(report) {
   list(
     period = as.character(report$period %||% ""),
     chosen_cluster_count = suppressWarnings(as.integer(report$chosen_cluster_count %||% 0)),
+    random_state = suppressWarnings(as.integer(report$random_state %||% 42L)),
+    feature_mode = as.character(report$feature_mode %||% "text_merchant"),
     provisional = isTRUE(report$provisional),
     status = "Provisional exploration only",
     suppressed_reason = as.character(report$suppressed_reason %||% ""),

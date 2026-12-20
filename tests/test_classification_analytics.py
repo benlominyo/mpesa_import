@@ -1,18 +1,25 @@
 import io
+from dataclasses import replace
 
 from finance_workflow.analytics import (
     build_food_share,
+    cluster_members,
     discover_clusters,
     render_cluster_diagnostic,
 )
-from tests.fixtures.analytics import synthetic_analytics_snapshot
+from tests.fixtures.analytics import (
+    ANALYTICS_FLOW_MAPPING,
+    synthetic_analytics_snapshot,
+    synthetic_cluster_snapshot,
+)
 
 
 FOOD_IDS = frozenset({"purpose_food", "purpose_food_grocery"})
 
 
 def test_food_share_excludes_non_purchases_and_reports_coverage() -> None:
-    report = build_food_share(synthetic_analytics_snapshot(), period="2026-01", food_purpose_ids=FOOD_IDS)
+    report = build_food_share(synthetic_analytics_snapshot(), period="2026-01", food_purpose_ids=FOOD_IDS,
+                              flow_mapping=ANALYTICS_FLOW_MAPPING)
 
     assert report.gross_purchase_amount == 150.0
     assert report.gross_purchase_count == 2
@@ -23,7 +30,8 @@ def test_food_share_excludes_non_purchases_and_reports_coverage() -> None:
 
 
 def test_unknown_purpose_stays_in_all_purchase_denominator() -> None:
-    report = build_food_share(synthetic_analytics_snapshot(), period="2026-01", food_purpose_ids=FOOD_IDS)
+    report = build_food_share(synthetic_analytics_snapshot(), period="2026-01", food_purpose_ids=FOOD_IDS,
+                              flow_mapping=ANALYTICS_FLOW_MAPPING)
 
     assert report.gross_purchase_amount == 150.0
     assert report.food_numerator_amount == 100.0
@@ -32,15 +40,17 @@ def test_unknown_purpose_stays_in_all_purchase_denominator() -> None:
 def test_zero_denominator_is_reported_without_division_error() -> None:
     snapshot = synthetic_analytics_snapshot()
     snapshot = __import__("dataclasses").replace(snapshot, transactions=())
-    report = build_food_share(snapshot, period="2026-01", food_purpose_ids=FOOD_IDS)
+    report = build_food_share(snapshot, period="2026-01", food_purpose_ids=FOOD_IDS,
+                              flow_mapping=ANALYTICS_FLOW_MAPPING)
 
     assert report.gross_purchase_amount == 0.0
     assert report.gross_amount_share is None
     assert report.gross_count_share is None
 
 
-def test_refund_is_separate_without_approved_link() -> None:
-    report = build_food_share(synthetic_analytics_snapshot(), period="2026-01", food_purpose_ids=FOOD_IDS)
+def test_refund_is_separate_with_approved_flow() -> None:
+    report = build_food_share(synthetic_analytics_snapshot(), period="2026-01", food_purpose_ids=FOOD_IDS,
+                              flow_mapping=ANALYTICS_FLOW_MAPPING)
 
     assert report.excluded_refund_amount == 25.0
     assert report.excluded_income_amount == 1000.0
@@ -55,7 +65,8 @@ def test_kmeans_suppresses_small_periods_and_keeps_cluster_ids_provisional() -> 
 
 
 def test_report_omits_transaction_details() -> None:
-    report = build_food_share(synthetic_analytics_snapshot(), period="2026-01", food_purpose_ids=FOOD_IDS)
+    report = build_food_share(synthetic_analytics_snapshot(), period="2026-01", food_purpose_ids=FOOD_IDS,
+                              flow_mapping=ANALYTICS_FLOW_MAPPING)
     serialized = str(report)
 
     assert "Synthetic" not in serialized
@@ -68,3 +79,175 @@ def test_cluster_diagnostic_is_in_memory_png() -> None:
 
     assert isinstance(image, bytes)
     assert image.startswith(b"\x89PNG")
+
+
+def test_food_share_uses_owner_defined_flow_ids() -> None:
+    snapshot = synthetic_analytics_snapshot()
+    renamed = {
+        "flow_expense": "owner-outflow",
+        "flow_income": "owner-inflow",
+        "flow_transfer": "owner-internal-move",
+        "flow_refund": "owner-return",
+    }
+    snapshot = replace(
+        snapshot,
+        taxonomy_nodes=tuple(replace(node, label_id=renamed.get(node.label_id, node.label_id))
+                             for node in snapshot.taxonomy_nodes),
+        transaction_labels=tuple(replace(label, label_id=renamed.get(label.label_id, label.label_id))
+                                 for label in snapshot.transaction_labels),
+    )
+    mapping = {"expense": "owner-outflow", "income": "owner-inflow",
+               "transfer": "owner-internal-move", "refund": "owner-return"}
+
+    report = build_food_share(snapshot, period="2026-01", food_purpose_ids=FOOD_IDS, flow_mapping=mapping)
+
+    assert report.suppressed_reason is None
+    assert report.gross_purchase_amount == 150.0
+    assert report.excluded_income_amount == 1000.0
+    assert report.excluded_transfer_amount == 200.0
+    assert report.excluded_refund_amount == 25.0
+
+
+def test_food_share_suppresses_missing_or_conflicting_flow_mapping() -> None:
+    snapshot = synthetic_analytics_snapshot()
+
+    missing = build_food_share(snapshot, period="2026-01", food_purpose_ids=FOOD_IDS,
+                               flow_mapping={"expense": "flow_expense", "income": "flow_income"})
+    conflicting = build_food_share(snapshot, period="2026-01", food_purpose_ids=FOOD_IDS,
+                                   flow_mapping={"expense": "flow_expense", "income": "flow_expense",
+                                                 "transfer": "flow_transfer", "refund": "flow_refund"})
+
+    assert missing.suppressed_reason
+    assert missing.gross_purchase_amount == 0
+    assert missing.food_numerator_amount == 0
+    assert conflicting.suppressed_reason
+    assert conflicting.gross_purchase_amount == 0
+
+
+def test_food_share_infers_only_unambiguous_positive_expense_or_income() -> None:
+    snapshot = synthetic_analytics_snapshot()
+    labels = tuple(label for label in snapshot.transaction_labels
+                   if not (label.transaction_id == "tx-unknown" and label.dimension == "flow"))
+    snapshot = replace(snapshot, transaction_labels=labels)
+
+    report = build_food_share(snapshot, period="2026-01", food_purpose_ids=FOOD_IDS,
+                              flow_mapping=ANALYTICS_FLOW_MAPPING)
+
+    assert report.suppressed_reason is None
+    assert report.gross_purchase_amount == 150.0
+    assert report.excluded_income_amount == 1000.0
+
+
+def test_food_share_does_not_infer_refund_from_amount_sign_or_description() -> None:
+    snapshot = synthetic_analytics_snapshot()
+    transactions = tuple(replace(row, income=-25.0) if row.transaction_id == "tx-refund" else row
+                         for row in snapshot.transactions)
+    labels = tuple(label for label in snapshot.transaction_labels
+                   if not (label.transaction_id == "tx-refund" and label.dimension == "flow"))
+    snapshot = replace(snapshot, transactions=transactions, transaction_labels=labels)
+
+    report = build_food_share(snapshot, period="2026-01", food_purpose_ids=FOOD_IDS,
+                              flow_mapping=ANALYTICS_FLOW_MAPPING)
+
+    assert report.suppressed_reason
+    assert report.gross_purchase_amount == 0
+
+
+def test_cluster_members_filters_period_and_requested_cluster() -> None:
+    snapshot = synthetic_cluster_snapshot()
+    report = discover_clusters(snapshot, period="2026-01", n_clusters=2)
+
+    assert not report.suppressed_reason
+    first = cluster_members(snapshot, report, "provisional-0")
+    second = cluster_members(snapshot, report, "provisional-1")
+
+    assert first and second
+    assert all(row.period == "2026-01" for row in first + second)
+    assert {row.transaction_id for row in first}.isdisjoint({row.transaction_id for row in second})
+    assert len(first) + len(second) == 12
+    assert {"grocery" in row.description.casefold() for row in first} != {"grocery" in row.description.casefold() for row in second}
+
+
+def test_cluster_fit_uses_random_state(monkeypatch) -> None:
+    from sklearn.cluster import KMeans as RealKMeans
+
+    observed = []
+
+    class RecordingKMeans:
+        def __init__(self, *, n_clusters, random_state, n_init):
+            observed.append(random_state)
+            self.model = RealKMeans(n_clusters=n_clusters, random_state=random_state, n_init=n_init)
+
+        def fit_predict(self, values):
+            return self.model.fit_predict(values)
+
+        @property
+        def inertia_(self):
+            return self.model.inertia_
+
+    monkeypatch.setattr("sklearn.cluster.KMeans", RecordingKMeans)
+    report = discover_clusters(synthetic_cluster_snapshot(), period="2026-01", n_clusters=2, random_state=17)
+
+    assert not report.suppressed_reason
+    assert observed == [17]
+    assert report.random_state == 17
+
+
+def test_cluster_modes_use_the_declared_features(monkeypatch) -> None:
+    from sklearn.cluster import KMeans as RealKMeans
+    from sklearn.feature_extraction.text import TfidfVectorizer as RealTfidfVectorizer
+
+    feature_widths = []
+    normalized_documents = []
+
+    class RecordingKMeans:
+        def __init__(self, *, n_clusters, random_state, n_init):
+            self.model = RealKMeans(n_clusters=n_clusters, random_state=random_state, n_init=n_init)
+
+        def fit_predict(self, values):
+            feature_widths.append(values.shape[1])
+            return self.model.fit_predict(values)
+
+        @property
+        def inertia_(self):
+            return self.model.inertia_
+
+    class RecordingVectorizer(RealTfidfVectorizer):
+        def fit_transform(self, raw_documents, y=None):
+            normalized_documents.extend(raw_documents)
+            return super().fit_transform(raw_documents, y)
+
+    monkeypatch.setattr("sklearn.cluster.KMeans", RecordingKMeans)
+    monkeypatch.setattr("sklearn.feature_extraction.text.TfidfVectorizer", RecordingVectorizer)
+    snapshot = synthetic_cluster_snapshot()
+    text_report = discover_clusters(snapshot, period="2026-01", n_clusters=2, feature_mode="text_merchant")
+    spending_report = discover_clusters(snapshot, period="2026-01", n_clusters=2, feature_mode="spending_pattern")
+
+    assert text_report.feature_mode == "text_merchant"
+    assert spending_report.feature_mode == "spending_pattern"
+    assert feature_widths[0] > 1  # repeated normalized description vocabulary, not amount-only
+    assert feature_widths[1] > feature_widths[0]  # explicit scaled spending columns
+    assert any("merchant_merchant_grocery" in text for text in normalized_documents)
+    serialized = repr(spending_report)
+    assert "tx-grocery" not in serialized
+    assert "Synthetic grocery" not in serialized
+
+
+def test_cluster_members_rejects_stale_source_and_invalid_cluster() -> None:
+    snapshot = synthetic_cluster_snapshot()
+    report = discover_clusters(snapshot, period="2026-01", n_clusters=2)
+    changed = replace(snapshot, fingerprint_sha256="different-source")
+
+    try:
+        cluster_members(changed, report, "provisional-0")
+    except ValueError as exc:
+        assert "source" in str(exc).casefold()
+    else:
+        raise AssertionError("stale source was accepted")
+
+    try:
+        cluster_members(snapshot, report, "provisional-9")
+    except ValueError as exc:
+        assert "cluster" in str(exc).casefold()
+    else:
+        raise AssertionError("invalid cluster id was accepted")

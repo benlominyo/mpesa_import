@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import io
+import re
+from collections.abc import Mapping
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from scipy.sparse import csr_matrix, hstack
 
 from .models import ClusterReport, FoodShareReport, LedgerTransaction, WorkbookSnapshot
 
 
-def _approved_labels(snapshot: WorkbookSnapshot):
+_FLOW_SEMANTICS = frozenset({"expense", "income", "transfer", "refund"})
+_CLUSTER_FEATURE_MODES = frozenset({"text_merchant", "spending_pattern"})
+
+
+def _approved_labels(snapshot: WorkbookSnapshot) -> dict[tuple[str | None, str], str]:
     return {
         (label.transaction_id, label.dimension): label.label_id
         for label in snapshot.transaction_labels
@@ -20,18 +27,77 @@ def _approved_labels(snapshot: WorkbookSnapshot):
     }
 
 
+def _suppressed_food_report(period: str, reason: str) -> FoodShareReport:
+    return FoodShareReport(
+        period=period,
+        gross_purchase_amount=0.0,
+        gross_purchase_count=0,
+        food_numerator_amount=0.0,
+        food_numerator_count=0,
+        gross_amount_share=None,
+        gross_count_share=None,
+        classified_only_amount_share=None,
+        purpose_coverage_amount=0.0,
+        purpose_coverage_count=0.0,
+        excluded_income_amount=0.0,
+        excluded_transfer_amount=0.0,
+        excluded_refund_amount=0.0,
+        suppressed_reason=reason,
+    )
+
+
+def _validated_flow_mapping(
+    snapshot: WorkbookSnapshot, flow_mapping: Mapping[str, str] | None,
+) -> tuple[dict[str, str] | None, str | None]:
+    if not isinstance(flow_mapping, Mapping) or set(flow_mapping) != _FLOW_SEMANTICS:
+        return None, "Provide exactly one active Flow ID for each required cash-flow semantic."
+    values = [flow_mapping[key] for key in sorted(_FLOW_SEMANTICS)]
+    if any(not isinstance(value, str) or not value.strip() for value in values):
+        return None, "Every cash-flow semantic must map to a non-empty active Flow ID."
+    if len(set(values)) != len(values):
+        return None, "Cash-flow semantics must map to distinct Flow IDs."
+    active_flow_ids = {
+        node.label_id for node in snapshot.taxonomy_nodes
+        if node.dimension == "flow" and node.active
+    }
+    if any(value not in active_flow_ids for value in values):
+        return None, "Every cash-flow semantic must map to an active Flow taxonomy node."
+    return dict(flow_mapping), None
+
+
+def _transaction_amounts(transaction: LedgerTransaction) -> tuple[float, float]:
+    income = float(transaction.income or 0.0)
+    expenses = float(transaction.expenses or 0.0)
+    return income, expenses
+
+
 def build_food_share(
     snapshot: WorkbookSnapshot,
     *,
     period: str,
     food_purpose_ids: frozenset[str],
+    flow_mapping: Mapping[str, str],
 ) -> FoodShareReport:
+    """Build a conservative gross-purchase share using explicit Flow semantics.
+
+    For a transaction without an approved Flow, only a single positive income
+    or expense amount can safely imply ``income`` or ``expense``. Transfers and
+    refunds always require an approved Flow label. Any ambiguous financial row
+    suppresses the aggregate rather than quietly changing its denominator.
+    """
+    mapping, mapping_error = _validated_flow_mapping(snapshot, flow_mapping)
+    if mapping_error:
+        return _suppressed_food_report(period, mapping_error)
+    assert mapping is not None
+    semantic_by_flow = {flow_id: semantic for semantic, flow_id in mapping.items()}
     labels = _approved_labels(snapshot)
+
     gross_amount = 0.0
     gross_count = 0
     food_amount = 0.0
     food_count = 0
     classified_amount = 0.0
+    classified_count = 0
     excluded_income = 0.0
     excluded_transfer = 0.0
     excluded_refund = 0.0
@@ -39,38 +105,49 @@ def build_food_share(
     for transaction in snapshot.transactions:
         if period and transaction.period != period:
             continue
-        tx_id = transaction.transaction_id
-        flow_id = labels.get((tx_id, "flow"))
+        income, expenses = _transaction_amounts(transaction)
+        has_income = income != 0.0
+        has_expenses = expenses != 0.0
+        if not has_income and not has_expenses:
+            continue
 
-        if transaction.income and "refund" in transaction.description.casefold():
-            excluded_refund += abs(float(transaction.income or 0.0))
-        elif transaction.income:
-            if flow_id == "flow_income":
-                excluded_income += float(transaction.income)
-            else:
-                excluded_income += float(transaction.income)
+        flow_id = labels.get((transaction.transaction_id, "flow"))
+        if flow_id is not None:
+            semantic = semantic_by_flow.get(flow_id)
+            if semantic is None:
+                return _suppressed_food_report(period, "A transaction uses a Flow outside the selected semantic mapping.")
+        elif has_income and not has_expenses and income > 0:
+            semantic = "income"
+        elif has_expenses and not has_income and expenses > 0:
+            semantic = "expense"
+        else:
+            return _suppressed_food_report(period, "A transaction without an approved Flow has ambiguous income, expense, transfer, or refund meaning.")
 
-        if transaction.expenses:
-            amount = float(transaction.expenses)
-            if flow_id == "flow_transfer":
-                excluded_transfer += amount
-            elif flow_id == "flow_expense":
-                gross_amount += amount
-                gross_count += 1
-                purpose_id = labels.get((tx_id, "purpose"))
-                if purpose_id:
-                    classified_amount += amount
-                if purpose_id in food_purpose_ids:
-                    food_amount += amount
-                    food_count += 1
-
-        if transaction.income and transaction.income < 0:
-            excluded_refund += abs(float(transaction.income))
-
-    # Refund/credit values are kept separate unless an approved refund label exists.
-    gross_amount_share = food_amount / gross_amount if gross_amount > 0 else None
-    gross_count_share = food_count / gross_count if gross_count > 0 else None
-    classified_amount_share = food_amount / classified_amount if classified_amount > 0 else None
+        if semantic == "expense":
+            if not has_expenses or has_income or expenses < 0:
+                return _suppressed_food_report(period, "An expense Flow conflicts with the ledger amount columns.")
+            amount = expenses
+            gross_amount += amount
+            gross_count += 1
+            purpose_id = labels.get((transaction.transaction_id, "purpose"))
+            if purpose_id:
+                classified_amount += amount
+                classified_count += 1
+            if purpose_id in food_purpose_ids:
+                food_amount += amount
+                food_count += 1
+        elif semantic == "income":
+            if not has_income or has_expenses or income < 0:
+                return _suppressed_food_report(period, "An income Flow conflicts with the ledger amount columns.")
+            excluded_income += income
+        elif semantic == "transfer":
+            if not has_income and not has_expenses:
+                return _suppressed_food_report(period, "A transfer Flow has no ledger amount.")
+            excluded_transfer += abs(income) + abs(expenses)
+        else:  # refund
+            if not has_income and not has_expenses:
+                return _suppressed_food_report(period, "A refund Flow has no ledger amount.")
+            excluded_refund += abs(income) + abs(expenses)
 
     return FoodShareReport(
         period=period,
@@ -78,15 +155,102 @@ def build_food_share(
         gross_purchase_count=gross_count,
         food_numerator_amount=food_amount,
         food_numerator_count=food_count,
-        gross_amount_share=gross_amount_share,
-        gross_count_share=gross_count_share,
-        classified_only_amount_share=classified_amount_share,
+        gross_amount_share=food_amount / gross_amount if gross_amount > 0 else None,
+        gross_count_share=food_count / gross_count if gross_count > 0 else None,
+        classified_only_amount_share=food_amount / classified_amount if classified_amount > 0 else None,
         purpose_coverage_amount=classified_amount / gross_amount if gross_amount > 0 else 0.0,
-        purpose_coverage_count=(gross_count - sum(1 for transaction in snapshot.transactions if period == transaction.period and labels.get((transaction.transaction_id, "flow")) == "flow_expense" and not labels.get((transaction.transaction_id, "purpose")))) / gross_count if gross_count > 0 else 0.0,
+        purpose_coverage_count=classified_count / gross_count if gross_count > 0 else 0.0,
         excluded_income_amount=excluded_income,
         excluded_transfer_amount=excluded_transfer,
         excluded_refund_amount=excluded_refund,
+        suppressed_reason=None,
     )
+
+
+def _period_transactions(snapshot: WorkbookSnapshot, period: str) -> tuple[LedgerTransaction, ...]:
+    return tuple(
+        transaction for transaction in snapshot.transactions
+        if not period or transaction.period == period
+    )
+
+
+def _normalized_text(transaction: LedgerTransaction, snapshot: WorkbookSnapshot) -> str:
+    normalized = " ".join(re.findall(r"[a-z0-9]+", transaction.description.casefold()))
+    aliases = []
+    for alias in snapshot.merchant_aliases:
+        if not alias.active:
+            continue
+        pattern = " ".join(re.findall(r"[a-z0-9]+", alias.normalized_pattern.casefold()))
+        if not pattern:
+            continue
+        if alias.match_type == "exact" and normalized == pattern:
+            aliases.append(alias.merchant_id)
+        elif alias.match_type == "prefix" and normalized.startswith(pattern):
+            aliases.append(alias.merchant_id)
+    # Merchant IDs act as local categorical tokens; display names and source
+    # descriptions remain only in this in-memory feature-building call.
+    merchant_tokens = " ".join(f"merchant_{merchant_id}" for merchant_id in sorted(set(aliases)))
+    return f"{normalized} {merchant_tokens}".strip()
+
+
+def _cluster_features(
+    snapshot: WorkbookSnapshot,
+    members: tuple[LedgerTransaction, ...],
+    feature_mode: str,
+):
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.preprocessing import StandardScaler
+
+    if feature_mode not in _CLUSTER_FEATURE_MODES:
+        raise ValueError("feature_mode must be 'text_merchant' or 'spending_pattern'")
+    texts = [_normalized_text(transaction, snapshot) for transaction in members]
+    vectorizer = TfidfVectorizer(strip_accents="unicode", ngram_range=(1, 2), token_pattern=r"(?u)\b\w\w+\b")
+    text_features = vectorizer.fit_transform(texts)
+    if feature_mode == "text_merchant":
+        return text_features
+
+    amounts = np.asarray([
+        [float(transaction.income or 0.0), float(transaction.expenses or 0.0)]
+        for transaction in members
+    ], dtype=float)
+    scaled_amounts = StandardScaler().fit_transform(amounts)
+    return hstack([text_features, csr_matrix(scaled_amounts)], format="csr")
+
+
+def _suppressed_cluster_report(
+    snapshot: WorkbookSnapshot,
+    period: str,
+    n_clusters: int,
+    random_state: int,
+    feature_mode: str,
+    reason: str,
+) -> ClusterReport:
+    return ClusterReport(
+        period=period,
+        chosen_cluster_count=n_clusters,
+        stability=None,
+        quality=None,
+        aggregate_descriptors=(),
+        provisional=True,
+        suppressed_reason=reason,
+        random_state=random_state,
+        feature_mode=feature_mode,
+        source_fingerprint=snapshot.fingerprint_sha256,
+    )
+
+
+def _fit_clusters(snapshot: WorkbookSnapshot, report: ClusterReport):
+    members = _period_transactions(snapshot, report.period)
+    features = _cluster_features(snapshot, members, report.feature_mode)
+    from sklearn.cluster import KMeans
+
+    model = KMeans(
+        n_clusters=report.chosen_cluster_count,
+        random_state=report.random_state,
+        n_init=10,
+    )
+    assignments = model.fit_predict(features)
+    return members, model, assignments
 
 
 def discover_clusters(
@@ -95,35 +259,77 @@ def discover_clusters(
     period: str,
     n_clusters: int,
     random_state: int = 42,
+    feature_mode: str = "text_merchant",
 ) -> ClusterReport:
-    del random_state
+    if feature_mode not in _CLUSTER_FEATURE_MODES:
+        raise ValueError("feature_mode must be 'text_merchant' or 'spending_pattern'")
+    members = _period_transactions(snapshot, period)
     if n_clusters < 2:
-        return ClusterReport(period, n_clusters, None, None, (), True, "n_clusters must be at least 2")
-
-    members = [transaction for transaction in snapshot.transactions if not period or transaction.period == period]
+        return _suppressed_cluster_report(snapshot, period, n_clusters, random_state, feature_mode,
+                                          "n_clusters must be at least 2")
     if len(members) < max(6, n_clusters * 2):
-        return ClusterReport(period, n_clusters, None, None, (), True, "insufficient eligible period rows")
+        return _suppressed_cluster_report(snapshot, period, n_clusters, random_state, feature_mode,
+                                          "insufficient eligible period rows")
 
-    values = np.asarray([[float(transaction.expenses or transaction.income or 0.0)] for transaction in members], dtype=float)
-    from sklearn.cluster import KMeans
-    model = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
-    ids = model.fit_predict(values)
+    draft = ClusterReport(
+        period=period,
+        chosen_cluster_count=n_clusters,
+        stability=None,
+        quality=None,
+        aggregate_descriptors=(),
+        provisional=True,
+        suppressed_reason=None,
+        random_state=random_state,
+        feature_mode=feature_mode,
+        source_fingerprint=snapshot.fingerprint_sha256,
+    )
+    try:
+        members, model, assignments = _fit_clusters(snapshot, draft)
+    except ValueError as exc:
+        return _suppressed_cluster_report(snapshot, period, n_clusters, random_state, feature_mode,
+                                          "insufficient usable text or spending features")
+
     descriptors = []
-    for cluster_id in sorted(set(ids.tolist())):
-        cluster_values = values[ids == cluster_id].reshape(-1)
+    for cluster_id in sorted(set(assignments.tolist())):
+        cluster_members = [member for member, assigned in zip(members, assignments) if assigned == cluster_id]
+        values = [abs(float(member.expenses or member.income or 0.0)) for member in cluster_members]
         descriptors.append({
             "provisional_cluster_id": f"provisional-{int(cluster_id)}",
-            "member_count": int(cluster_values.size),
-            "aggregate_mean": float(np.mean(cluster_values)),
+            "member_count": len(cluster_members),
+            "aggregate_mean": float(np.mean(values)) if values else 0.0,
         })
-    quality = float(model.inertia_)
-    return ClusterReport(period, n_clusters, None, quality, tuple(descriptors), True, None)
+    return ClusterReport(
+        period=period,
+        chosen_cluster_count=n_clusters,
+        stability=None,
+        quality=float(model.inertia_),
+        aggregate_descriptors=tuple(descriptors),
+        provisional=True,
+        suppressed_reason=None,
+        random_state=random_state,
+        feature_mode=feature_mode,
+        source_fingerprint=snapshot.fingerprint_sha256,
+    )
 
 
-def cluster_members(snapshot: WorkbookSnapshot, report: ClusterReport, cluster_id: str) -> tuple[LedgerTransaction, ...]:
-    del report
-    del cluster_id
-    return tuple(snapshot.transactions)
+def cluster_members(
+    snapshot: WorkbookSnapshot,
+    report: ClusterReport,
+    cluster_id: str,
+) -> tuple[LedgerTransaction, ...]:
+    if report.suppressed_reason:
+        raise ValueError("cannot drill down into a suppressed cluster report")
+    if not report.source_fingerprint or snapshot.fingerprint_sha256 != report.source_fingerprint:
+        raise ValueError("cluster report source fingerprint does not match the current snapshot")
+    descriptor_ids = {str(item.get("provisional_cluster_id")) for item in report.aggregate_descriptors}
+    if not isinstance(cluster_id, str) or cluster_id not in descriptor_ids:
+        raise ValueError("requested cluster ID is invalid for this report")
+    members, _, assignments = _fit_clusters(snapshot, report)
+    numeric_cluster_id = int(cluster_id.removeprefix("provisional-"))
+    return tuple(
+        member for member, assigned in zip(members, assignments)
+        if int(assigned) == numeric_cluster_id
+    )
 
 
 def render_cluster_diagnostic(report: ClusterReport) -> bytes:
