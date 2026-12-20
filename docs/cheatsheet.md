@@ -1,130 +1,108 @@
 # Local Finance Workflow Cheatsheet
 
-Companion to the [Quickstart](quickstart.md). Run commands from the repository
-root unless noted. The canonical ledger is always the local
-`data/workbooks/finance.xlsx`.
+Companion to the [Quickstart](quickstart.md). Run project commands from the
+repository root. The default local ledger is
+`data/workbooks/finance.xlsx`; statements and workbook contents stay local.
 
-## Commands
+## Common commands
 
 | Task | macOS — Bash | Windows — PowerShell |
 |---|---|---|
-| Activate Python env | `source .venv/bin/activate` | `.\.venv\Scripts\Activate.ps1` |
-| Set R's Python | `export RETICULATE_PYTHON="$(pwd)/.venv/bin/python"` | `$env:RETICULATE_PYTHON = (Resolve-Path .\.venv\Scripts\python.exe).Path` |
-| Make workbook folder | `mkdir -p data/workbooks` | `New-Item -ItemType Directory -Force .\data\workbooks \| Out-Null` |
-| Create blank ledger | `python scripts/create_finance_template.py` | `python .\scripts\create_finance_template.py` |
-| Preview one PDF | `python mpesa_import.py --statement "/private/path/statement.pdf" --workbook data/workbooks/finance.xlsx` | `python .\mpesa_import.py --statement "C:\Users\you\Documents\statement.pdf" --workbook .\data\workbooks\finance.xlsx` |
-| Launch R dashboard | `Rscript R/app.R data/workbooks/finance.xlsx` | `Rscript .\R\app.R .\data\workbooks\finance.xlsx` |
-| Check workbook is ignored | `git check-ignore -v data/workbooks/finance.xlsx` | `git check-ignore -v data/workbooks/finance.xlsx` |
+| Activate Python environment | `source .venv/bin/activate` | `.\.venv\Scripts\Activate.ps1` |
+| Point R to this checkout's Python | `export RETICULATE_PYTHON="$(pwd)/.venv/bin/python"` | `$env:RETICULATE_PYTHON = (Resolve-Path .\.venv\Scripts\python.exe).Path` |
+| Create workbook folder | `mkdir -p data/workbooks` | `New-Item -ItemType Directory -Force .\data\workbooks \| Out-Null` |
+| Create a new blank workbook | `python scripts/create_finance_template.py` | `python .\scripts\create_finance_template.py` |
+| Preview one private PDF | `python mpesa_import.py --statement "/private/path/statement.pdf" --workbook data/workbooks/finance.xlsx` | `python .\mpesa_import.py --statement "C:\Users\you\Documents\statement.pdf" --workbook .\data\workbooks\finance.xlsx` |
+| Start the dashboard | `Rscript R/app.R data/workbooks/finance.xlsx` | `Rscript .\R\app.R .\data\workbooks\finance.xlsx` |
+| Check the default workbook is ignored | `git check-ignore -v data/workbooks/finance.xlsx` | `git check-ignore -v data/workbooks/finance.xlsx` |
 
-Install once in the repository venv with:
+Setup details and first-use workflow are in the
+[Quickstart](quickstart.md#1-prepare-the-environment). Install Python packages
+with `python -m pip install -r requirements.txt`; install R's `shiny`,
+`reticulate`, and `testthat` packages once. Keep `RETICULATE_PYTHON` set in the
+shell that launches the dashboard.
 
-```sh
-python -m pip install -r requirements.txt
-```
+## Which interface should I use?
 
-The R app also requires `shiny` and `reticulate`; see the
-[README setup](../README.md#setup) for complete install commands. Keep
-`RETICULATE_PYTHON` set when launching R.
+- **Python CLI:** preview one selected PDF and inspect its proposed rows. It
+  prints transaction details and is preview-only by default. It has no
+  per-row Purpose approval or duplicate Import/Skip controls; do not use
+  `--apply` for normal statement imports.
+- **R dashboard:** review and apply imports with explicit classifications and
+  duplicate decisions; view the ledger and local analytics; stage supported
+  row edits. Keep the screen private.
+- **`/money_pulse`:** optional aggregate-only report when the local OpenClaw
+  direct MCP command is configured. It is not a transaction search tool; see
+  the setup instructions in the [README](../README.md#openclaw-money-pulse-command).
 
-## What each surface does
+## Statement import: required review
 
-| Surface | Use it for | Write behavior |
-|---|---|---|
-| PDF CLI | Inspect one selected statement and its proposed rows | Default is preview-only. `--apply` requests an interactive confirmation, but blocked row-level review issues still cannot be resolved there. |
-| R dashboard | Inspect totals, filters, data-quality warnings, source rows; stage an eligible January-row edit | Reads through Python. Edits require a preview, workbook closed, confirmation, lock/fingerprint checks, backup, and validation. |
-| `/money_pulse` | Completed-month aggregate summary, when direct MCP dispatch is configured | Read-only; no transaction descriptions or source rows in its report. |
+1. Close Excel or any spreadsheet app using the workbook.
+2. Enter one PDF path in **Selected M-Pesa PDF** and select **Preview selected
+   statement**.
+3. Read all proposed rows, amounts, destinations, rationale, warnings, and
+   duplicate evidence. The app does not scan folders.
+4. For each row to import, choose an active Purpose leaf and explicitly tick
+   the owner-approval box. Flow, Tags, and Merchant are optional. A missing
+   old Category rule leaves Category blank; it does not infer Purpose.
+5. Resolve each duplicate candidate with **Import** or **Skip**. A skipped row
+   is not written.
+6. Select **Stage reviewed import decisions** and read the new complete
+   preview. Resolve all blocking issues before continuing.
+7. Confirm the preview and select **Apply approved change**. Refresh the
+   dashboard and verify the result.
 
-## Classification and migration release gates
+The writer checks workbook/taxonomy fingerprints and locks, creates a local
+backup, validates a temporary workbook, and atomically replaces the original.
+If anything changes after staging, discard the decisions and make a fresh
+preview. Do not bypass a blocked or stale preview.
 
-Legacy Category values are migration clues, not ground truth. Purpose, Tags,
-Merchants, and Flow are owner-defined. Only exact `owner-approved` label rows
-enter training; pending or invalid Excel edits fail closed.
+## Dashboard and analytics
 
-Migration previews show aggregate row/conflict counts only. Candidate creation
-requires a distinct path and separate confirmation; it never changes the active
-workbook selection. Model suggestions remain suggestions until measured grouped
-metrics and explicit support/risk policy approval permit a facet/class. K-means
-cluster IDs are provisional and cannot be used as taxonomy or import decisions.
+- Refresh after selecting the intended workbook. Month/category filters and
+  income, expenses, net, and data-quality notices use the loaded ledger.
+- Classification Review shows transaction labels and `Review Status`. Only
+  exact `owner-approved` labels with valid, active taxonomy links are eligible
+  for training or analytics; a model suggestion is not approval.
+- For analytics, choose a loaded year-month, a Food Purpose subtree, and four
+  distinct active Flow IDs mapped to expense, income, transfer, and refund.
+  The software does not infer Flow meaning from an ID or display name.
+- Cluster reports are provisional exploration. They do not change taxonomy
+  or approve transactions. Use the explicit member drill-down only when it is
+  appropriate to display transaction rows on your local screen.
 
-Food-share reports disclose purchase denominators, unknown-Purpose coverage,
-income/transfers/refunds, and the approved-Food numerator separately.
+## Supported edits and migration limits
 
-## Current import limitation
+- The row editor can change Date, Description, Category, Income, and Expenses;
+  it does not delete rows or edit formula-managed Balance cells.
+- The current editor targets the **January** sheet only; there is no month
+  selector.
+- Legacy workbook migration is **not currently exposed as a supported user
+  command or dashboard flow**. Although an internal migration handler has
+  synthetic tests, `python mpesa_import.py --source ...` is not accepted by
+  the script entry point. Do not pass `--source` arguments to the import CLI
+  or attempt to migrate a real workbook through internal APIs.
+- Encrypted PDFs are unsupported by the current CLI and dashboard. They do
+  not collect passwords; never put a password in command arguments or shell
+  history.
 
-`preview_import` requires an approved category rule for each imported
-description and requires an explicit decision for each duplicate candidate.
-The current CLI calls it without rules, and neither CLI nor Shiny exposes
-controls to change a proposed category or mark a duplicate import/skip.
-Consequently, a normal import preview with rows has blocking issues and cannot
-be applied through the shipped user interfaces yet. Use the CLI for
-preview/inspection only; do not bypass this limit with direct API calls or
-manual edits to the underlying workbook. The missing per-row decision UI is a
-workflow gap, not a warning to ignore.
+## Stop and recover
 
-Encrypted PDFs are also not supported by the current CLI/R front ends; they
-return a `password_required` issue. Do not place passwords in shell history or
-command arguments. The R editor currently targets the January sheet only; it
-does not expose a month-sheet selector.
-
-## Write safety checklist
-
-Before any write-capable operation:
-
-1. Confirm the path is the intended local canonical workbook. ☑️
-2. Close the workbook in Excel-compatible software. ☑️
-3. Generate a fresh preview after the last workbook change. ☑️
-4. Resolve every blocking issue through a supported UI; if no such control
-   exists, stop rather than bypassing the guard.
-5. Read the full Before/After preview. Keep the terminal and app private.
-6. Give explicit confirmation only for the reviewed changes.
-7. Confirm success, then reopen/refresh the workbook and check the result.
-
-The software rechecks the workbook fingerprint and writer lock, creates a
-local backup, validates the temporary workbook, and atomically replaces the
-original. A stale preview, open workbook, lock, unsupported feature, invalid
-category, unresolved duplicate, or failed validation must stop the write.
-
-## Local-only files
-
-| Item | Default location |
+| Symptom | Safe action |
 |---|---|
-| Canonical ledger | `data/workbooks/finance.xlsx` |
-| Statement PDF | User-selected private local path; not a tracked sample |
-| Import backup | `data/workbooks/backups/finance/` |
-| Blank-template replacement backup | `data/workbooks/backups/` |
-| Metadata-only import log | `data/local-data/import-log.jsonl` |
+| Workbook is missing | Create a blank template only if no intended ledger exists. Never replace a real ledger to clear an error. |
+| Statement path is invalid | Select one readable `.pdf` file, not a folder or spreadsheet export. |
+| `password_required` | Stop; the current front ends cannot collect the password. |
+| `missing_month_sheet` | Stop; the importer does not create missing month sheets. |
+| Missing Purpose approval | Choose an active Purpose leaf, explicitly approve it, and stage decisions again. |
+| Unresolved duplicate | Select Import or Skip for each duplicate and stage decisions again. |
+| Workbook or taxonomy changed | Refresh and create a new preview; old decisions are stale. |
+| Workbook locked | Close Excel and other applications using the workbook; restart from a new preview. |
+| Unsupported schema/feature | Keep the original unchanged and get the workbook contract reviewed; do not convert or force the write. |
+| `/money_pulse` unavailable | Check local MCP/direct-command configuration as described in the [README](../README.md#openclaw-money-pulse-command); do not send the workbook elsewhere. |
 
-Verify Git ignores the canonical workbook with:
-
-```sh
-git check-ignore -v data/workbooks/finance.xlsx
-```
-
-Never force-add private workbooks, statements, backups, previews, screenshots,
-or local OpenClaw configuration.
-
-## Common stop/recovery cases
-
-| Message or symptom | Safe next step |
-|---|---|
-| Workbook missing | If no canonical ledger exists, create `data/workbooks/` and run the template generator. Never replace an existing ledger just to clear this message. |
-| Statement is not a file / unsupported file | Select one readable `.pdf` file; folders and spreadsheet exports are not accepted by this workflow. |
-| `password_required` | Current front ends cannot collect the PDF password. Stop; do not pass it as a command argument. |
-| `missing_month_sheet` | Stop. The importer does not create month sheets automatically. |
-| `category_review_required` | Stop. The current UI has no per-row category decision control. |
-| `duplicate_review_required` | Stop. The current UI has no per-row duplicate import/skip control. |
-| `stale_fingerprint` | Discard the preview, close Excel, refresh/re-run preview, and review it again. |
-| `workbook_locked` | Close Excel and other workbook processes, then start again from a fresh preview. |
-| Unsupported feature or schema warning | Do not convert the workbook or force the write; retain the original and get the workbook contract reviewed. |
-| `/money_pulse` unavailable | Check the local MCP registration, direct tool availability, and fresh skill catalog per the [README](../README.md#openclaw-money-pulse-command). Do not fall back to model analysis. |
-
-## OpenClaw summary selector
-
-```text
-/money_pulse          # latest three completed calendar months
-/money_pulse 2026-11  # one completed YYYY-MM period
-```
-
-It reads only the configured canonical workbook and returns aggregates and
-quality counts. It is not a transaction search tool and does not support a
-different workbook path.
+Import backups are stored under `data/workbooks/backups/finance/`;
+template-replacement backups are under `data/workbooks/backups/`. The
+metadata-only import log is `data/local-data/import-log.jsonl`. These paths are
+local-only. Never commit real workbooks, PDFs, backups, previews, screenshots,
+or transaction-level exports.

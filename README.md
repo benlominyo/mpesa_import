@@ -112,63 +112,16 @@ starting with a letter or digit and otherwise using only letters, digits,
 periods, underscores, colons, or hyphens; other values (including numeric
 cells) are treated as malformed rather than silently rewritten.
 
-Create a candidate using local, owner-authored JSON files:
-
-```sh
-python mpesa_import.py \
-  --source path/to/legacy.xlsx \
-  --candidate path/to/candidate.xlsx \
-  --create --confirm yes \
-  --taxonomy-json path/to/taxonomy.json \
-  --decisions-json path/to/decisions.json
-```
-
-The taxonomy JSON object has exactly three arrays. Node, merchant, and alias
-records use the `TaxonomyNode`, `Merchant`, and `MerchantAlias` field names:
-
-```json
-{
-  "nodes": [
-    {"label_id": "purpose_root", "dimension": "purpose", "display_name": "Food", "parent_id": null, "active": true},
-    {"label_id": "purpose_groceries", "dimension": "purpose", "display_name": "Groceries", "parent_id": "purpose_root", "active": true},
-    {"label_id": "flow_expense", "dimension": "flow", "display_name": "Expense", "parent_id": null, "active": true}
-  ],
-  "merchants": [],
-  "aliases": []
-}
-```
-
-The decisions JSON object has a `decisions` array. Each record requires a
-preview `transaction_id`, a string-array `tag_ids`, and boolean
-`owner_approved`; Flow, Purpose leaf, Merchant, and Merchant Alias IDs are
-optional. A per-transaction Merchant selection must include its matching
-Merchant Alias because the workbook represents merchant links through aliases;
-a Merchant ID alone cannot be persisted. Use only IDs printed by the preview
-and taxonomy records supplied for this migration:
-
-```json
-{
-  "decisions": [
-    {
-      "transaction_id": "00000000-0000-5000-8000-000000000000",
-      "flow_id": "flow_expense",
-      "purpose_leaf_id": "purpose_groceries",
-      "tag_ids": [],
-      "owner_approved": true
-    }
-  ]
-}
-```
-
-The IDs above are placeholders, not usable transaction IDs. Keep both JSON
-files local; they should contain taxonomy IDs and preview transaction IDs only,
-never transaction descriptions, amounts, or exported ledger rows. Unknown,
-inactive, malformed, or dimensionally invalid references block creation. Set
-`owner_approved` to `false` for a pending proposal; it remains pending in the
-candidate and is not training data. Omitting `--decisions-json` is allowed only
-with explicit candidate confirmation: no owner decisions or labels are
-collected, and the candidate is explicitly reported as pending/unclassified.
-The candidate is never selected as the active workbook automatically.
+**Migration is not yet exposed as a supported user command.** The migration
+preview/candidate functions and `run_migration_cli()` handler exist in the
+codebase and are tested with synthetic workbooks, but the public
+`mpesa_import.py` entry point currently dispatches only the statement-import
+CLI. It does not accept the `--source` / `--candidate` arguments, and the R
+dashboard has no migration screen. The command used by an earlier version of
+this section was therefore not runnable through the documented script. Do not
+use internal Python functions or attempt this workflow with a real workbook.
+The source remains unchanged by the current supported application; a public
+migration workflow needs a dedicated, verified entry point before use.
 
 For Excel refreshes, close Excel before a programmatic summary update, inspect the `Monthly Analysis` table, and confirm the preview before apply. The summary uses only validated owner-approved labels and records a Generated At / Taxonomy Version marker. Direct workbook edits require a fresh preview and should not be treated as refreshed until the marker is updated.
 
