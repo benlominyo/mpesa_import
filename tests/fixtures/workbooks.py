@@ -84,6 +84,52 @@ def create_supported_workbook(path: Path) -> Path:
     return path
 
 
+def create_period_alias_workbook(path: Path) -> Path:
+    """Create synthetic year-qualified sheets using the Date header alias."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+
+    for sheet_name, date_value, description in (
+        ("2026-01", "01/05/26", "Synthetic January"),
+        ("2026-02", "02/02/26", "Synthetic February"),
+    ):
+        sheet = workbook.create_sheet(sheet_name)
+        sheet.append(["Month", "Date (MM,DD,YY)", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID"])
+        sheet.append([sheet_name, date_value, description, "Synthetic", 10.0, None, 10.0, f"tx-{sheet_name}"])
+
+    taxonomy = workbook.create_sheet("Taxonomy")
+    taxonomy.append(["Label ID", "Dimension", "Display Name", "Parent ID", "Active"])
+    taxonomy.append(["purpose_test", "purpose", "Synthetic Purpose", None, True])
+
+    merchants = workbook.create_sheet("Merchants")
+    merchants.append(["Merchant ID", "Display Name", "Active"])
+    merchants.append(["merchant_test", "Synthetic Merchant", True])
+
+    aliases = workbook.create_sheet("Merchant Aliases")
+    aliases.append(["Alias ID", "Merchant ID", "Normalized Pattern", "Match Type", "Active"])
+    aliases.append(["alias_test", "merchant_test", "synthetic", "prefix", True])
+
+    labels = workbook.create_sheet("Transaction Labels")
+    labels.append(["Transaction ID", "Dimension", "Label ID", "Assignment Method", "Review Status"])
+    labels.append(["tx-2026-01", "purpose", "purpose_test", "manual", "owner-approved"])
+
+    workbook.save(path)
+    return path
+
+
+def create_wrong_year_workbook(path: Path) -> Path:
+    """Create a synthetic explicit-period sheet with a conflicting date year."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "2026-01"
+    sheet.append(["Month", "Date", "Description", "Category", "Income", "Expenses", "Balance"])
+    sheet.append(["2026-01", "2025-01-05", "Synthetic mismatch", None, 10.0, None, None])
+    workbook.save(path)
+    return path
+
+
 def create_unknown_schema_workbook(path: Path) -> Path:
     """Create a workbook whose ledger header cannot be recognized."""
     path.parent.mkdir(parents=True, exist_ok=True)

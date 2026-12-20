@@ -11,7 +11,7 @@ from openpyxl import load_workbook
 
 from .locking import is_workbook_locked as _is_workbook_locked, writer_lock
 from .models import LedgerTransaction, ValidationIssue, WorkbookSnapshot
-from .schema import inspect_schema
+from .schema import inspect_schema, period_for_transaction
 
 
 def workbook_fingerprint(path: Path) -> str:
@@ -41,6 +41,10 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
             month_sheets=schema.month_sheets,
             category_choices=schema.category_choices,
             formula_managed_cells=schema.formula_managed_cells,
+            taxonomy_nodes=schema.taxonomy_nodes,
+            merchants=schema.merchants,
+            merchant_aliases=schema.merchant_aliases,
+            transaction_labels=schema.transaction_labels,
             issues=schema.issues,
         )
 
@@ -98,22 +102,38 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
             date_value = values.get("Date")
             if not isinstance(date_value, (date, datetime, str)) and date_value is not None:
                 date_value = str(date_value)
-            category = str(values.get("Category") or "").strip() or None
-            if category is not None and category not in schema.category_choices:
+
+            period = period_for_transaction(sheet_name, date_value)
+            if date_value is not None and period is None:
                 issues.append(ValidationIssue(
-                    "category_not_in_validation",
-                    "Ledger category is absent from workbook vocabulary",
+                    "wrong_year_destination" if "-" in sheet_name else "malformed_date",
+                    "Ledger date does not match the source period sheet",
                     sheet=sheet_name,
-                    coordinate=f"{sheet_name}!{column_numbers['Category']}{source_row}",
+                    coordinate=f"{sheet_name}!{column_numbers['Date']}{source_row}",
                 ))
 
-            if month and month.casefold() != sheet_name.casefold():
-                issues.append(ValidationIssue(
-                    "sheet_month_mismatch",
-                    "Ledger Month does not match the source sheet",
-                    sheet=sheet_name,
-                    coordinate=f"{sheet_name}!{column_numbers['Month']}{source_row}",
-                ))
+            tx_column = next((cell.column for cell in sheet[header_row] if str(cell.value or "").strip().casefold() in ("transaction id", "transaction_id")), None)
+            transaction_id = str(sheet.cell(source_row, tx_column).value).strip() if tx_column and sheet.cell(source_row, tx_column).value is not None else None
+
+            if month:
+                month_matches = month.casefold() == sheet_name.casefold()
+                explicit_period = period_for_transaction(sheet_name, date_value)
+                if explicit_period and month.casefold() in (explicit_period, sheet_name.casefold(), explicit_period.split("-")[-1]):
+                    month_matches = True
+                if not month_matches:
+                    month_names = ("", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+                    if explicit_period:
+                        month_number = int(explicit_period[-2:])
+                        month_name = month_names[month_number]
+                        if month.casefold() in (month_name.casefold(), month_name[:3].casefold(), f"{month_number:02d}"):
+                            month_matches = True
+                if not month_matches:
+                    issues.append(ValidationIssue(
+                        "sheet_month_mismatch",
+                        "Ledger Month does not match the source sheet",
+                        sheet=sheet_name,
+                        coordinate=f"{sheet_name}!{column_numbers['Month']}{source_row}",
+                    ))
 
             transactions.append(LedgerTransaction(
                 month=month,
@@ -125,6 +145,8 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
                 balance=amount("Balance"),
                 source_sheet=sheet_name,
                 source_row=source_row,
+                period=period,
+                transaction_id=transaction_id,
             ))
 
     workbook.close()
@@ -135,6 +157,10 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
         transactions=tuple(transactions),
         category_choices=schema.category_choices,
         formula_managed_cells=schema.formula_managed_cells,
+        taxonomy_nodes=schema.taxonomy_nodes,
+        merchants=schema.merchants,
+        merchant_aliases=schema.merchant_aliases,
+        transaction_labels=schema.transaction_labels,
         issues=tuple(issues),
     )
 

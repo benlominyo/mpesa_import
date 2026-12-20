@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Mapping, Sequence
 
+from .taxonomy import Merchant, MerchantAlias, TaxonomyNode, TransactionLabel
+
 
 @dataclass(frozen=True)
 class LedgerTransaction:
@@ -20,6 +22,8 @@ class LedgerTransaction:
     balance: float | None
     source_sheet: str
     source_row: int
+    period: str | None = None
+    transaction_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -44,6 +48,10 @@ class WorkbookSnapshot:
     transactions: tuple[LedgerTransaction, ...] = ()
     category_choices: tuple[str, ...] = ()
     formula_managed_cells: tuple[str, ...] = ()
+    taxonomy_nodes: tuple[TaxonomyNode, ...] = ()
+    merchants: tuple[Merchant, ...] = ()
+    merchant_aliases: tuple[MerchantAlias, ...] = ()
+    transaction_labels: tuple[TransactionLabel, ...] = ()
     issues: tuple[ValidationIssue, ...] = ()
 
 
@@ -79,6 +87,10 @@ class WorkbookSchema:
     formula_managed_cells: tuple[str, ...] = ()
     supported_features: tuple[str, ...] = ()
     table_ranges: Mapping[str, str] = field(default_factory=dict)
+    taxonomy_nodes: tuple[TaxonomyNode, ...] = ()
+    merchants: tuple[Merchant, ...] = ()
+    merchant_aliases: tuple[MerchantAlias, ...] = ()
+    transaction_labels: tuple[TransactionLabel, ...] = ()
     issues: tuple[ValidationIssue, ...] = ()
 
 

@@ -7,6 +7,7 @@ from tests.fixtures.workbooks import (
     CATEGORIES,
     VISIBLE_COLUMNS,
     create_supported_workbook,
+    create_period_alias_workbook,
     create_unknown_schema_workbook,
 )
 
@@ -54,3 +55,34 @@ def test_fixture_contains_supported_features(tmp_path: Path) -> None:
     assert "conditional_formatting" in schema.supported_features
     assert "styles" in schema.supported_features
     assert "tables" in schema.supported_features
+
+
+def test_inspect_schema_date_aliases(tmp_path: Path) -> None:
+    workbook = create_period_alias_workbook(tmp_path / "synthetic.xlsx")
+    schema = inspect_schema(workbook)
+
+    assert set(schema.month_sheets) == {"Jan", "Feb"}
+    assert "January" not in schema.month_sheets
+    assert "February" not in schema.month_sheets
+    assert not schema.issues
+
+
+def test_inspect_schema_year_qualified_period_sheets(tmp_path: Path) -> None:
+    workbook = create_period_alias_workbook(tmp_path / "synthetic.xlsx")
+    schema = inspect_schema(workbook)
+
+    assert set(schema.month_sheets) == {"2023-Jan", "2023-Feb"}
+    assert "January" not in schema.month_sheets
+    assert "February" not in schema.month_sheets
+    assert not schema.issues
+
+
+def test_inspect_schema_supports_date_alias_and_period_sheets(tmp_path: Path) -> None:
+    workbook = create_period_alias_workbook(tmp_path / "period_alias.xlsx")
+    schema = inspect_schema(workbook)
+
+    assert set(schema.month_sheets) == {"2026-01", "2026-02"}
+    assert set(schema.required_columns) == set(VISIBLE_COLUMNS)
+    assert len(schema.taxonomy_nodes) == 1
+    assert len(schema.merchant_aliases) == 1
+    assert not schema.issues
