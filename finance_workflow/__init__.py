@@ -1,6 +1,7 @@
 """Shared local finance workflow package."""
 
 from .categories import CategoryRule, CategorySuggestion, suggest_category
+from .labels import approve_classification, classify_with_approved_rules, validate_transaction_labels
 from .migration import build_migration_candidate, preview_migration
 from .models import (
     ApplyResult,
@@ -42,8 +43,10 @@ __all__ = [
     "ValidationIssue",
     "WorkbookSchema",
     "WorkbookSnapshot",
+    "approve_classification",
     "apply_preview",
     "build_migration_candidate",
+    "classify_with_approved_rules",
     "inspect_schema",
     "parse_statement",
     "preview_edits",
@@ -51,4 +54,5 @@ __all__ = [
     "preview_migration",
     "read_snapshot",
     "suggest_category",
+    "validate_transaction_labels",
 ]

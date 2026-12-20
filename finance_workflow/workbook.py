@@ -163,6 +163,22 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
             ))
 
     workbook.close()
+    temporary_snapshot = WorkbookSnapshot(
+        path=str(path),
+        fingerprint_sha256=fingerprint,
+        month_sheets=schema.month_sheets,
+        transactions=tuple(transactions),
+        category_choices=schema.category_choices,
+        formula_managed_cells=schema.formula_managed_cells,
+        taxonomy_nodes=schema.taxonomy_nodes,
+        merchants=schema.merchants,
+        merchant_aliases=schema.merchant_aliases,
+        transaction_labels=schema.transaction_labels,
+        issues=tuple(issues),
+    )
+    from .labels import validate_transaction_labels
+    issues.extend(validate_transaction_labels(temporary_snapshot, schema.transaction_labels))
+
     return WorkbookSnapshot(
         path=str(path),
         fingerprint_sha256=fingerprint,
