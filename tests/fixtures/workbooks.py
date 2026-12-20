@@ -110,7 +110,7 @@ def create_period_alias_workbook(path: Path) -> Path:
     ):
         sheet = workbook.create_sheet(sheet_name)
         sheet.append(["Month", "Date (MM,DD,YY)", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID"])
-        sheet.append([sheet_name, date_value, description, "Synthetic", 10.0, None, 10.0, f"tx-{sheet_name}"])
+        sheet.append([sheet_name, date_value, description, None, 10.0, None, 10.0, f"tx-{sheet_name}"])
 
     taxonomy = workbook.create_sheet("Taxonomy")
     taxonomy.append(["Label ID", "Dimension", "Display Name", "Parent ID", "Active"])

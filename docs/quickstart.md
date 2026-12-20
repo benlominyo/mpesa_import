@@ -55,7 +55,22 @@ Rscript -e 'install.packages(c("shiny", "reticulate", "testthat"), repos="https:
 Keep `RETICULATE_PYTHON` set in the shell that launches R. It must point to
 this checkout's `.venv` Python so R uses the same installed finance package.
 
-## 2. Create or identify the canonical workbook
+## 2. Classification and migration review gates
+
+Legacy categories are clues, not owner ground truth. Define Purpose, Tags,
+Merchants, and Flow in the workbook tables, then set `Review Status` explicitly
+to `owner-approved` for validated assignments. Pending, unknown, inactive, or
+conflicting values remain unresolved and are never training evidence.
+
+Migration is preview-first. Review aggregate conflict counts, require a separate
+candidate path, and confirm candidate creation explicitly. The original source
+workbook is never modified or implicitly selected as the active workbook.
+
+Model results are suggestions only. Auto-assignment stays disabled until grouped
+evaluation metrics and explicit support/risk gates are approved. Sparse or unseen
+rows abstain. K-means cluster IDs are provisional and never become taxonomy labels.
+
+## 3. Create or identify the canonical workbook
 
 The only runtime ledger is `data/workbooks/finance.xlsx`. Keep it local and
 private; Git ignores workbook files. Do not use a statement or another
@@ -94,7 +109,7 @@ git check-ignore -v data/workbooks/finance.xlsx
 The command should report that the workbook path is ignored. Never add a real
 statement, workbook, backup, preview, or screenshot to Git.
 
-## 3. Preview one explicitly selected PDF
+## 4. Preview one explicitly selected PDF
 
 Keep the statement in a private local folder. Pass one PDF path explicitly;
 the importer does not scan a folder. The preview prints transaction details,
@@ -107,12 +122,15 @@ python mpesa_import.py \
   --statement "/path/to/your/private/statement.pdf" \
   --workbook data/workbooks/finance.xlsx
 ```
+python mpesa_import.py \
+  --statement "/Users/benlominyo/.openclaw/workspace/mpesa_import/data/statements/unlocked.pdf" \
+  --workbook data/workbooks/finance.xlsx
 
 **Windows — PowerShell**
 
 ```powershell
 python .\mpesa_import.py `
-  --statement "C:\Users\you\Documents\private\statement.pdf" `
+  --statement "C:\mpesa_import\data\statements\unlocked_2026.pdf" `
   --workbook .\data\workbooks\finance.xlsx
 ```
 
@@ -129,7 +147,7 @@ the CLI will refuse blocked previews, and the R checkbox only confirms the
 whole preview. Wait until the app exposes explicit per-row decisions before
 applying statement imports.
 
-## 4. Open the local R dashboard
+## 5. Open the local R dashboard
 
 With `RETICULATE_PYTHON` set as above and the workbook closed in Excel, start
 the app from the repository root:
@@ -157,7 +175,7 @@ from January. Do not assume a row number identifies the same transaction on
 another sheet. The workbook must still pass validation, and edits to
 formula-managed Balance cells are rejected.
 
-## 5. Optional: use `/money_pulse`
+## 6. Optional: use `/money_pulse`
 
 When the repository's MCP server and direct-dispatch skill are configured on
 the current machine/session, invoke:
@@ -175,7 +193,7 @@ to configure each machine. If `/money_pulse` or its direct MCP tool is
 unavailable, stop and fix that setup; do not substitute a model-routed
 analysis or send the workbook to another service.
 
-## 6. Finish safely
+## 7. Finish safely
 
 - Close the workbook in Excel before any CLI or R write attempt. Do not
   coauthor through Excel/OneDrive/SharePoint while the app or CLI may write.

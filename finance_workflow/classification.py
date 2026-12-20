@@ -169,6 +169,22 @@ def evaluate_local_classifiers(dataset: pd.DataFrame, *, random_state: int = 42)
     )
 
 
+def evaluation_summary(dataset: pd.DataFrame) -> dict[str, object]:
+    """Return aggregate metrics only, without transaction text or source IDs."""
+    report = evaluate_local_classifiers(dataset)
+    return {
+        "grouped_holdout": report.grouped_holdout,
+        "chronological_holdout": report.chronological_holdout,
+        "coverage": report.coverage,
+        "false_auto_assignment_rate": report.false_auto_assignment_rate,
+        "macro_f1": report.macro_f1,
+        "per_label_support": {
+            label_id: int(metrics["support"])
+            for label_id, metrics in report.per_label_metrics.items()
+        },
+    }
+
+
 def recommend_classification(
     description: str,
     *,

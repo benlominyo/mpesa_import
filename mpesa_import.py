@@ -527,6 +527,75 @@ def run_cli(argv: list[str] | None = None, *, interactive: bool | None = None, c
     return 0
 
 
+def run_migration_cli(argv: list[str] | None = None, *, interactive: bool | None = None) -> int:
+    """Preview or create a separate migration candidate without selecting it active."""
+    parser = argparse.ArgumentParser(description="Preview or create a reversible legacy workbook migration")
+    parser.add_argument("--source", type=Path, required=True, help="Existing source workbook; never modified")
+    parser.add_argument("--candidate", type=Path, required=True, help="Distinct candidate workbook path")
+    parser.add_argument("--create", action="store_true", help="Request separate candidate creation")
+    parser.add_argument("--confirm", choices=("yes", "no"), help="Explicit candidate confirmation")
+    args = parser.parse_args(argv)
+
+    if not args.source.is_file():
+        print(f"Source workbook is missing: {args.source}", file=sys.stderr)
+        return 2
+
+    from finance_workflow.migration import build_migration_candidate, preview_migration
+    from finance_workflow.workbook import read_snapshot
+
+    preview = preview_migration(args.source)
+    conflict_count = sum(1 for group in preview.groups if group.needs_row_review)
+    print("Migration preview")
+    print(f"- Source rows: {preview.source_row_count}")
+    print(f"- Income total: {preview.income_total:.2f}")
+    print(f"- Expense total: {preview.expense_total:.2f}")
+    print(f"- Conflict groups requiring row review: {conflict_count}")
+
+    if not args.create:
+        print("Preview only; source and active-workbook selection unchanged.")
+        return 0
+
+    if args.source.resolve() == args.candidate.resolve():
+        print("Refusing: source and candidate must be different paths.", file=sys.stderr)
+        return 2
+    if args.candidate.exists():
+        print("Refusing: candidate path already exists.", file=sys.stderr)
+        return 2
+
+    is_interactive = sys.stdin.isatty() if interactive is None else interactive
+    if not is_interactive:
+        print("Refusing --create in non-interactive mode.", file=sys.stderr)
+        return 2
+
+    confirmed = args.confirm == "yes"
+    if args.confirm is None:
+        answer = input("Create a separate migration candidate only? [y/N]: ").strip().casefold()
+        confirmed = answer in {"y", "yes"}
+    if not confirmed:
+        print("Candidate creation cancelled; source unchanged.", file=sys.stderr)
+        return 2
+
+    snapshot = read_snapshot(args.source)
+    result = build_migration_candidate(
+        args.source,
+        args.candidate,
+        taxonomy=snapshot.taxonomy_nodes,
+        merchants=snapshot.merchants,
+        aliases=snapshot.merchant_aliases,
+        decisions=(),
+        confirmed=True,
+    )
+    if result.issues:
+        print("Candidate creation blocked; source unchanged.", file=sys.stderr)
+        for issue in result.issues:
+            print(f"! [{issue.code}] {issue.message}", file=sys.stderr)
+        return 2
+
+    print(f"Candidate created: {args.candidate}")
+    print("The source and active workbook selection are unchanged.")
+    return 0
+
+
 def main() -> int:
     return run_cli()
 

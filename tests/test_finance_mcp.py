@@ -36,12 +36,12 @@ def _write_synthetic_workbook(repo_root: Path) -> tuple[str, str]:
     categories.sheet_state = "hidden"
     categories["A1"] = "Food"
     categories["A2"] = "Income"
-    sheet = workbook.create_sheet("January")
+    sheet = workbook.create_sheet(sheet_name)
     sheet.append(["Synthetic Ledger"])
     sheet.append([])
     sheet.append(["Month", "Date", "Description", "Category", "Income", "Expenses", "Balance"])
-    sheet.append(["January", transaction_date.isoformat(), f"{PRIVATE_DESCRIPTION} {PRIVATE_RECEIPT}", "Food", None, 321.45, None])
-    sheet.append(["January", transaction_date.isoformat(), "Synthetic malformed amount", "Food", PRIVATE_BAD_AMOUNT, None, None])
+    sheet.append([sheet_name, transaction_date.isoformat(), f"{PRIVATE_DESCRIPTION} {PRIVATE_RECEIPT}", "Food", None, 321.45, None])
+    sheet.append([sheet_name, transaction_date.isoformat(), "Synthetic malformed amount", "Food", PRIVATE_BAD_AMOUNT, None, None])
     validation = DataValidation(type="list", formula1="Categories!$A$1:$A$2", allow_blank=True)
     sheet.add_data_validation(validation)
     validation.add("D4:D100")

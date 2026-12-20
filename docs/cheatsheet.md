@@ -34,6 +34,21 @@ The R app also requires `shiny` and `reticulate`; see the
 | R dashboard | Inspect totals, filters, data-quality warnings, source rows; stage an eligible January-row edit | Reads through Python. Edits require a preview, workbook closed, confirmation, lock/fingerprint checks, backup, and validation. |
 | `/money_pulse` | Completed-month aggregate summary, when direct MCP dispatch is configured | Read-only; no transaction descriptions or source rows in its report. |
 
+## Classification and migration release gates
+
+Legacy Category values are migration clues, not ground truth. Purpose, Tags,
+Merchants, and Flow are owner-defined. Only exact `owner-approved` label rows
+enter training; pending or invalid Excel edits fail closed.
+
+Migration previews show aggregate row/conflict counts only. Candidate creation
+requires a distinct path and separate confirmation; it never changes the active
+workbook selection. Model suggestions remain suggestions until measured grouped
+metrics and explicit support/risk policy approval permit a facet/class. K-means
+cluster IDs are provisional and cannot be used as taxonomy or import decisions.
+
+Food-share reports disclose purchase denominators, unknown-Purpose coverage,
+income/transfers/refunds, and the approved-Food numerator separately.
+
 ## Current import limitation
 
 `preview_import` requires an approved category rule for each imported
@@ -55,9 +70,9 @@ does not expose a month-sheet selector.
 
 Before any write-capable operation:
 
-1. Confirm the path is the intended local canonical workbook.
-2. Close the workbook in Excel-compatible software.
-3. Generate a fresh preview after the last workbook change.
+1. Confirm the path is the intended local canonical workbook. ☑️
+2. Close the workbook in Excel-compatible software. ☑️
+3. Generate a fresh preview after the last workbook change. ☑️
 4. Resolve every blocking issue through a supported UI; if no such control
    exists, stop rather than bypassing the guard.
 5. Read the full Before/After preview. Keep the terminal and app private.
