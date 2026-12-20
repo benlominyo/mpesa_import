@@ -137,6 +137,34 @@ class MigrationResult:
 
 
 @dataclass(frozen=True)
+class FoodShareReport:
+    period: str
+    gross_purchase_amount: float
+    gross_purchase_count: int
+    food_numerator_amount: float
+    food_numerator_count: int
+    gross_amount_share: float | None
+    gross_count_share: float | None
+    classified_only_amount_share: float | None
+    purpose_coverage_amount: float
+    purpose_coverage_count: float
+    excluded_income_amount: float
+    excluded_transfer_amount: float
+    excluded_refund_amount: float
+
+
+@dataclass(frozen=True)
+class ClusterReport:
+    period: str
+    chosen_cluster_count: int
+    stability: float | None
+    quality: float | None
+    aggregate_descriptors: tuple[Mapping[str, object], ...] = ()
+    provisional: bool = True
+    suppressed_reason: str | None = None
+
+
+@dataclass(frozen=True)
 class ParsedTransaction:
     """A normalized, receipt-traceable transaction from a statement."""
 

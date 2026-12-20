@@ -1,3 +1,35 @@
+dashboard_food_share_summary <- function(report) {
+  stopifnot(is.list(report))
+  list(
+    period = as.character(report$period %||% ""),
+    gross_purchase_amount = suppressWarnings(as.numeric(report$gross_purchase_amount %||% 0)),
+    gross_purchase_count = suppressWarnings(as.integer(report$gross_purchase_count %||% 0)),
+    food_numerator_amount = suppressWarnings(as.numeric(report$food_numerator_amount %||% 0)),
+    food_numerator_count = suppressWarnings(as.integer(report$food_numerator_count %||% 0)),
+    gross_amount_share = suppressWarnings(as.numeric(report$gross_amount_share %||% NA_real_)),
+    gross_count_share = suppressWarnings(as.numeric(report$gross_count_share %||% NA_real_)),
+    purpose_coverage_amount = suppressWarnings(as.numeric(report$purpose_coverage_amount %||% 0)),
+    purpose_coverage_count = suppressWarnings(as.numeric(report$purpose_coverage_count %||% 0)),
+    excluded_income_amount = suppressWarnings(as.numeric(report$excluded_income_amount %||% 0)),
+    excluded_transfer_amount = suppressWarnings(as.numeric(report$excluded_transfer_amount %||% 0)),
+    excluded_refund_amount = suppressWarnings(as.numeric(report$excluded_refund_amount %||% 0))
+  )
+}
+
+dashboard_cluster_summary <- function(report) {
+  stopifnot(is.list(report))
+  list(
+    period = as.character(report$period %||% ""),
+    chosen_cluster_count = suppressWarnings(as.integer(report$chosen_cluster_count %||% 0)),
+    provisional = isTRUE(report$provisional),
+    status = "Provisional exploration only",
+    suppressed_reason = as.character(report$suppressed_reason %||% ""),
+    aggregate_member_counts = vapply(report$aggregate_descriptors %||% list(), function(item) {
+      suppressWarnings(as.integer(item$member_count %||% 0))
+    }, integer(1))
+  )
+}
+
 dashboard_totals <- function(snapshot) {
   rows <- normalize_ledger_rows(snapshot)
   income <- sum(rows$income, na.rm = TRUE)

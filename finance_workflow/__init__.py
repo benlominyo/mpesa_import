@@ -1,5 +1,6 @@
 """Shared local finance workflow package."""
 
+from .analytics import build_food_share, cluster_members, discover_clusters, render_cluster_diagnostic
 from .categories import CategoryRule, CategorySuggestion, suggest_category
 from .classification import EvaluationReport, ModelBundle, build_reviewed_dataset, evaluate_local_classifiers, fit_local_classifiers, recommend_classification
 from .labels import approve_classification, classify_with_approved_rules, validate_transaction_labels
@@ -7,7 +8,9 @@ from .migration import build_migration_candidate, preview_migration
 from .models import (
     ApplyResult,
     ChangePreview,
+    ClusterReport,
     DuplicateCandidate,
+    FoodShareReport,
     LedgerEdit,
     ImportDecision,
     LedgerTransaction,
@@ -32,8 +35,10 @@ __all__ = [
     "CategoryRule",
     "CategorySuggestion",
     "ChangePreview",
+    "ClusterReport",
     "DuplicateCandidate",
     "EvaluationReport",
+    "FoodShareReport",
     "ModelBundle",
     "LedgerEdit",
     "ImportDecision",
@@ -50,8 +55,9 @@ __all__ = [
     "WorkbookSnapshot",
     "approve_classification",
     "apply_preview",
-    "build_migration_candidate",
-    "classify_with_approved_rules",
+    "build_food_share",
+    "cluster_members",
+    "discover_clusters",
     "evaluate_local_classifiers",
     "fit_local_classifiers",
     "inspect_schema",
@@ -61,6 +67,7 @@ __all__ = [
     "preview_migration",
     "read_snapshot",
     "recommend_classification",
+    "render_cluster_diagnostic",
     "resolve_import_decisions",
     "suggest_category",
     "validate_transaction_labels",

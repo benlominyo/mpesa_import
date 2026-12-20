@@ -66,6 +66,9 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         shiny::h3("Reviewed change preview"),
         shiny::verbatimTextOutput("changePreview"),
         shiny::textOutput("applyResult"),
+        shiny::h3("Classification analytics"),
+        shiny::textOutput("foodShareAnalytics"),
+        shiny::textOutput("clusterAnalytics"),
         shiny::fluidRow(
           shiny::column(4, shiny::h3("Income"), shiny::textOutput("income")),
           shiny::column(4, shiny::h3("Expenses"), shiny::textOutput("expenses")),
@@ -201,6 +204,14 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
     })
 
     output$applyResult <- shiny::renderText({ applyStatus() })
+
+    output$foodShareAnalytics <- shiny::renderText({
+      "Food share: refresh through the validated approved Purpose/Flow labels."
+    })
+
+    output$clusterAnalytics <- shiny::renderText({
+      "Provisional exploration only; clusters are not taxonomy labels or import decisions."
+    })
 
     output$qualityWarnings <- shiny::renderUI({
       current <- snapshot()
