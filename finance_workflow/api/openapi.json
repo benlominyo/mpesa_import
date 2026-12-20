@@ -1,0 +1,465 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Local Finance Review API",
+    "version": "0.1.0",
+    "summary": "Owner-approved local-only API contract for the TypeScript finance review app.",
+    "description": "Excel is the canonical ledger and SQLite is its rebuildable local query index. FastAPI/Pydantic and Vite with framework-free TypeScript are the approved stack. KES is the working currency and all *_minor amounts are integer KES cents. Endpoint and DTO meanings were approved on 2026-12-20. The Python finance_workflow package remains the authority for validation and workbook writes. No endpoint exposes the configured workbook path."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8765",
+      "description": "Loopback-only local server"
+    }
+  ],
+  "x-contract-status": "owner-approved-frozen",
+  "x-store-ownership": "owner-approved-excel-canonical-sqlite-rebuildable-index",
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Check local API readiness",
+        "responses": {
+          "200": {
+            "description": "API is running.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HealthResponse"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/workbook/status": {
+      "get": {
+        "operationId": "getWorkbookStatus",
+        "summary": "Read workbook and local index readiness",
+        "responses": {
+          "200": {
+            "description": "Status contains no workbook path or transaction rows.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkbookStatus"}}}
+          },
+          "default": {"$ref": "#/components/responses/SafeError"}
+        }
+      }
+    },
+    "/api/v1/workbook/refresh": {
+      "post": {
+        "operationId": "refreshWorkbookIndex",
+        "summary": "Refresh the read model from the configured workbook",
+        "description": "Reads and validates the workbook with finance_workflow, then transactionally rebuilds the SQLite query index. Returns aggregate counts only.",
+        "responses": {
+          "200": {
+            "description": "Refresh completed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RefreshResponse"}}}
+          },
+          "409": {"$ref": "#/components/responses/SafeError"},
+          "default": {"$ref": "#/components/responses/SafeError"}
+        }
+      }
+    },
+    "/api/v1/transactions": {
+      "get": {
+        "operationId": "listTransactions",
+        "summary": "List a filtered local page of transactions",
+        "description": "Search values are parameterized and are not logged. Page size is capped at 100.",
+        "parameters": [
+          {"name": "page", "in": "query", "required": false, "schema": {"type": "integer", "minimum": 1, "default": 1}},
+          {"name": "page_size", "in": "query", "required": false, "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}},
+          {"name": "period", "in": "query", "required": false, "schema": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"}},
+          {"name": "review_status", "in": "query", "required": false, "schema": {"type": "string", "enum": ["pending", "owner-approved"]}},
+          {"name": "q", "in": "query", "required": false, "schema": {"type": "string", "maxLength": 120}}
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of local ledger rows.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TransactionPage"}}}
+          },
+          "422": {"$ref": "#/components/responses/SafeError"},
+          "default": {"$ref": "#/components/responses/SafeError"}
+        }
+      }
+    },
+    "/api/v1/taxonomy": {
+      "get": {
+        "operationId": "getTaxonomy",
+        "summary": "Read active classification choices",
+        "responses": {
+          "200": {
+            "description": "Separate choices for Purpose, Flow, Tags, and Merchant.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaxonomyResponse"}}}
+          },
+          "default": {"$ref": "#/components/responses/SafeError"}
+        }
+      }
+    },
+    "/api/v1/imports/preview": {
+      "post": {
+        "operationId": "createImportPreview",
+        "summary": "Parse a selected PDF into an in-memory review preview",
+        "description": "Accepts one PDF up to 25 MiB. The implementation streams to a private temporary file for parsing and deletes the file when parsing finishes. Preview decisions remain in memory and expire after 30 minutes or server restart.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["statement"],
+                "properties": {
+                  "statement": {"type": "string", "format": "binary", "description": "One local PDF; maximum 25 MiB."}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Preview created; no workbook or database write occurred.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ImportPreview"}}}
+          },
+          "413": {"$ref": "#/components/responses/SafeError"},
+          "422": {"$ref": "#/components/responses/SafeError"},
+          "default": {"$ref": "#/components/responses/SafeError"}
+        }
+      }
+    },
+    "/api/v1/imports/{preview_id}": {
+      "parameters": [
+        {"name": "preview_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+      ],
+      "get": {
+        "operationId": "getImportPreview",
+        "summary": "Read an unexpired staged preview",
+        "responses": {
+          "200": {
+            "description": "Current preview state.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ImportPreview"}}}
+          },
+          "404": {"$ref": "#/components/responses/SafeError"},
+          "409": {"$ref": "#/components/responses/SafeError"},
+          "default": {"$ref": "#/components/responses/SafeError"}
+        }
+      }
+    },
+    "/api/v1/imports/{preview_id}/decisions": {
+      "parameters": [
+        {"name": "preview_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+      ],
+      "put": {
+        "operationId": "stageImportDecisions",
+        "summary": "Stage explicit row-level and batch decisions",
+        "description": "Decision values are validated against the preview and active taxonomy through finance_workflow. This route does not write Excel or SQLite.",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DecisionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Updated preview and remaining blockers.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ImportPreview"}}}
+          },
+          "409": {"$ref": "#/components/responses/SafeError"},
+          "422": {"$ref": "#/components/responses/SafeError"},
+          "default": {"$ref": "#/components/responses/SafeError"}
+        }
+      }
+    },
+    "/api/v1/imports/{preview_id}/apply": {
+      "parameters": [
+        {"name": "preview_id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+      ],
+      "post": {
+        "operationId": "applyImportPreview",
+        "summary": "Apply a complete, current, explicitly confirmed import preview",
+        "description": "The API is an adapter. finance_workflow performs all final ID/taxonomy/stale/lock/backup/workbook validation and atomic replacement. Applying is one-shot. A successful Excel write followed by index-refresh failure is reported as applied, never as safe to retry.",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApplyRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Apply result; workbook write and query-index refresh status are separate.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApplyResponse"}}}
+          },
+          "409": {"$ref": "#/components/responses/SafeError"},
+          "422": {"$ref": "#/components/responses/SafeError"},
+          "default": {"$ref": "#/components/responses/SafeError"}
+        }
+      }
+    },
+    "/api/v1/analytics/monthly": {
+      "get": {
+        "operationId": "getMonthlyAnalytics",
+        "summary": "Read local monthly SQL and classification summaries",
+        "parameters": [
+          {"name": "period", "in": "query", "required": true, "schema": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Aggregate analytics and suppression/coverage metadata.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MonthlyAnalytics"}}}
+          },
+          "422": {"$ref": "#/components/responses/SafeError"},
+          "default": {"$ref": "#/components/responses/SafeError"}
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "SafeError": {
+        "description": "Safe error response without payload echo, local paths, row contents, or stack traces.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+      }
+    },
+    "schemas": {
+      "ApiError": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {"type": "string", "minLength": 1, "maxLength": 80},
+          "message": {"type": "string", "minLength": 1, "maxLength": 300}
+        },
+        "additionalProperties": false
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": ["status", "api_version", "workbook_loaded"],
+        "properties": {
+          "status": {"type": "string", "const": "ok"},
+          "api_version": {"type": "string"},
+          "workbook_loaded": {"type": "boolean"}
+        },
+        "additionalProperties": false
+      },
+      "WorkbookStatus": {
+        "type": "object",
+        "required": ["ready", "fingerprint", "taxonomy_fingerprint", "transaction_count", "cache_status"],
+        "properties": {
+          "ready": {"type": "boolean"},
+          "fingerprint": {"type": ["string", "null"]},
+          "taxonomy_fingerprint": {"type": ["string", "null"]},
+          "transaction_count": {"type": "integer", "minimum": 0},
+          "cache_status": {"type": "string", "enum": ["current", "stale", "missing", "rebuild_required"]}
+        },
+        "additionalProperties": false
+      },
+      "RefreshResponse": {
+        "type": "object",
+        "required": ["cache_status", "fingerprint", "taxonomy_fingerprint", "transaction_count"],
+        "properties": {
+          "cache_status": {"type": "string", "const": "current"},
+          "fingerprint": {"type": "string"},
+          "taxonomy_fingerprint": {"type": "string"},
+          "transaction_count": {"type": "integer", "minimum": 0}
+        },
+        "additionalProperties": false
+      },
+      "TransactionRow": {
+        "type": "object",
+        "required": ["transaction_id", "period", "date_iso", "description", "income_minor", "expense_minor", "purpose_path", "flow", "merchant", "tag_names", "review_status", "assignment_method", "exception_reason"],
+        "properties": {
+          "transaction_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "period": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
+          "date_iso": {"type": "string", "format": "date"},
+          "description": {"type": "string", "maxLength": 1000},
+          "income_minor": {"type": ["integer", "null"], "description": "Income in KES minor units (cents)."},
+          "expense_minor": {"type": ["integer", "null"], "description": "Expense in KES minor units (cents)."},
+          "purpose_path": {"type": ["string", "null"]},
+          "flow": {"type": ["string", "null"]},
+          "merchant": {"type": ["string", "null"]},
+          "tag_names": {"type": "array", "items": {"type": "string"}},
+          "review_status": {"type": "string", "enum": ["pending", "owner-approved"]},
+          "assignment_method": {"type": ["string", "null"], "enum": ["manual", "approved_rule", "model", "legacy", null]},
+          "exception_reason": {"type": "string", "maxLength": 300}
+        },
+        "additionalProperties": false
+      },
+      "TransactionPage": {
+        "type": "object",
+        "required": ["items", "page", "page_size", "total"],
+        "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/TransactionRow"}},
+          "page": {"type": "integer", "minimum": 1},
+          "page_size": {"type": "integer", "minimum": 1, "maximum": 100},
+          "total": {"type": "integer", "minimum": 0}
+        },
+        "additionalProperties": false
+      },
+      "TaxonomyNode": {
+        "type": "object",
+        "required": ["label_id", "display_name", "parent_id", "active", "children"],
+        "properties": {
+          "label_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "display_name": {"type": "string", "minLength": 1, "maxLength": 120},
+          "parent_id": {"type": ["string", "null"]},
+          "active": {"type": "boolean"},
+          "children": {"type": "array", "items": {"$ref": "#/components/schemas/TaxonomyNode"}}
+        },
+        "additionalProperties": false
+      },
+      "Choice": {
+        "type": "object",
+        "required": ["id", "display_name"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "display_name": {"type": "string", "minLength": 1, "maxLength": 120}
+        },
+        "additionalProperties": false
+      },
+      "TaxonomyResponse": {
+        "type": "object",
+        "required": ["purpose_tree", "flow_choices", "tag_choices", "merchant_choices", "taxonomy_fingerprint"],
+        "properties": {
+          "purpose_tree": {"type": "array", "items": {"$ref": "#/components/schemas/TaxonomyNode"}},
+          "flow_choices": {"type": "array", "items": {"$ref": "#/components/schemas/Choice"}},
+          "tag_choices": {"type": "array", "items": {"$ref": "#/components/schemas/Choice"}},
+          "merchant_choices": {"type": "array", "items": {"$ref": "#/components/schemas/Choice"}},
+          "taxonomy_fingerprint": {"type": "string"}
+        },
+        "additionalProperties": false
+      },
+      "Suggestion": {
+        "type": "object",
+        "required": ["purpose_leaf_id", "flow_id", "tag_ids", "merchant_id", "assignment_method", "confidence", "rationale", "support_by_facet", "evaluation_by_facet", "pending"],
+        "properties": {
+          "purpose_leaf_id": {"type": ["string", "null"]},
+          "flow_id": {"type": ["string", "null"]},
+          "tag_ids": {"type": "array", "items": {"type": "string"}},
+          "merchant_id": {"type": ["string", "null"]},
+          "assignment_method": {"type": "string", "enum": ["approved_rule", "model"]},
+          "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+          "rationale": {"type": "string", "maxLength": 300},
+          "support_by_facet": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+          "evaluation_by_facet": {"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1}},
+          "pending": {"type": "boolean", "const": true}
+        },
+        "additionalProperties": false
+      },
+      "AssignmentDecision": {
+        "type": "object",
+        "required": ["transaction_id", "purpose_leaf_id", "flow_id", "tag_ids", "merchant_id", "owner_approved", "duplicate_decision"],
+        "properties": {
+          "transaction_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "purpose_leaf_id": {"type": ["string", "null"]},
+          "flow_id": {"type": ["string", "null"]},
+          "tag_ids": {"type": "array", "items": {"type": "string", "maxLength": 128}},
+          "merchant_id": {"type": ["string", "null"]},
+          "owner_approved": {"type": "boolean"},
+          "duplicate_decision": {"type": ["string", "null"], "enum": ["import", "skip", null]}
+        },
+        "additionalProperties": false
+      },
+      "ImportRow": {
+        "type": "object",
+        "required": ["transaction_id", "date_iso", "description", "income_minor", "expense_minor", "destination_sheet", "suggestion", "decision", "duplicate_candidate", "duplicate_evidence", "duplicate_decision"],
+        "properties": {
+          "transaction_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "date_iso": {"type": "string", "format": "date"},
+          "description": {"type": "string", "maxLength": 1000},
+          "income_minor": {"type": ["integer", "null"], "description": "Income in KES minor units (cents)."},
+          "expense_minor": {"type": ["integer", "null"], "description": "Expense in KES minor units (cents)."},
+          "destination_sheet": {"type": "string", "maxLength": 80},
+          "suggestion": {"anyOf": [{"$ref": "#/components/schemas/Suggestion"}, {"type": "null"}]},
+          "decision": {"anyOf": [{"$ref": "#/components/schemas/AssignmentDecision"}, {"type": "null"}]},
+          "duplicate_candidate": {"type": "boolean"},
+          "duplicate_evidence": {"type": "array", "items": {"type": "string", "maxLength": 80}},
+          "duplicate_decision": {"type": ["string", "null"], "enum": ["import", "skip", null]}
+        },
+        "additionalProperties": false
+      },
+      "PreviewIssue": {
+        "type": "object",
+        "required": ["code", "severity", "message"],
+        "properties": {
+          "code": {"type": "string", "maxLength": 80},
+          "severity": {"type": "string", "enum": ["info", "warning", "error"]},
+          "message": {"type": "string", "maxLength": 300}
+        },
+        "additionalProperties": false
+      },
+      "ImportPreview": {
+        "type": "object",
+        "required": ["preview_id", "expires_at", "rows", "issues", "source_fingerprint", "taxonomy_fingerprint", "can_apply"],
+        "properties": {
+          "preview_id": {"type": "string", "format": "uuid"},
+          "expires_at": {"type": "string", "format": "date-time"},
+          "rows": {"type": "array", "items": {"$ref": "#/components/schemas/ImportRow"}},
+          "issues": {"type": "array", "items": {"$ref": "#/components/schemas/PreviewIssue"}},
+          "source_fingerprint": {"type": "string"},
+          "taxonomy_fingerprint": {"type": "string"},
+          "can_apply": {"type": "boolean"}
+        },
+        "additionalProperties": false
+      },
+      "DecisionRequest": {
+        "type": "object",
+        "required": ["source_fingerprint", "taxonomy_fingerprint", "decisions"],
+        "properties": {
+          "source_fingerprint": {"type": "string", "minLength": 1, "maxLength": 128},
+          "taxonomy_fingerprint": {"type": "string", "minLength": 1, "maxLength": 128},
+          "decisions": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/components/schemas/AssignmentDecision"}}
+        },
+        "additionalProperties": false
+      },
+      "ApplyRequest": {
+        "type": "object",
+        "required": ["confirmed", "source_fingerprint", "taxonomy_fingerprint"],
+        "properties": {
+          "confirmed": {"type": "boolean", "const": true},
+          "source_fingerprint": {"type": "string", "minLength": 1, "maxLength": 128},
+          "taxonomy_fingerprint": {"type": "string", "minLength": 1, "maxLength": 128}
+        },
+        "additionalProperties": false
+      },
+      "ApplyResponse": {
+        "type": "object",
+        "required": ["workbook_applied", "cache_status", "included_count", "skipped_count", "refresh_required"],
+        "properties": {
+          "workbook_applied": {"type": "boolean"},
+          "cache_status": {"type": "string", "enum": ["current", "rebuild_required", "not_applicable"]},
+          "included_count": {"type": "integer", "minimum": 0},
+          "skipped_count": {"type": "integer", "minimum": 0},
+          "refresh_required": {"type": "boolean"}
+        },
+        "additionalProperties": false
+      },
+      "MonthlyAnalytics": {
+        "type": "object",
+        "required": ["period", "income_minor", "expense_minor", "transaction_count", "classified_count", "unclassified_count", "food_share", "clusters"],
+        "properties": {
+          "period": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
+          "income_minor": {"type": "integer"},
+          "expense_minor": {"type": "integer"},
+          "transaction_count": {"type": "integer", "minimum": 0},
+          "classified_count": {"type": "integer", "minimum": 0},
+          "unclassified_count": {"type": "integer", "minimum": 0},
+          "food_share": {"anyOf": [{"$ref": "#/components/schemas/FoodShare"}, {"type": "null"}]},
+          "clusters": {"$ref": "#/components/schemas/ClusterSummary"}
+        },
+        "additionalProperties": false
+      },
+      "FoodShare": {
+        "type": "object",
+        "required": ["gross_amount_share", "gross_count_share", "classified_only_amount_share", "purpose_coverage_count", "purpose_coverage_amount", "suppressed_reason"],
+        "properties": {
+          "gross_amount_share": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+          "gross_count_share": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+          "classified_only_amount_share": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+          "purpose_coverage_count": {"type": "number", "minimum": 0, "maximum": 1},
+          "purpose_coverage_amount": {"type": "number", "minimum": 0, "maximum": 1},
+          "suppressed_reason": {"type": ["string", "null"], "maxLength": 240}
+        },
+        "additionalProperties": false
+      },
+      "ClusterSummary": {
+        "type": "object",
+        "required": ["provisional", "cluster_count", "suppressed_reason"],
+        "properties": {
+          "provisional": {"type": "boolean", "const": true},
+          "cluster_count": {"type": "integer", "minimum": 0},
+          "suppressed_reason": {"type": ["string", "null"], "maxLength": 240}
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}
