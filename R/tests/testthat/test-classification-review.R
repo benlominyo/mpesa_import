@@ -48,13 +48,26 @@ test_that("review rows join approved classifications and expose missing labels",
 test_that("classification controls expose only active choices with Purpose leaves", {
   choices <- classification_review_choices(classification_snapshot())
   expect_named(choices, c("purpose", "flow", "tag", "merchant"))
-  expect_setequal(names(choices$purpose), c("purpose_food", "purpose_other"))
-  expect_equal(unname(choices$purpose[["purpose_food"]]), "Household > Food")
-  expect_false("purpose_house" %in% names(choices$purpose))
-  expect_false("purpose_retired" %in% names(choices$purpose))
-  expect_named(choices$flow, "flow_expense")
-  expect_named(choices$tag, "tag_essential")
-  expect_named(choices$merchant, "merchant-market")
+  expect_named(choices$purpose, c("Household > Food", "Household > Other"))
+  expect_equal(unname(choices$purpose[["Household > Food"]]), "purpose_food")
+  expect_false("Purpose" %in% names(choices$purpose))
+  expect_false("Retired" %in% names(choices$purpose))
+  expect_named(choices$flow, "Expense")
+  expect_equal(unname(choices$flow[["Expense"]]), "flow_expense")
+  expect_named(choices$tag, "Essential")
+  expect_named(choices$merchant, "Market")
+  expect_equal(unname(choices$merchant[["Market"]]), "merchant-market")
+  html <- as.character(shiny::selectInput("purpose-choice-test", "Purpose", choices$purpose))
+  expect_true(grepl('value="purpose_food" selected>Household &gt; Food', html, fixed = TRUE))
+})
+
+
+test_that("optional import selector values normalize blank UI selections to NULL", {
+  expect_null(classification_optional_id(""))
+  expect_null(classification_optional_id("  "))
+  expect_null(classification_optional_id(NULL))
+  expect_equal(classification_optional_id("flow_expense"), "flow_expense")
+  expect_equal(classification_optional_ids(c("tag_essential", "", NA_character_)), "tag_essential")
 })
 
 

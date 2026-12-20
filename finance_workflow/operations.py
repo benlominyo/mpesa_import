@@ -145,11 +145,10 @@ def preview_import(
             rules,
             snapshot.category_choices,
         )
-        if suggestion.category is None:
-            issues.append(_issue(
-                "category_review_required",
-                f"Category requires manual review: {transaction.description}",
-            ))
+        # The legacy Category column remains an audit/display field. New
+        # taxonomy imports are gated by an owner-approved Purpose below, so
+        # absence of an old-category rule must not make that review path
+        # impossible. Keep the legacy cell blank rather than guessing.
 
         income = abs(transaction.paid_in) if transaction.paid_in is not None else None
         expenses = abs(transaction.withdrawn) if transaction.withdrawn is not None else None
@@ -535,6 +534,22 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
     # Current import previews carry stable transaction IDs. Treat a new append
     # with one as classification-enabled even if a malformed caller omitted
     # its taxonomy fingerprint. Preserve the legacy ID-less append contract.
+    malformed_transaction_id = any(
+        proposal.destination_row == 0
+        and "Transaction ID" in proposal.after
+        and proposal.after.get("Transaction ID") is not None
+        and proposal.after.get("Transaction ID") != ""
+        and (
+            not isinstance(proposal.after.get("Transaction ID"), str)
+            or proposal.after.get("Transaction ID") != proposal.after.get("Transaction ID").strip()
+            or not proposal.after.get("Transaction ID").strip()
+        )
+        for proposal in applicable_rows
+    )
+    if malformed_transaction_id:
+        issue = _issue("malformed_transaction_id", "An appended transaction ID must be a non-empty, trimmed string")
+        return ApplyResult(False, "Import preview is invalid", (issue,))
+
     has_identified_import_rows = any(
         proposal.destination_row == 0
         and isinstance(proposal.after.get("Transaction ID"), str)

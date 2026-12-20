@@ -69,9 +69,38 @@ def _normalize_description(description: object) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.casefold()).strip()
 
 
+def _valid_active_purpose_leaf(label_id: str, nodes_by_id: Mapping[str, TaxonomyNode]) -> bool:
+    node = nodes_by_id.get(label_id)
+    if node is None or not node.active or node.dimension != "purpose":
+        return False
+    if any(
+        child.parent_id == label_id and child.dimension == "purpose" and child.active
+        for child in nodes_by_id.values()
+    ):
+        return False
+    seen: set[str] = set()
+    current = node
+    while True:
+        if current.label_id in seen or not current.active or current.dimension != "purpose":
+            return False
+        seen.add(current.label_id)
+        if current.parent_id is None:
+            return True
+        current = nodes_by_id.get(current.parent_id)
+        if current is None:
+            return False
+
+
 def build_reviewed_dataset(snapshot: WorkbookSnapshot) -> pd.DataFrame:
     """Build rows supported by an exact owner-approved active label."""
-    active_nodes = {node.label_id: node for node in snapshot.taxonomy_nodes if node.active}
+    node_counts: dict[str, int] = {}
+    for node in snapshot.taxonomy_nodes:
+        node_counts[node.label_id] = node_counts.get(node.label_id, 0) + 1
+    nodes_by_id = {
+        node.label_id: node for node in snapshot.taxonomy_nodes
+        if node_counts[node.label_id] == 1
+    }
+    active_nodes = {label_id: node for label_id, node in nodes_by_id.items() if node.active}
     transactions = {
         transaction.transaction_id: transaction
         for transaction in snapshot.transactions
@@ -81,10 +110,6 @@ def build_reviewed_dataset(snapshot: WorkbookSnapshot) -> pd.DataFrame:
     purpose_by_tx: dict[str, set[str]] = {}
     tags_by_tx: dict[str, set[str]] = {}
     approved_tx_ids: set[str] = set()
-    active_purpose_ids = {
-        node.label_id for node in active_nodes.values() if node.dimension == "purpose"
-    }
-
     for label in snapshot.transaction_labels:
         if label.review_status != "owner-approved":
             continue
@@ -95,13 +120,7 @@ def build_reviewed_dataset(snapshot: WorkbookSnapshot) -> pd.DataFrame:
             continue
 
         if label.dimension == "purpose":
-            has_active_child = any(
-                child.parent_id == node.label_id
-                and child.dimension == "purpose"
-                and child.label_id in active_purpose_ids
-                for child in active_nodes.values()
-            )
-            if not has_active_child:
+            if _valid_active_purpose_leaf(label.label_id, active_nodes):
                 purpose_by_tx.setdefault(label.transaction_id, set()).add(label.label_id)
                 approved_tx_ids.add(label.transaction_id)
         elif label.dimension == "tag" and node.parent_id is None:
@@ -556,15 +575,16 @@ def recommend_classification(
     if rule.merchant_id:
         return rule
 
+    taxonomy_counts: dict[str, int] = {}
+    for node in taxonomy:
+        taxonomy_counts[node.label_id] = taxonomy_counts.get(node.label_id, 0) + 1
+    taxonomy_by_id = {
+        node.label_id: node for node in taxonomy
+        if taxonomy_counts[node.label_id] == 1
+    }
     active_purpose_leaves = {
-        node.label_id
-        for node in taxonomy
-        if node.active
-        and node.dimension == "purpose"
-        and not any(
-            child.active and child.dimension == "purpose" and child.parent_id == node.label_id
-            for child in taxonomy
-        )
+        node.label_id for node in taxonomy_by_id.values()
+        if _valid_active_purpose_leaf(node.label_id, taxonomy_by_id)
     }
     active_tags = {
         node.label_id

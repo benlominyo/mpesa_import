@@ -151,7 +151,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
           preview$review_kind <- "import"
           preview$python_base_preview <- preview$python_preview
           preview$classification_choices <- choices
-          preview$active_purpose_leaf_ids <- names(choices$purpose)
+          preview$active_purpose_leaf_ids <- unname(choices$purpose)
           preview$source_file_fingerprint <- statement_file_fingerprint(statement)
           preview$review_taxonomy_fingerprint <- fresh_snapshot$taxonomy_fingerprint
         }
@@ -178,18 +178,17 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
 
       decisions <- lapply(seq_along(preview$row_proposals %||% list()), function(index) {
         proposal <- preview$row_proposals[[index]]
-        assignment <- proposal$classification %||% list()
         duplicate <- Filter(function(candidate) identical(as.integer(candidate$proposal_index %||% -1L), index - 1L),
           preview$duplicate_candidates %||% list())
-        list(
-          transaction_id = as.character(proposal$after[["Transaction ID"]] %||% ""),
-          proposal_index = as.integer(index),
-          flow_id = input[[paste0("import_flow_", index)]] %||% NULL,
-          purpose_leaf_id = input[[paste0("import_purpose_", index)]] %||% NULL,
-          tag_ids = input[[paste0("import_tags_", index)]] %||% character(),
-          merchant_id = input[[paste0("import_merchant_", index)]] %||% NULL,
+        classification_import_decision(
+          transaction_id = proposal$after[["Transaction ID"]] %||% "",
+          proposal_index = index,
+          flow_id = input[[paste0("import_flow_", index)]],
+          purpose_leaf_id = input[[paste0("import_purpose_", index)]],
+          tag_ids = input[[paste0("import_tags_", index)]],
+          merchant_id = input[[paste0("import_merchant_", index)]],
           owner_approved = isTRUE(input[[paste0("import_approve_", index)]]),
-          duplicate_decision = if (length(duplicate)) input[[paste0("import_duplicate_", index)]] %||% NULL else NULL
+          duplicate_decision = if (length(duplicate)) input[[paste0("import_duplicate_", index)]] else NULL
         )
       })
       resolved <- python_resolve_import_decisions(preview, decisions, python_path, repo_root)
@@ -412,12 +411,12 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         duplicate <- Filter(function(candidate) identical(as.integer(candidate$proposal_index %||% -1L), index - 1L),
           preview$duplicate_candidates %||% list())
         purpose_id <- as.character(assignment$purpose_leaf_id %||% "")
-        purpose_initial <- if (purpose_id %in% names(choices$purpose)) purpose_id else ""
+        purpose_initial <- if (purpose_id %in% unname(choices$purpose)) purpose_id else ""
         flow_id <- as.character(assignment$flow_id %||% "")
-        flow_initial <- if (flow_id %in% names(choices$flow)) flow_id else ""
-        tag_initial <- intersect(as.character(unlist(assignment$tag_ids %||% character(), use.names = FALSE)), names(choices$tag))
+        flow_initial <- if (flow_id %in% unname(choices$flow)) flow_id else ""
+        tag_initial <- intersect(as.character(unlist(assignment$tag_ids %||% character(), use.names = FALSE)), unname(choices$tag))
         merchant_id <- as.character(assignment$merchant_id %||% "")
-        merchant_initial <- if (merchant_id %in% names(choices$merchant)) merchant_id else ""
+        merchant_initial <- if (merchant_id %in% unname(choices$merchant)) merchant_id else ""
         approve_initial <- identical(assignment$review_status %||% "pending", "owner-approved") && nzchar(purpose_initial)
         description <- as.character(after$Description %||% "Unlabeled transaction")
         proposal_id <- as.character(after[["Transaction ID"]] %||% "")

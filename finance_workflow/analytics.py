@@ -19,12 +19,61 @@ _FLOW_SEMANTICS = frozenset({"expense", "income", "transfer", "refund"})
 _CLUSTER_FEATURE_MODES = frozenset({"text_merchant", "spending_pattern"})
 
 
-def _approved_labels(snapshot: WorkbookSnapshot) -> dict[tuple[str | None, str], str]:
-    return {
-        (label.transaction_id, label.dimension): label.label_id
-        for label in snapshot.transaction_labels
-        if label.review_status == "owner-approved"
+def _approved_labels(
+    snapshot: WorkbookSnapshot,
+) -> tuple[dict[tuple[str | None, str], str], frozenset[tuple[str | None, str]]]:
+    counts: dict[str, int] = {}
+    for node in snapshot.taxonomy_nodes:
+        counts[node.label_id] = counts.get(node.label_id, 0) + 1
+    nodes_by_id = {
+        node.label_id: node for node in snapshot.taxonomy_nodes
+        if counts[node.label_id] == 1
     }
+
+    def valid_purpose(label_id: str) -> bool:
+        node = nodes_by_id.get(label_id)
+        if node is None or not node.active or node.dimension != "purpose":
+            return False
+        if any(child.parent_id == label_id and child.dimension == "purpose" and child.active
+               for child in nodes_by_id.values()):
+            return False
+        seen: set[str] = set()
+        current = node
+        while True:
+            if current.label_id in seen or not current.active or current.dimension != "purpose":
+                return False
+            seen.add(current.label_id)
+            if current.parent_id is None:
+                return True
+            current = nodes_by_id.get(current.parent_id)
+            if current is None:
+                return False
+
+    candidates: dict[tuple[str | None, str], list[str]] = {}
+    invalid: set[tuple[str | None, str]] = set()
+    for label in snapshot.transaction_labels:
+        if label.review_status != "owner-approved" or label.dimension not in {"purpose", "flow", "tag"}:
+            continue
+        key = (label.transaction_id, label.dimension)
+        node = nodes_by_id.get(label.label_id)
+        valid = node is not None and node.active and node.dimension == label.dimension
+        if label.dimension == "purpose":
+            valid = valid and valid_purpose(label.label_id)
+        else:
+            valid = valid and node.parent_id is None
+        if valid:
+            candidates.setdefault(key, []).append(label.label_id)
+        else:
+            invalid.add(key)
+
+    approved: dict[tuple[str | None, str], str] = {}
+    for key, label_ids in candidates.items():
+        if len(label_ids) == 1 and key not in invalid:
+            approved[key] = label_ids[0]
+        else:
+            invalid.add(key)
+    invalid.update(key for key, label_ids in candidates.items() if len(label_ids) > 1)
+    return approved, frozenset(invalid)
 
 
 def _suppressed_food_report(period: str, reason: str) -> FoodShareReport:
@@ -90,7 +139,7 @@ def build_food_share(
         return _suppressed_food_report(period, mapping_error)
     assert mapping is not None
     semantic_by_flow = {flow_id: semantic for semantic, flow_id in mapping.items()}
-    labels = _approved_labels(snapshot)
+    labels, invalid_labels = _approved_labels(snapshot)
 
     gross_amount = 0.0
     gross_count = 0
@@ -111,7 +160,10 @@ def build_food_share(
         if not has_income and not has_expenses:
             continue
 
-        flow_id = labels.get((transaction.transaction_id, "flow"))
+        flow_key = (transaction.transaction_id, "flow")
+        if flow_key in invalid_labels:
+            return _suppressed_food_report(period, "A transaction has an invalid or ambiguous approved Flow link.")
+        flow_id = labels.get(flow_key)
         if flow_id is not None:
             semantic = semantic_by_flow.get(flow_id)
             if semantic is None:

@@ -335,9 +335,13 @@ The findings are cross-cutting but share one acceptance boundary: a reviewed cla
 ### Task 7: Run the complete synthetic integration gate and update workflow guidance
 
 **Files:**
-- Modify: `finance_workflow/operations.py` for the final-audit fail-closed correction
-- Modify: `README.md` only if Tasks 2/4/6 changed user-facing command/UI behavior
-- Test: `tests/test_workbook_operations.py`
+- Modify: `finance_workflow/operations.py` for final-audit fail-closed corrections and the default legacy Category fallback on taxonomy-reviewed imports
+- Modify: `finance_workflow/migration.py` to make migrated taxonomy/label/alias tables appendable and retain category vocabulary validation
+- Modify: `finance_workflow/classification.py` and `finance_workflow/analytics.py` to reject approved Purpose links with inactive/invalid ancestry and ambiguous analytic links
+- Modify: `R/modules/classification.R`, `R/modules/import_review.R`, and `R/app.R` to pass Shiny values as taxonomy IDs and normalize optional blank selections
+- Modify: `README.md` for the final import/migration behavior
+- Test: `tests/test_workbook_operations.py`, `tests/test_migration.py`, `tests/test_classification.py`, and `tests/test_classification_analytics.py`
+- Test: `R/tests/testthat/test-classification-review.R` and `R/tests/testthat/test-reviewed-edits.R`
 - Test: existing `tests/` and `R/tests/testthat/` suites
 
 - [x] **Step 1: Run the complete Python suite**
@@ -357,7 +361,7 @@ The findings are cross-cutting but share one acceptance boundary: a reviewed cla
 
 - [x] **Step 4: Perform a final read-only contract audit**
 
-  Confirm exact write-set filtering; invalid assignment fail-closed behavior; labels and merchant aliases survive a round trip; migration IDs are deterministic; evaluation uses actual held-out predictions; R choices/decisions use Python validation; Flow IDs are caller-defined; and cluster members are period/cluster-filtered. Do not run against or modify the personal workbook.
+  Confirm exact write-set filtering; invalid assignment fail-closed behavior; labels and merchant aliases survive a round trip; migration IDs and appendable classification tables are deterministic/usable; evaluation uses actual held-out predictions and active Purpose ancestry; R controls submit IDs and optional blanks remain absent; approved Purpose resolves the legacy-category gap without guessing; Flow IDs are caller-defined; invalid/ambiguous Purpose links do not enter analytics; and cluster members are period/cluster-filtered. Reproduce and correct every Important-or-higher finding from the independent review. Do not run against or modify the personal workbook.
 
 ---
 

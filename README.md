@@ -89,6 +89,13 @@ terminal before writing the new template.
 
 The ledger columns are Month, Date, Description, Category, Income, Expenses, and Balance. Category suggestions come only from explicitly supplied owner-approved rules and the workbook's own category vocabulary.
 
+For statement imports, a missing legacy Category rule leaves that audit column
+blank; it does not block the separate hierarchical review. Apply still requires
+an explicit owner-approved Purpose and valid selected taxonomy links. Migration
+candidates add workbook table ranges for classification registries and preserve
+legacy categories in the candidate's category vocabulary so later guarded
+imports remain usable.
+
 The ledger fact columns are Month, Date, Description, Category, Income, Expenses, Balance, and a stable Transaction ID. Hierarchical classification is maintained in the Taxonomy, Merchants, Merchant Aliases, and Transaction Labels tables. Purpose is one leaf link, Tags may have multiple rows, and Flow remains separate. A label enters the reviewed training set only when Review Status is exactly `owner-approved`; pending or invalid edits fail closed.
 
 ### Legacy workbook migration

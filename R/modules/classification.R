@@ -50,20 +50,47 @@ classification_review_choices <- function(snapshot) {
 
   named_choices <- function(records, path = FALSE) {
     if (!length(records)) return(stats::setNames(character(), character()))
-    values <- vapply(records, function(node) {
+    labels <- vapply(records, function(node) {
       if (path) classification_node_path(node$label_id, nodes) else as.character(node$display_name %||% "")
     }, character(1))
     ids <- vapply(records, function(node) as.character(node$label_id), character(1))
-    stats::setNames(values, ids)
+    stats::setNames(ids, labels)
   }
   merchants <- Filter(function(item) isTRUE(item$active), snapshot$merchants %||% list())
   merchant_choices <- if (length(merchants)) stats::setNames(
-    vapply(merchants, function(item) as.character(item$display_name %||% item$merchant_id), character(1)),
-    vapply(merchants, function(item) as.character(item$merchant_id), character(1))
+    vapply(merchants, function(item) as.character(item$merchant_id), character(1)),
+    vapply(merchants, function(item) as.character(item$display_name %||% item$merchant_id), character(1))
   ) else stats::setNames(character(), character())
 
   list(purpose = named_choices(purpose, path = TRUE), flow = named_choices(flow),
     tag = named_choices(tags), merchant = merchant_choices)
+}
+
+classification_optional_id <- function(value) {
+  if (is.null(value) || !length(value) || is.na(value[[1]])) return(NULL)
+  normalized <- trimws(as.character(value[[1]]))
+  if (!nzchar(normalized)) NULL else normalized
+}
+
+classification_optional_ids <- function(values) {
+  if (is.null(values) || !length(values)) return(character())
+  normalized <- trimws(as.character(values))
+  unique(normalized[!is.na(normalized) & nzchar(normalized)])
+}
+
+classification_import_decision <- function(transaction_id, proposal_index, flow_id = NULL,
+    purpose_leaf_id = NULL, tag_ids = NULL, merchant_id = NULL, owner_approved = FALSE,
+    duplicate_decision = NULL) {
+  list(
+    transaction_id = as.character(transaction_id %||% ""),
+    proposal_index = as.integer(proposal_index),
+    flow_id = classification_optional_id(flow_id),
+    purpose_leaf_id = classification_optional_id(purpose_leaf_id),
+    tag_ids = classification_optional_ids(tag_ids),
+    merchant_id = classification_optional_id(merchant_id),
+    owner_approved = isTRUE(owner_approved),
+    duplicate_decision = classification_optional_id(duplicate_decision)
+  )
 }
 
 classification_review_rows <- function(snapshot) {

@@ -14,7 +14,9 @@ from typing import Mapping, Sequence
 
 from openpyxl import load_workbook
 from openpyxl.styles import Font, PatternFill
+from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.table import Table, TableStyleInfo
+from openpyxl.utils import get_column_letter
 
 from .models import (
     MigrationDecision,
@@ -501,6 +503,8 @@ def build_migration_candidate(
     try:
         shutil.copy2(source_path, temporary_path)
         workbook = load_workbook(temporary_path, data_only=False)
+        category_columns: list[tuple[object, int, int]] = []
+        legacy_categories: list[str] = []
 
         for sheet in workbook.worksheets:
             if sheet.title not in ("Taxonomy", "Merchants", "Merchant Aliases", "Transaction Labels"):
@@ -513,6 +517,11 @@ def build_migration_candidate(
                 if header_row is not None:
                     legacy_column = 9
                     category_column = next(column for column in range(1, sheet.max_column + 1) if str(sheet.cell(header_row, column).value or "").strip().casefold() == "category")
+                    category_columns.append((sheet, header_row, category_column))
+                    for row in range(header_row + 1, sheet.max_row + 1):
+                        category = sheet.cell(row, category_column).value
+                        if isinstance(category, str) and category.strip() and category.strip() not in legacy_categories:
+                            legacy_categories.append(category.strip())
                     transaction_id_column = next((
                         column for column in range(1, sheet.max_column + 1)
                         if str(sheet.cell(header_row, column).value or "").strip().casefold() in {"transaction id", "transaction_id"}
@@ -542,6 +551,50 @@ def build_migration_candidate(
                         table = Table(displayName=table_name, ref=header_row_range)
                         table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
                         sheet.add_table(table)
+
+        # Older ledgers frequently have a Categories sheet but no Excel list
+        # validation (or no Categories sheet at all). Preserve every existing
+        # value and make those values the explicit workbook vocabulary so the
+        # migrated candidate can pass normal snapshot validation and accept
+        # future blank-category imports whose Purpose is reviewed separately.
+        if "Categories" in workbook.sheetnames:
+            categories_sheet = workbook["Categories"]
+        else:
+            categories_sheet = workbook.create_sheet("Categories")
+            categories_sheet.sheet_state = "hidden"
+        category_values: list[str] = []
+        for row in range(1, categories_sheet.max_row + 1):
+            value = categories_sheet.cell(row, 1).value
+            if isinstance(value, str) and value.strip() and value.strip() not in category_values:
+                category_values.append(value.strip())
+        for category in legacy_categories:
+            if category not in category_values:
+                category_values.append(category)
+        for row, category in enumerate(category_values, start=1):
+            categories_sheet.cell(row, 1, category)
+        if category_values:
+            formula = f"Categories!$A$1:$A${len(category_values)}"
+            for sheet, header_row, category_column in category_columns:
+                letter = get_column_letter(category_column)
+                target = f"{letter}{header_row + 1}:{letter}{max(1000, sheet.max_row)}"
+                matching = []
+                for validation in sheet.data_validations.dataValidation:
+                    if any(area.min_col <= category_column <= area.max_col for area in validation.sqref.ranges):
+                        matching.append(validation)
+                if matching:
+                    for validation in matching:
+                        validation.type = "list"
+                        validation.formula1 = formula
+                        validation.allow_blank = True
+                        validation.sqref = target
+                else:
+                    validation = DataValidation(type="list", formula1=formula, allow_blank=True)
+                    validation.error = "Choose a category from the workbook list"
+                    validation.errorTitle = "Invalid category"
+                    validation.prompt = "Select a category"
+                    validation.promptTitle = "Category"
+                    sheet.add_data_validation(validation)
+                    validation.add(target)
 
         def replace_or_create(sheet_name: str, headers: tuple[str, ...]):
             if sheet_name in workbook.sheetnames:
@@ -584,6 +637,25 @@ def build_migration_candidate(
                 label_sheet.append([decision.transaction_id, "flow", decision.flow_id, "manual", review_status])
             for tag_id in decision.tag_ids:
                 label_sheet.append([decision.transaction_id, "tag", tag_id, "manual", review_status])
+
+        # Migration output becomes the live workbook for subsequent guarded
+        # imports. Ensure the append-only classification registries have real
+        # Excel tables even when the source legacy workbook had plain sheets
+        # or no label/alias records at all.
+        registry_tables = (
+            ("Taxonomy", "TaxonomyTable", 5),
+            ("Merchants", "MerchantsTable", 3),
+            ("Merchant Aliases", "MerchantAliasesTable", 5),
+            ("Transaction Labels", "TransactionLabelsTable", 5),
+        )
+        for sheet_name, table_name, column_count in registry_tables:
+            sheet = workbook[sheet_name]
+            for existing_name in list(sheet.tables):
+                del sheet.tables[existing_name]
+            last_column = chr(ord("A") + column_count - 1)
+            table = Table(displayName=table_name, ref=f"A1:{last_column}{max(1, sheet.max_row)}")
+            table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
+            sheet.add_table(table)
 
         workbook.save(temporary_path)
         workbook.close()

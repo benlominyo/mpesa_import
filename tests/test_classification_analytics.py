@@ -124,6 +124,37 @@ def test_food_share_suppresses_missing_or_conflicting_flow_mapping() -> None:
     assert conflicting.gross_purchase_amount == 0
 
 
+def test_retired_purpose_ancestor_does_not_count_as_food_or_classified_coverage() -> None:
+    from dataclasses import replace
+
+    snapshot = synthetic_analytics_snapshot()
+    taxonomy = tuple(replace(node, active=False) if node.label_id == "purpose_food" else node
+                     for node in snapshot.taxonomy_nodes)
+
+    report = build_food_share(replace(snapshot, taxonomy_nodes=taxonomy), period="2026-01",
+                              food_purpose_ids=FOOD_IDS, flow_mapping=ANALYTICS_FLOW_MAPPING)
+
+    assert report.suppressed_reason is None
+    assert report.food_numerator_amount == 0
+    assert report.purpose_coverage_amount == 0
+
+
+def test_ambiguous_approved_purpose_links_do_not_count_as_classified() -> None:
+    from dataclasses import replace
+    from finance_workflow.taxonomy import TransactionLabel
+
+    snapshot = synthetic_analytics_snapshot()
+    labels = snapshot.transaction_labels + (
+        TransactionLabel("tx-food", "purpose", "purpose_rent", "manual", "owner-approved"),
+    )
+    report = build_food_share(replace(snapshot, transaction_labels=labels), period="2026-01",
+                              food_purpose_ids=FOOD_IDS, flow_mapping=ANALYTICS_FLOW_MAPPING)
+
+    assert report.suppressed_reason is None
+    assert report.food_numerator_amount == 0
+    assert report.purpose_coverage_amount == 0
+
+
 def test_food_share_infers_only_unambiguous_positive_expense_or_income() -> None:
     snapshot = synthetic_analytics_snapshot()
     labels = tuple(label for label in snapshot.transaction_labels

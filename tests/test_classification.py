@@ -23,6 +23,17 @@ def test_training_data_contains_only_owner_approved_active_workbook_labels() -> 
     assert all(dataset["review_status"] == "owner-approved")
 
 
+def test_retired_purpose_ancestor_excludes_approved_descendant_from_training() -> None:
+    from dataclasses import replace
+
+    snapshot = synthetic_classification_snapshot()
+    taxonomy = tuple(replace(node, active=False) if node.label_id == "purpose" else node
+                     for node in snapshot.taxonomy_nodes)
+    dataset = build_reviewed_dataset(replace(snapshot, taxonomy_nodes=taxonomy))
+
+    assert dataset["purpose_leaf_id"].dropna().empty
+
+
 def test_small_reviewed_dataset_reports_insufficient_holdouts() -> None:
     dataset = build_reviewed_dataset(synthetic_classification_snapshot())
     dataset["normalized_group"] = dataset["description"].str.lower().str.replace(r"[^a-z0-9]+", "_", regex=True)
@@ -201,6 +212,26 @@ def test_recommendation_does_not_suggest_inactive_model_tags() -> None:
 
     assert assignment.purpose_leaf_id == "purpose_food"
     assert assignment.tag_ids == ()
+    assert assignment.review_status == "pending"
+
+
+def test_recommendation_abstains_when_purpose_ancestor_is_inactive() -> None:
+    from dataclasses import replace
+
+    model = fit_local_classifiers(synthetic_evaluation_dataset(), random_state=11)
+    assert model is not None
+    taxonomy = tuple(replace(node, active=False) if node.label_id == "purpose" else node
+                     for node in CLASSIFICATION_TAXONOMY)
+
+    assignment = recommend_classification(
+        "synthetic food groceries supermarket produce meals purchase",
+        taxonomy=taxonomy,
+        aliases=(),
+        model=model,
+        policy=ClassifierPolicy(),
+    )
+
+    assert assignment.purpose_leaf_id is None
     assert assignment.review_status == "pending"
 
 

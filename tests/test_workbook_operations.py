@@ -435,6 +435,60 @@ def test_appended_import_without_taxonomy_fingerprint_still_requires_classificat
     assert not (tmp_path / "backups" / "ledger").exists()
 
 
+@pytest.mark.parametrize("malformed_id", [123, 12.5, True])
+def test_malformed_identified_append_cannot_use_legacy_idless_path(tmp_path: Path, malformed_id) -> None:
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    snapshot = read_snapshot(workbook)
+    preview = ChangePreview(
+        source_fingerprint=snapshot.fingerprint_sha256,
+        row_proposals=(RowProposal("January", 0, after={
+            "Month": "January", "Date": "2026-01-20", "Description": "Synthetic malformed id",
+            "Category": "Uncategorized", "Expenses": 1.0, "Transaction ID": malformed_id,
+        }),),
+    )
+    before = workbook.read_bytes()
+
+    result = apply_preview(workbook, preview, confirmed=True)
+
+    assert not result.success
+    assert any(issue.code == "malformed_transaction_id" for issue in result.issues)
+    assert workbook.read_bytes() == before
+    assert not (tmp_path / "backups" / "ledger").exists()
+
+
+def test_owner_approved_purpose_resolves_default_legacy_category_gap(tmp_path: Path, monkeypatch) -> None:
+    from datetime import datetime
+
+    from finance_workflow import operations
+    from finance_workflow.models import ImportDecision, ParsedTransaction, StatementParseResult
+
+    workbook = _classification_workbook(tmp_path / "ledger.xlsx")
+    statement = write_synthetic_pdf(tmp_path / "statement.pdf")
+    monkeypatch.setattr(operations, "parse_statement", lambda *args, **kwargs: StatementParseResult(
+        accepted_transactions=(ParsedTransaction(
+            datetime(2026, 1, 20, 12), "Synthetic new merchant", "Completed", withdrawn=4.0,
+        ),),
+    ))
+
+    preview = preview_import(statement, workbook)
+    assert not any(issue.code == "category_review_required" for issue in preview.issues)
+    resolved = operations.resolve_import_decisions(preview, (
+        ImportDecision(
+            transaction_id=str(preview.row_proposals[0].after["Transaction ID"]), proposal_index=0,
+            purpose_leaf_id="purpose_groceries", owner_approved=True,
+        ),
+    ))
+
+    applied = apply_preview(workbook, resolved, confirmed=True)
+
+    assert applied.success
+    snapshot = read_snapshot(workbook)
+    appended = next(row for row in snapshot.transactions if row.description == "Synthetic new merchant")
+    assert appended.category is None
+    assert any(label.transaction_id == appended.transaction_id and label.dimension == "purpose"
+               for label in snapshot.transaction_labels)
+
+
 def test_approved_classification_and_merchant_rule_round_trip(tmp_path: Path) -> None:
     workbook = _classification_workbook(tmp_path / "ledger.xlsx")
     preview = _reviewed_import_preview(

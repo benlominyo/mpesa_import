@@ -29,7 +29,8 @@ render_change_diff <- function(preview) {
     id <- as.character(id %||% "")
     if (!nzchar(id)) return("Unassigned")
     available <- choices[[dimension]] %||% character()
-    if (id %in% names(available)) unname(available[[id]]) else id
+    selected <- match(id, unname(available))
+    if (!is.na(selected)) names(available)[[selected]] else id
   }
   lapply(seq_along(proposals), function(index) {
     proposal <- proposals[[index]]

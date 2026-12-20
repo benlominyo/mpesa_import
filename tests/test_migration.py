@@ -214,6 +214,42 @@ def test_migration_persists_owner_decisions_for_generated_ids(tmp_path: Path) ->
     workbook.close()
 
 
+def test_migrated_candidate_has_appendable_classification_tables(tmp_path: Path) -> None:
+    from finance_workflow.models import ChangePreview, RowProposal
+    from finance_workflow.operations import apply_preview
+    from finance_workflow.taxonomy import ClassificationAssignment, taxonomy_fingerprint
+    from finance_workflow.workbook import read_snapshot
+
+    source = _legacy_workbook_without_transaction_ids(tmp_path / "legacy-no-ids.xlsx")
+    candidate = tmp_path / "candidate.xlsx"
+    result = build_migration_candidate(
+        source, candidate, taxonomy=SYNTHETIC_TAXONOMY, merchants=SYNTHETIC_MERCHANTS,
+        aliases=SYNTHETIC_ALIASES, decisions=(), confirmed=True,
+    )
+    assert not result.issues
+
+    snapshot = read_snapshot(candidate)
+    preview = ChangePreview(
+        source_fingerprint=snapshot.fingerprint_sha256,
+        taxonomy_fingerprint=taxonomy_fingerprint(snapshot.taxonomy_nodes, snapshot.merchant_aliases),
+        row_proposals=(RowProposal("January", 0, after={
+            "Month": "January", "Date": "2026-01-20", "Description": "Synthetic appended purchase",
+            "Category": None, "Expenses": 3.0, "Transaction ID": "tx-appended",
+        }, classification=ClassificationAssignment(
+            "tx-appended", "flow_expense", "purpose_test", (), None, "manual", 1.0,
+            "Explicit synthetic approval", "owner-approved",
+        )),),
+    )
+
+    applied = apply_preview(candidate, preview, confirmed=True)
+
+    assert applied.success
+    migrated = load_workbook(candidate, data_only=False)
+    assert migrated["Transaction Labels"].tables["TransactionLabelsTable"].ref == "A1:E3"
+    assert migrated["Merchant Aliases"].tables["MerchantAliasesTable"].ref == "A1:E2"
+    migrated.close()
+
+
 def test_invalid_or_unknown_migration_decision_blocks_candidate(tmp_path: Path) -> None:
     source = _legacy_workbook_without_transaction_ids(tmp_path / "legacy-no-ids.xlsx")
     generated_id = next(iter(preview_migration(source).groups[0].transaction_ids))

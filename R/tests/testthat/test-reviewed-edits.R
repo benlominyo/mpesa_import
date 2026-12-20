@@ -63,8 +63,8 @@ test_that("resolved duplicate-review marker is cleared only for the R guard; Pyt
 
 test_that("resolved preview renders readable labels and duplicate evidence", {
   preview <- list(review_kind = "import", classification_choices = list(
-    purpose = c(purpose_food = "Household > Food"), flow = c(flow_expense = "Expense"),
-    tag = c(tag_essential = "Essential"), merchant = c(merchant_market = "Market")),
+    purpose = c("Household > Food" = "purpose_food"), flow = c(Expense = "flow_expense"),
+    tag = c(Essential = "tag_essential"), merchant = c(Market = "merchant_market")),
     row_proposals = list(list(destination_sheet = "January", duplicate_candidate = TRUE,
       after = list(Description = "Synthetic groceries"),
       classification = list(purpose_leaf_id = "purpose_food", flow_id = "flow_expense",
