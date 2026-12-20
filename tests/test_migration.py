@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from openpyxl import load_workbook
+import pytest
 
 from finance_workflow.migration import build_migration_candidate, preview_migration
 from finance_workflow.models import MigrationDecision
@@ -11,6 +12,8 @@ from tests.fixtures.workbooks import create_migration_workbook
 SYNTHETIC_TAXONOMY = (
     TaxonomyNode("purpose_root", "purpose", "Synthetic Root", None, True),
     TaxonomyNode("purpose_test", "purpose", "Synthetic Test", "purpose_root", True),
+    TaxonomyNode("flow_expense", "flow", "Synthetic Expense", None, True),
+    TaxonomyNode("tag_test", "tag", "Synthetic Tag", None, True),
 )
 SYNTHETIC_MERCHANTS = (Merchant("merchant_test", "Synthetic Merchant", True),)
 SYNTHETIC_ALIASES = (
@@ -67,7 +70,7 @@ def test_migration_candidate_preserves_legacy_values_and_source(tmp_path: Path) 
     workbook.close()
 
 
-def test_migration_requires_explicit_decisions_for_approval(tmp_path: Path) -> None:
+def test_migration_keeps_nonapproved_decisions_pending(tmp_path: Path) -> None:
     source = create_migration_workbook(tmp_path / "legacy.xlsx")
     candidate = tmp_path / "candidate.xlsx"
 
@@ -81,7 +84,11 @@ def test_migration_requires_explicit_decisions_for_approval(tmp_path: Path) -> N
     assert candidate.exists()
     workbook = load_workbook(candidate, data_only=False)
     labels = workbook["Transaction Labels"]
-    assert not any(labels.cell(row, 1).value == "tx-repeat-1" for row in range(2, labels.max_row + 1))
+    assert any(
+        labels.cell(row, 1).value == "tx-repeat-1"
+        and labels.cell(row, 5).value == "pending"
+        for row in range(2, labels.max_row + 1)
+    )
     workbook.close()
 
 
@@ -112,3 +119,203 @@ def test_migration_reconciles_counts_and_flow_totals(tmp_path: Path) -> None:
     assert result.source_row_count == result.candidate_row_count == 4
     assert result.income_total == 0.0
     assert result.expense_total == 140.0
+
+
+def _legacy_workbook_without_transaction_ids(path: Path) -> Path:
+    source = create_migration_workbook(path)
+    workbook = load_workbook(source)
+    sheet = workbook["January"]
+    sheet.delete_cols(8)
+    for table in sheet.tables.values():
+        table.ref = "A3:G7"
+    workbook.save(source)
+    workbook.close()
+    return source
+
+
+def test_migration_assigns_deterministic_ids_when_source_has_no_id_column(tmp_path: Path) -> None:
+    source = _legacy_workbook_without_transaction_ids(tmp_path / "legacy-no-ids.xlsx")
+    candidate = tmp_path / "candidate.xlsx"
+    original_bytes = source.read_bytes()
+
+    first_preview = preview_migration(source)
+    second_preview = preview_migration(source)
+    first_ids = {transaction_id for group in first_preview.groups for transaction_id in group.transaction_ids}
+    second_ids = {transaction_id for group in second_preview.groups for transaction_id in group.transaction_ids}
+
+    result = build_migration_candidate(
+        source,
+        candidate,
+        taxonomy=SYNTHETIC_TAXONOMY,
+        merchants=SYNTHETIC_MERCHANTS,
+        aliases=SYNTHETIC_ALIASES,
+        decisions=(),
+        confirmed=True,
+    )
+
+    assert len(first_ids) == 4
+    assert first_ids == second_ids
+    assert all(len(transaction_id) == 36 for transaction_id in first_ids)
+    assert not result.issues
+    assert source.read_bytes() == original_bytes
+    workbook = load_workbook(candidate, data_only=False)
+    sheet = workbook["January"]
+    headers = {str(sheet.cell(3, column).value): column for column in range(1, sheet.max_column + 1)}
+    id_column = headers["Transaction ID"]
+    persisted_ids = {str(sheet.cell(row, id_column).value) for row in range(4, 8)}
+    workbook.close()
+    assert persisted_ids == first_ids
+
+
+def test_migration_persists_owner_decisions_for_generated_ids(tmp_path: Path) -> None:
+    source = _legacy_workbook_without_transaction_ids(tmp_path / "legacy-no-ids.xlsx")
+    preview = preview_migration(source)
+    generated_ids = {transaction_id for group in preview.groups for transaction_id in group.transaction_ids}
+    approved_id, pending_id = sorted(generated_ids)[:2]
+    candidate = tmp_path / "candidate.xlsx"
+
+    result = build_migration_candidate(
+        source,
+        candidate,
+        taxonomy=SYNTHETIC_TAXONOMY,
+        merchants=SYNTHETIC_MERCHANTS,
+        aliases=SYNTHETIC_ALIASES,
+        decisions=(
+            MigrationDecision(
+                approved_id,
+                flow_id="flow_expense",
+                purpose_leaf_id="purpose_test",
+                tag_ids=("tag_test",),
+                merchant_id="merchant_test",
+                merchant_alias_id="alias_test",
+                owner_approved=True,
+            ),
+            MigrationDecision(pending_id, purpose_leaf_id="purpose_test", owner_approved=False),
+        ),
+        confirmed=True,
+    )
+
+    assert not result.issues
+    workbook = load_workbook(candidate, data_only=False)
+    labels = workbook["Transaction Labels"]
+    rows = {
+        (labels.cell(row, 1).value, labels.cell(row, 2).value): labels.cell(row, 5).value
+        for row in range(2, labels.max_row + 1)
+        if labels.cell(row, 1).value
+    }
+    workbook.close()
+    assert rows[(approved_id, "purpose")] == "owner-approved"
+    assert rows[(approved_id, "flow")] == "owner-approved"
+    assert rows[(approved_id, "tag")] == "owner-approved"
+    assert rows[(pending_id, "purpose")] == "pending"
+    workbook = load_workbook(candidate, data_only=False)
+    aliases = workbook["Merchant Aliases"]
+    assert aliases["E2"].value is True
+    workbook.close()
+
+
+def test_invalid_or_unknown_migration_decision_blocks_candidate(tmp_path: Path) -> None:
+    source = _legacy_workbook_without_transaction_ids(tmp_path / "legacy-no-ids.xlsx")
+    generated_id = next(iter(preview_migration(source).groups[0].transaction_ids))
+    candidate = tmp_path / "candidate.xlsx"
+
+    result = build_migration_candidate(
+        source,
+        candidate,
+        taxonomy=SYNTHETIC_TAXONOMY,
+        merchants=SYNTHETIC_MERCHANTS,
+        aliases=SYNTHETIC_ALIASES,
+        decisions=(MigrationDecision(generated_id, purpose_leaf_id="unknown-purpose", owner_approved=True),),
+        confirmed=True,
+    )
+
+    assert not candidate.exists()
+    assert {issue.code for issue in result.issues} >= {"invalid_purpose"}
+
+
+def test_unknown_transaction_decision_blocks_candidate(tmp_path: Path) -> None:
+    source = create_migration_workbook(tmp_path / "legacy.xlsx")
+    candidate = tmp_path / "candidate.xlsx"
+
+    result = build_migration_candidate(
+        source,
+        candidate,
+        taxonomy=SYNTHETIC_TAXONOMY,
+        merchants=SYNTHETIC_MERCHANTS,
+        aliases=SYNTHETIC_ALIASES,
+        decisions=(MigrationDecision(
+            "unknown-transaction", purpose_leaf_id="purpose_test", owner_approved=True,
+        ),),
+        confirmed=True,
+    )
+
+    assert "unknown_transaction_id" in {issue.code for issue in result.issues}
+    assert not candidate.exists()
+
+
+def test_transaction_merchant_decision_requires_a_persistable_alias(tmp_path: Path) -> None:
+    source = create_migration_workbook(tmp_path / "legacy.xlsx")
+    candidate = tmp_path / "candidate.xlsx"
+
+    result = build_migration_candidate(
+        source,
+        candidate,
+        taxonomy=SYNTHETIC_TAXONOMY,
+        merchants=SYNTHETIC_MERCHANTS,
+        aliases=SYNTHETIC_ALIASES,
+        decisions=(MigrationDecision(
+            "tx-repeat-1", purpose_leaf_id="purpose_test", merchant_id="merchant_test", owner_approved=True,
+        ),),
+        confirmed=True,
+    )
+
+    assert "merchant_alias_required" in {issue.code for issue in result.issues}
+    assert not candidate.exists()
+
+
+def test_duplicate_preexisting_transaction_ids_block_migration(tmp_path: Path) -> None:
+    source = create_migration_workbook(tmp_path / "legacy-duplicate-ids.xlsx")
+    workbook = load_workbook(source)
+    sheet = workbook["January"]
+    sheet["H5"] = sheet["H4"].value
+    workbook.save(source)
+    workbook.close()
+
+    preview = preview_migration(source)
+    candidate = tmp_path / "candidate.xlsx"
+    result = build_migration_candidate(
+        source,
+        candidate,
+        taxonomy=SYNTHETIC_TAXONOMY,
+        merchants=SYNTHETIC_MERCHANTS,
+        aliases=SYNTHETIC_ALIASES,
+        decisions=(),
+        confirmed=True,
+    )
+
+    assert "duplicate_transaction_id" in {issue.code for issue in preview.issues}
+    assert "duplicate_transaction_id" in {issue.code for issue in result.issues}
+    assert not candidate.exists()
+
+
+@pytest.mark.parametrize("malformed_id", ["bad id value", " tx-repeat-1 ", 123])
+def test_malformed_preexisting_transaction_ids_block_migration(tmp_path: Path, malformed_id: object) -> None:
+    source = create_migration_workbook(tmp_path / "legacy-malformed-ids.xlsx")
+    workbook = load_workbook(source)
+    workbook["January"]["H4"] = malformed_id
+    workbook.save(source)
+    workbook.close()
+
+    candidate = tmp_path / "candidate.xlsx"
+    result = build_migration_candidate(
+        source,
+        candidate,
+        taxonomy=SYNTHETIC_TAXONOMY,
+        merchants=SYNTHETIC_MERCHANTS,
+        aliases=SYNTHETIC_ALIASES,
+        decisions=(),
+        confirmed=True,
+    )
+
+    assert "malformed_transaction_id" in {issue.code for issue in result.issues}
+    assert not candidate.exists()
