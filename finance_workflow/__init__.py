@@ -1,6 +1,7 @@
 """Shared local finance workflow package."""
 
 from .categories import CategoryRule, CategorySuggestion, suggest_category
+from .classification import EvaluationReport, ModelBundle, build_reviewed_dataset, evaluate_local_classifiers, fit_local_classifiers, recommend_classification
 from .labels import approve_classification, classify_with_approved_rules, validate_transaction_labels
 from .migration import build_migration_candidate, preview_migration
 from .models import (
@@ -31,6 +32,8 @@ __all__ = [
     "CategorySuggestion",
     "ChangePreview",
     "DuplicateCandidate",
+    "EvaluationReport",
+    "ModelBundle",
     "LedgerEdit",
     "LedgerTransaction",
     "MigrationDecision",
@@ -47,12 +50,16 @@ __all__ = [
     "apply_preview",
     "build_migration_candidate",
     "classify_with_approved_rules",
+    "evaluate_local_classifiers",
+    "fit_local_classifiers",
     "inspect_schema",
     "parse_statement",
     "preview_edits",
     "preview_import",
     "preview_migration",
     "read_snapshot",
+    "recommend_classification",
     "suggest_category",
     "validate_transaction_labels",
+    "build_reviewed_dataset",
 ]
