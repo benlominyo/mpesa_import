@@ -1,3 +1,29 @@
+plain_classification_snapshot <- function(snapshot) {
+  stopifnot(is.list(snapshot))
+  taxonomy <- lapply(snapshot$taxonomy %||% list(), function(node) list(
+    label_id = as.character(node$label_id %||% ""),
+    dimension = as.character(node$dimension %||% ""),
+    display_name = as.character(node$display_name %||% ""),
+    parent_id = if (is.null(node$parent_id)) NULL else as.character(node$parent_id),
+    active = isTRUE(node$active)
+  ))
+  merchant_aliases <- lapply(snapshot$merchant_aliases %||% list(), function(alias) list(
+    alias_id = as.character(alias$alias_id %||% ""),
+    merchant_id = as.character(alias$merchant_id %||% ""),
+    normalized_pattern = as.character(alias$normalized_pattern %||% ""),
+    match_type = as.character(alias$match_type %||% ""),
+    active = isTRUE(alias$active)
+  ))
+  transaction_labels <- lapply(snapshot$transaction_labels %||% list(), function(label) list(
+    transaction_id = as.character(label$transaction_id %||% ""),
+    dimension = as.character(label$dimension %||% ""),
+    label_id = as.character(label$label_id %||% ""),
+    assignment_method = as.character(label$assignment_method %||% ""),
+    review_status = as.character(label$review_status %||% "pending")
+  ))
+  list(taxonomy = taxonomy, merchant_aliases = merchant_aliases, transaction_labels = transaction_labels)
+}
+
 finance_repo_root <- function(app_file) {
   if (is.null(app_file) || length(app_file) != 1 || !nzchar(app_file)) {
     stop("A path to R/app.R is required to locate the finance repository", call. = FALSE)

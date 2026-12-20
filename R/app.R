@@ -21,6 +21,7 @@ source(file.path(.finance_repo_root, "R", "modules", "dashboard.R"))
 source(file.path(.finance_repo_root, "R", "modules", "transactions.R"))
 source(file.path(.finance_repo_root, "R", "modules", "editor.R"))
 source(file.path(.finance_repo_root, "R", "modules", "import_review.R"))
+source(file.path(.finance_repo_root, "R", "modules", "classification.R"))
 
 run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "127.0.0.1", port = 7878) {
   repo_root <- .finance_repo_root
@@ -52,11 +53,16 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         shiny::numericInput("editIncome", "Income", value = NA, step = 0.01),
         shiny::numericInput("editExpenses", "Expenses", value = NA, step = 0.01),
         shiny::actionButton("stageEdit", "Stage transaction edit"),
+        shiny::selectInput("purposeReview", "Purpose leaf review", choices = c("Unassigned")),
+        shiny::selectInput("merchantReview", "Merchant context", choices = c("Unassigned")),
+        shiny::checkboxGroupInput("tagReview", "Independent tags", choices = c()),
         shiny::checkboxInput("confirmApply", "I reviewed the preview and confirm apply", FALSE),
         shiny::actionButton("applyChange", "Apply approved change")
       ),
       shiny::mainPanel(
         shiny::uiOutput("qualityWarnings"),
+        shiny::h3("Classification review"),
+        shiny::tableOutput("classificationReview"),
         shiny::h3("Reviewed change preview"),
         shiny::verbatimTextOutput("changePreview"),
         shiny::textOutput("applyResult"),
@@ -167,6 +173,14 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       expenses <- sum(filtered_rows()$expenses, na.rm = TRUE)
       format(income - expenses, big.mark = ",", scientific = FALSE)
     })
+
+    output$classificationReview <- shiny::renderTable({
+      current <- snapshot()
+      if (is.null(current)) return(data.frame())
+      rows <- classification_review_rows(current)
+      if (!nrow(rows)) return(data.frame())
+      rows[c("transaction_id", "source_sheet", "source_row", "purpose_path", "merchant", "assignment_method", "review_status", "exception_reason")]
+    }, bordered = TRUE, striped = TRUE)
 
     output$changePreview <- shiny::renderText({
       preview <- stagedPreview()
