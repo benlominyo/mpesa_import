@@ -9,6 +9,7 @@ from finance_workflow.classification import (
 from finance_workflow.taxonomy import ClassifierPolicy, MerchantAlias
 from tests.fixtures.classification import (
     CLASSIFICATION_TAXONOMY,
+    synthetic_evaluation_dataset,
     synthetic_classification_snapshot,
 )
 
@@ -22,13 +23,15 @@ def test_training_data_contains_only_owner_approved_active_workbook_labels() -> 
     assert all(dataset["review_status"] == "owner-approved")
 
 
-def test_grouped_evaluation_prevents_description_leakage() -> None:
+def test_small_reviewed_dataset_reports_insufficient_holdouts() -> None:
     dataset = build_reviewed_dataset(synthetic_classification_snapshot())
     dataset["normalized_group"] = dataset["description"].str.lower().str.replace(r"[^a-z0-9]+", "_", regex=True)
     report = evaluate_local_classifiers(dataset)
 
-    assert report.grouped_holdout
-    assert report.chronological_holdout
+    assert not report.grouped_holdout
+    assert not report.chronological_holdout
+    assert report.grouped_reason
+    assert report.chronological_reason
 
 
 def test_report_includes_per_label_and_coverage_metrics() -> None:
@@ -86,3 +89,129 @@ def test_model_auto_assignment_disabled_without_approved_policy() -> None:
 
     assert assignment.review_status == "pending"
     assert assignment.assignment_method == "approved_rule"
+
+
+def test_unlabeled_rows_are_excluded_from_training_targets() -> None:
+    dataset = synthetic_evaluation_dataset()
+    dataset.loc[len(dataset)] = {
+        "transaction_id": "synthetic-unlabeled",
+        "description": "synthetic unlabeled other",
+        "normalized_group": "synthetic unlabeled other",
+        "period": "2026-05",
+        "purpose_leaf_id": None,
+        "tag_ids": (),
+        "review_status": "owner-approved",
+    }
+    dataset.loc[len(dataset)] = {
+        "transaction_id": "synthetic-pending",
+        "description": "synthetic pending food groceries",
+        "normalized_group": "synthetic pending food groceries",
+        "period": "2026-05",
+        "purpose_leaf_id": "purpose_food",
+        "tag_ids": (),
+        "review_status": "pending",
+    }
+
+    model = fit_local_classifiers(dataset)
+
+    assert model is not None
+    assert "__absent__" not in model.purpose_classes
+    approved_labeled_rows = (
+        dataset["purpose_leaf_id"].notna()
+        & dataset["review_status"].eq("owner-approved")
+    ).sum()
+    assert model.purpose_training_row_count == approved_labeled_rows
+    assert fit_local_classifiers(dataset.drop(columns=["review_status"])) is None
+
+
+def test_grouped_and_chronological_metrics_use_held_out_predictions() -> None:
+    report = evaluate_local_classifiers(synthetic_evaluation_dataset(), random_state=11)
+
+    assert report.grouped_holdout
+    assert report.chronological_holdout
+    assert report.grouped_group_disjoint
+    assert report.chronological_group_disjoint
+    assert report.grouped_test_rows > 0
+    assert report.chronological_test_rows > 0
+    assert report.grouped_reason is None
+    assert report.chronological_reason is None
+    assert report.tag_per_label_metrics["tag_essential"]["f1"] == 1.0
+
+
+def test_metrics_match_known_synthetic_predictions() -> None:
+    report = evaluate_local_classifiers(synthetic_evaluation_dataset(), random_state=11)
+
+    assert report.per_label_metrics["purpose_food"]["precision"] == 1.0
+    assert report.per_label_metrics["purpose_food"]["recall"] == 1.0
+    assert report.per_label_metrics["purpose_food"]["f1"] == 1.0
+    assert report.per_label_metrics["purpose_rent"]["precision"] == 1.0
+    assert report.per_label_metrics["purpose_rent"]["recall"] == 1.0
+    assert report.per_label_metrics["purpose_rent"]["f1"] == 1.0
+    assert report.macro_f1 == 1.0
+    assert report.coverage > 0.0
+
+
+def test_recommendation_uses_model_and_abstains_when_uncertain() -> None:
+    dataset = synthetic_evaluation_dataset()
+    model = fit_local_classifiers(dataset, random_state=11)
+    assert model is not None
+
+    suggestion = recommend_classification(
+        "synthetic food groceries supermarket produce meals purchase",
+        taxonomy=CLASSIFICATION_TAXONOMY,
+        aliases=(),
+        model=model,
+        policy=ClassifierPolicy(),
+    )
+    uncertain = recommend_classification(
+        "synthetic generic purchase",
+        taxonomy=CLASSIFICATION_TAXONOMY,
+        aliases=(),
+        model=model,
+        policy=ClassifierPolicy(),
+    )
+
+    assert suggestion.purpose_leaf_id == "purpose_food"
+    assert suggestion.tag_ids == ("tag_essential",)
+    assert suggestion.assignment_method == "model"
+    assert suggestion.review_status == "pending"
+    assert suggestion.confidence is not None and suggestion.confidence >= 0.5
+    assert "policy" in suggestion.rationale.casefold()
+    assert uncertain.review_status == "pending"
+    assert uncertain.purpose_leaf_id is None
+    assert "confidence" in uncertain.rationale.casefold()
+
+
+def test_recommendation_does_not_suggest_inactive_model_tags() -> None:
+    from finance_workflow.taxonomy import TaxonomyNode
+
+    model = fit_local_classifiers(synthetic_evaluation_dataset(), random_state=11)
+    assert model is not None
+    taxonomy = tuple(
+        node for node in CLASSIFICATION_TAXONOMY if node.label_id != "tag_essential"
+    ) + (TaxonomyNode("tag_essential", "tag", "Essential", None, False),)
+
+    assignment = recommend_classification(
+        "synthetic food groceries supermarket produce meals purchase",
+        taxonomy=taxonomy,
+        aliases=(),
+        model=model,
+        policy=ClassifierPolicy(),
+    )
+
+    assert assignment.purpose_leaf_id == "purpose_food"
+    assert assignment.tag_ids == ()
+    assert assignment.review_status == "pending"
+
+
+def test_evaluation_reports_when_splits_have_insufficient_data() -> None:
+    dataset = synthetic_evaluation_dataset().iloc[:2].copy()
+    dataset["normalized_group"] = "one-identical-group"
+    dataset["period"] = "2026-01"
+
+    report = evaluate_local_classifiers(dataset)
+
+    assert not report.grouped_holdout
+    assert not report.chronological_holdout
+    assert report.grouped_reason
+    assert report.chronological_reason
