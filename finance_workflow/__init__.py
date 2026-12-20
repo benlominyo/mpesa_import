@@ -9,6 +9,7 @@ from .models import (
     ChangePreview,
     DuplicateCandidate,
     LedgerEdit,
+    ImportDecision,
     LedgerTransaction,
     MigrationDecision,
     MigrationGroup,
@@ -21,7 +22,7 @@ from .models import (
     WorkbookSchema,
     WorkbookSnapshot,
 )
-from .operations import apply_preview, preview_edits, preview_import
+from .operations import apply_preview, preview_edits, preview_import, resolve_import_decisions
 from .schema import inspect_schema
 from .statement import parse_statement
 from .workbook import read_snapshot
@@ -35,6 +36,7 @@ __all__ = [
     "EvaluationReport",
     "ModelBundle",
     "LedgerEdit",
+    "ImportDecision",
     "LedgerTransaction",
     "MigrationDecision",
     "MigrationGroup",
@@ -59,6 +61,7 @@ __all__ = [
     "preview_migration",
     "read_snapshot",
     "recommend_classification",
+    "resolve_import_decisions",
     "suggest_category",
     "validate_transaction_labels",
     "build_reviewed_dataset",

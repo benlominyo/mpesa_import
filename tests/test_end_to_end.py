@@ -64,3 +64,53 @@ def test_analysis_reconciles_after_commit(tmp_path: Path) -> None:
     assert generated["January"]["G4"].data_type == "f"
     assert generated["January"].tables
     generated.close()
+
+
+def test_import_requires_purpose_before_apply(tmp_path: Path) -> None:
+    from finance_workflow.models import ChangePreview, RowProposal
+    from finance_workflow.taxonomy import ClassificationAssignment, taxonomy_fingerprint
+
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    snapshot = read_snapshot(workbook)
+    preview = ChangePreview(
+        source_fingerprint=snapshot.fingerprint_sha256,
+        taxonomy_fingerprint=taxonomy_fingerprint(snapshot.taxonomy_nodes, snapshot.merchant_aliases),
+        row_proposals=(RowProposal(
+            "January", 0,
+            after={"Month": "January", "Date": "2026-01-20", "Description": "Synthetic novel", "Category": "Food", "Income": None, "Expenses": 5.0, "Balance": None},
+            classification=ClassificationAssignment("tx-new", None, None, (), None, "model", None, "Review required", "pending"),
+        ),),
+    )
+
+    result = apply_preview(workbook, preview, confirmed=True)
+    assert not result.success
+    assert any(issue.code == "purpose_review_required" for issue in result.issues)
+
+
+def test_skipped_duplicate_never_enters_write_set(tmp_path: Path) -> None:
+    from finance_workflow.models import ChangePreview, DuplicateCandidate, RowProposal
+
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    preview = ChangePreview(
+        source_fingerprint=read_snapshot(workbook).fingerprint_sha256,
+        row_proposals=(RowProposal("January", 0, after={"Month": "January", "Date": "2026-01-20", "Description": "Synthetic skipped", "Category": "Food", "Expenses": 1.0}),),
+        duplicate_candidates=(DuplicateCandidate("receipt", "description", 0, "skip"),),
+    )
+
+    result = apply_preview(workbook, preview, confirmed=True)
+    assert not result.success
+    assert any(issue.code == "no_apply_rows" for issue in result.issues)
+
+
+def test_taxonomy_change_invalidates_reviewed_preview(tmp_path: Path) -> None:
+    from finance_workflow.models import ChangePreview
+
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    preview = ChangePreview(
+        source_fingerprint=read_snapshot(workbook).fingerprint_sha256,
+        taxonomy_fingerprint="old-taxonomy",
+    )
+
+    result = apply_preview(workbook, preview, confirmed=True)
+    assert not result.success
+    assert any(issue.code == "stale_taxonomy_fingerprint" for issue in result.issues)

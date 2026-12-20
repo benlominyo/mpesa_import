@@ -19,10 +19,12 @@ from .models import (
     ChangePreview,
     DuplicateCandidate,
     LedgerEdit,
+    ImportDecision,
     RowProposal,
     ValidationIssue,
 )
 from .statement import parse_statement
+from .taxonomy import ClassificationAssignment, ClassifierPolicy, taxonomy_fingerprint
 from .workbook import is_workbook_locked, read_snapshot, workbook_fingerprint, writer_lock
 
 
@@ -92,6 +94,8 @@ def preview_import(
     workbook_path: Path,
     rules: Sequence[CategoryRule] = (),
     password_provider: Callable[[], str] | None = None,
+    *,
+    policy: ClassifierPolicy | None = None,
 ) -> ChangePreview:
     """Build a review-only import preview for one explicitly selected PDF."""
     source_pdf = Path(source_pdf)
@@ -113,9 +117,11 @@ def preview_import(
 
     for transaction in parsed.accepted_transactions:
         timestamp = transaction.timestamp
-        month = timestamp.strftime("%B")
-        if month not in snapshot.category_choices and month not in snapshot.category_choices:
-            pass
+        period = timestamp.strftime("%Y-%m")
+        month = period if period in snapshot.month_sheets else timestamp.strftime("%B")
+        year_month_name = f"{timestamp.year}-{timestamp.strftime('%b')}"
+        if year_month_name in snapshot.month_sheets:
+            month = year_month_name
 
         if month not in snapshot.month_sheets:
             issues.append(_issue(
@@ -137,6 +143,17 @@ def preview_import(
 
         income = abs(transaction.paid_in) if transaction.paid_in is not None else None
         expenses = abs(transaction.withdrawn) if transaction.withdrawn is not None else None
+
+        from .labels import classify_with_approved_rules
+        rule_assignment = classify_with_approved_rules(
+            transaction.description,
+            snapshot.merchant_aliases,
+            snapshot.taxonomy_nodes,
+        )
+        transaction_id = str(uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"{snapshot.fingerprint_sha256}|{timestamp.isoformat()}|{transaction.description}|{income}|{expenses}",
+        ))
 
         duplicate_evidence: list[str] = []
         for existing in snapshot.transactions:
@@ -178,7 +195,9 @@ def preview_import(
                 "Expenses": expenses,
                 "Balance": transaction.balance,
                 "Receipt No": transaction.receipt_number,
+                "Transaction ID": transaction_id,
             },
+            classification=rule_assignment,
             category_rationale=suggestion.reason,
             duplicate_candidate=is_duplicate,
         ))
@@ -197,6 +216,72 @@ def preview_import(
         row_proposals=tuple(proposals),
         duplicate_candidates=tuple(duplicates),
         issues=tuple(issues),
+        taxonomy_fingerprint=taxonomy_fingerprint(snapshot.taxonomy_nodes, snapshot.merchant_aliases),
+    )
+
+
+def resolve_import_decisions(preview: ChangePreview, decisions: Sequence[ImportDecision]) -> ChangePreview:
+    """Stage explicit owner decisions into a new immutable preview."""
+    if not preview.taxonomy_fingerprint:
+        return preview
+
+    proposals = list(preview.row_proposals)
+    duplicates = list(preview.duplicate_candidates)
+    for decision in decisions:
+        if decision.duplicate_decision in {"import", "skip"}:
+            index = decision.proposal_index
+            if index is None and decision.transaction_id:
+                matches = [i for i, candidate in enumerate(duplicates) if proposal_index_matches_candidate(preview, candidate, decision.transaction_id)]
+                index = matches[0] if len(matches) == 1 else None
+            if index is not None:
+                for candidate_index, candidate in enumerate(duplicates):
+                    if candidate.proposal_index == index:
+                        duplicates[candidate_index] = DuplicateCandidate(
+                            candidate.receipt_number,
+                            candidate.evidence,
+                            candidate.proposal_index,
+                            decision.duplicate_decision,
+                        )
+
+    for decision in decisions:
+        index = decision.proposal_index
+        if index is None and decision.transaction_id:
+            proposal_matches = [i for i, proposal in enumerate(proposals) if proposal.after.get("Transaction ID") == decision.transaction_id]
+            index = proposal_matches[0] if len(proposal_matches) == 1 else None
+        if index is None or index < 0 or index >= len(proposals):
+            continue
+        if not decision.owner_approved:
+            continue
+
+        proposal = proposals[index]
+        assignment = ClassificationAssignment(
+            decision.transaction_id or str(proposal.after.get("Transaction ID") or ""),
+            decision.flow_id,
+            decision.purpose_leaf_id,
+            tuple(decision.tag_ids),
+            decision.merchant_id,
+            "manual",
+            1.0,
+            "Explicit owner decision",
+            "owner-approved",
+        )
+        proposals[index] = RowProposal(
+            proposal.destination_sheet,
+            proposal.destination_row,
+            before=proposal.before,
+            after=proposal.after,
+            category_rationale=proposal.category_rationale,
+            duplicate_candidate=proposal.duplicate_candidate,
+            approved=True,
+            classification=assignment,
+        )
+
+    return ChangePreview(
+        source_fingerprint=preview.source_fingerprint,
+        row_proposals=tuple(proposals),
+        duplicate_candidates=tuple(duplicates),
+        issues=preview.issues,
+        taxonomy_fingerprint=preview.taxonomy_fingerprint,
     )
 
 
@@ -212,6 +297,33 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
     if workbook_path.exists() and workbook_fingerprint(workbook_path) != preview.source_fingerprint:
         issue = _issue("stale_fingerprint", "Workbook changed after preview")
         return ApplyResult(False, "Stale workbook preview", (issue,))
+
+    if preview.taxonomy_fingerprint:
+        snapshot = read_snapshot(workbook_path)
+        current_taxonomy = taxonomy_fingerprint(snapshot.taxonomy_nodes, snapshot.merchant_aliases)
+        if current_taxonomy != preview.taxonomy_fingerprint:
+            issue = _issue("stale_taxonomy_fingerprint", "Taxonomy changed after preview")
+            return ApplyResult(False, "Stale taxonomy preview", (issue,))
+
+    unresolved_purpose = []
+    for proposal in preview.row_proposals:
+        assignment = getattr(proposal, "classification", None)
+        if assignment is not None:
+            if assignment.review_status != "owner-approved" or not assignment.purpose_leaf_id:
+                unresolved_purpose.append(proposal)
+    if unresolved_purpose:
+        issue = _issue("purpose_review_required", "Every import row requires an owner-approved Purpose")
+        return ApplyResult(False, "Purpose review is required", (issue,))
+
+    skipped_indexes = {candidate.proposal_index for candidate in preview.duplicate_candidates if candidate.decision == "skip"}
+    for proposal_index, proposal in enumerate(preview.row_proposals):
+        if proposal_index in skipped_indexes:
+            continue
+
+    applicable_rows = [proposal for index, proposal in enumerate(preview.row_proposals) if index not in skipped_indexes]
+    if preview.row_proposals and not applicable_rows:
+        issue = _issue("no_apply_rows", "Every proposed row was skipped")
+        return ApplyResult(False, "No rows to apply", (issue,))
 
     unresolved_duplicates = [candidate for candidate in preview.duplicate_candidates if candidate.decision not in {"import", "skip"}]
     if unresolved_duplicates:
@@ -299,12 +411,8 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
                             if not isinstance(cell, MergedCell) and (value is None or isinstance(value, (bool, int, float, str, date, datetime))):
                                 cell.value = value
                     fact_headers = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID")
-                    balance_cell = sheet.cell(target_row, 7)
-                    if not isinstance(balance_cell, MergedCell):
-                        balance_cell.value = f"=SUM($E$4:E{target_row})-SUM($F$4:F{target_row})"
-
                     if proposal.destination_row == 0 and not proposal.after.get("Transaction ID"):
-                        sheet.cell(target_row, 8).value = str(uuid.uuid4())
+                        sheet.cell(target_row, 8).value = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{preview.source_fingerprint}|{target_row}|{proposal.after.get('Description', '')}"))
 
                     if not proposal.destination_row:
                         balance_cell = sheet.cell(target_row, 7)

@@ -168,6 +168,20 @@ class LedgerEdit:
 
 
 @dataclass(frozen=True)
+class ImportDecision:
+    """One explicit owner correction or acceptance staged to an import proposal."""
+
+    transaction_id: str | None = None
+    proposal_index: int | None = None
+    flow_id: str | None = None
+    purpose_leaf_id: str | None = None
+    tag_ids: tuple[str, ...] = ()
+    merchant_id: str | None = None
+    owner_approved: bool = False
+    duplicate_decision: str | None = None
+
+
+@dataclass(frozen=True)
 class RowProposal:
     """One proposed ledger row change with source traceability."""
 
@@ -178,6 +192,7 @@ class RowProposal:
     category_rationale: str = ""
     duplicate_candidate: bool = False
     approved: bool | None = None
+    classification: object | None = None
 
 
 @dataclass(frozen=True)
@@ -198,6 +213,7 @@ class ChangePreview:
     row_proposals: tuple[RowProposal, ...] = ()
     duplicate_candidates: tuple[DuplicateCandidate, ...] = ()
     issues: tuple[ValidationIssue, ...] = ()
+    taxonomy_fingerprint: str = ""
 
 
 @dataclass(frozen=True)
