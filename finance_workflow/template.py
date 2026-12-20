@@ -64,7 +64,7 @@ def _build_workbook() -> Workbook:
             sheet.column_dimensions[cell.column_letter].width = 13
 
         for row in range(4, TABLE_LAST_ROW + 1):
-            sheet.cell(row=row, column=8, value=f"=TEXTJOIN(\"-\", TRUE, A{row}, B{row}, C{row})")
+            sheet.cell(row=row, column=8).value = None
             sheet.cell(row=row, column=7, value=f"=SUM($E$4:E{row})-SUM($F$4:F{row})")
             sheet.cell(row=row, column=2).number_format = "yyyy-mm-dd"
             for column in (5, 6, 7):
@@ -146,6 +146,11 @@ def _build_workbook() -> Workbook:
             showColumnStripes=False,
         )
         sheet.add_table(table)
+        if sheet_name == "Monthly Analysis":
+            sheet["H1"] = "Generated At"
+            sheet["I1"] = "Taxonomy Version"
+            sheet["H1"].font = Font(bold=True)
+            sheet["I1"].font = Font(bold=True)
 
     taxonomy = workbook["Taxonomy"]
     merchants = workbook["Merchants"]

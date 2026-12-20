@@ -89,6 +89,10 @@ terminal before writing the new template.
 
 The ledger columns are Month, Date, Description, Category, Income, Expenses, and Balance. Category suggestions come only from explicitly supplied owner-approved rules and the workbook's own category vocabulary.
 
+The ledger fact columns are Month, Date, Description, Category, Income, Expenses, Balance, and a stable Transaction ID. Hierarchical classification is maintained in the Taxonomy, Merchants, Merchant Aliases, and Transaction Labels tables. Purpose is one leaf link, Tags may have multiple rows, and Flow remains separate. A label enters the reviewed training set only when Review Status is exactly `owner-approved`; pending or invalid edits fail closed.
+
+For Excel refreshes, close Excel before a programmatic summary update, inspect the `Monthly Analysis` table, and confirm the preview before apply. The summary uses only validated owner-approved labels and records a Generated At / Taxonomy Version marker. Direct workbook edits require a fresh preview and should not be treated as refreshed until the marker is updated.
+
 ## Sample
 
 `data/samples/mpesa_sample.csv` is retained as synthetic test data. It is not used by the PDF preview CLI as statement input. Use a generated synthetic PDF fixture only for parser tests and do not place real statements under tracked directories.

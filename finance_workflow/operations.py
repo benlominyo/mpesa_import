@@ -282,6 +282,7 @@ def resolve_import_decisions(preview: ChangePreview, decisions: Sequence[ImportD
         duplicate_candidates=tuple(duplicates),
         issues=preview.issues,
         taxonomy_fingerprint=preview.taxonomy_fingerprint,
+        table_proposals=preview.table_proposals,
     )
 
 
@@ -411,6 +412,10 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
                             if not isinstance(cell, MergedCell) and (value is None or isinstance(value, (bool, int, float, str, date, datetime))):
                                 cell.value = value
                     fact_headers = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID")
+                    balance_cell = sheet.cell(target_row, 7)
+                    if not isinstance(balance_cell, MergedCell):
+                        balance_cell.value = f"=SUM($E$4:E{target_row})-SUM($F$4:F{target_row})"
+
                     if proposal.destination_row == 0 and not proposal.after.get("Transaction ID"):
                         sheet.cell(target_row, 8).value = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{preview.source_fingerprint}|{target_row}|{proposal.after.get('Description', '')}"))
 
@@ -426,6 +431,22 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
                                 end_row = int("".join(filter(str.isdigit, end)))
                                 if target_row > end_row:
                                     table.ref = f"{start}:{end[0]}{target_row}" if end[0].isalpha() else f"{start}:G{target_row}"
+
+                for table_proposal in preview.table_proposals:
+                    if table_proposal.sheet_name != "Monthly Analysis" or table_proposal.table_name != "MonthlyAnalysisTable":
+                        continue
+                    sheet = workbook[table_proposal.sheet_name]
+                    headers = ("Period", "Income", "Expenses", "Net", "Unknown Purpose Expense", "Purpose Coverage", "Notes", "Generated At", "Taxonomy Version")
+                    for column, header in enumerate(headers, start=1):
+                        sheet.cell(1, column).value = header
+                    for row in range(2, sheet.max_row + 1):
+                        for column in range(1, 10):
+                            sheet.cell(row, column).value = None
+                    for row_index, row in enumerate(table_proposal.rows, start=2):
+                        for column, header in enumerate(headers, start=1):
+                            sheet.cell(row_index, column).value = row.get(header)
+                    if table_proposal.rows:
+                        sheet.tables[table_proposal.table_name].ref = f"A1:I{len(table_proposal.rows) + 1}"
 
                 workbook.save(temp_path)
             finally:
