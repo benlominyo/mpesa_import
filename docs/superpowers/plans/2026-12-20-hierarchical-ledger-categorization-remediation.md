@@ -335,25 +335,27 @@ The findings are cross-cutting but share one acceptance boundary: a reviewed cla
 ### Task 7: Run the complete synthetic integration gate and update workflow guidance
 
 **Files:**
+- Modify: `finance_workflow/operations.py` for the final-audit fail-closed correction
 - Modify: `README.md` only if Tasks 2/4/6 changed user-facing command/UI behavior
+- Test: `tests/test_workbook_operations.py`
 - Test: existing `tests/` and `R/tests/testthat/` suites
 
-- [ ] **Step 1: Run the complete Python suite**
+- [x] **Step 1: Run the complete Python suite**
 
   Run: `./.venv/bin/python -m pytest -q`
   Expected: PASS with no use of personal workbook/statement inputs.
 
-- [ ] **Step 2: Run the complete R suite**
+- [x] **Step 2: Run the complete R suite**
 
   Run: `Rscript -e 'testthat::test_dir("R/tests/testthat")'`
   Expected: PASS; no test depends on personal workbook contents.
 
-- [ ] **Step 3: Check diff hygiene and synthetic-only test scope**
+- [x] **Step 3: Check diff hygiene and synthetic-only test scope**
 
   Run: `git diff --check` and inspect changed paths with `git status --short`.
   Expected: no whitespace errors; changes are limited to planned workflow code/tests/docs, and any pre-existing untracked files remain untouched.
 
-- [ ] **Step 4: Perform a final read-only contract audit**
+- [x] **Step 4: Perform a final read-only contract audit**
 
   Confirm exact write-set filtering; invalid assignment fail-closed behavior; labels and merchant aliases survive a round trip; migration IDs are deterministic; evaluation uses actual held-out predictions; R choices/decisions use Python validation; Flow IDs are caller-defined; and cluster members are period/cluster-filtered. Do not run against or modify the personal workbook.
 

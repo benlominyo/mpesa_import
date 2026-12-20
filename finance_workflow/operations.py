@@ -491,21 +491,7 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
         issue = _issue("stale_fingerprint", "Workbook changed after preview")
         return ApplyResult(False, "Stale workbook preview", (issue,))
 
-    classification_enabled = bool(preview.row_proposals) and (
-        bool(preview.taxonomy_fingerprint)
-        or any(proposal.classification is not None for proposal in preview.row_proposals)
-    )
-    if classification_enabled and not preview.taxonomy_fingerprint:
-        issue = _issue("stale_taxonomy_fingerprint", "Classification preview has no taxonomy fingerprint")
-        return ApplyResult(False, "Classification preview is invalid", (issue,))
-
     snapshot = None
-    if preview.taxonomy_fingerprint or classification_enabled:
-        snapshot = read_snapshot(workbook_path)
-        current_taxonomy = taxonomy_fingerprint(snapshot.taxonomy_nodes, snapshot.merchant_aliases)
-        if preview.taxonomy_fingerprint and current_taxonomy != preview.taxonomy_fingerprint:
-            issue = _issue("stale_taxonomy_fingerprint", "Taxonomy changed after preview")
-            return ApplyResult(False, "Stale taxonomy preview", (issue,))
 
     duplicate_decisions: dict[int, str] = {}
     invalid_duplicate_decision = False
@@ -545,6 +531,31 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
     if invalid_duplicate_decision or unreviewed_duplicate_rows or unresolved_duplicates:
         issue = _issue("duplicate_review_required", "Every duplicate candidate requires an import or skip decision")
         return ApplyResult(False, "Duplicate decisions are required", (issue,))
+
+    # Current import previews carry stable transaction IDs. Treat a new append
+    # with one as classification-enabled even if a malformed caller omitted
+    # its taxonomy fingerprint. Preserve the legacy ID-less append contract.
+    has_identified_import_rows = any(
+        proposal.destination_row == 0
+        and isinstance(proposal.after.get("Transaction ID"), str)
+        and bool(proposal.after.get("Transaction ID", "").strip())
+        for proposal in applicable_rows
+    )
+    classification_enabled = bool(applicable_rows) and (
+        has_identified_import_rows
+        or bool(preview.taxonomy_fingerprint)
+        or any(proposal.classification is not None for proposal in applicable_rows)
+    )
+    if classification_enabled and not preview.taxonomy_fingerprint:
+        issue = _issue("stale_taxonomy_fingerprint", "Classification preview has no taxonomy fingerprint")
+        return ApplyResult(False, "Classification preview is invalid", (issue,))
+
+    if preview.taxonomy_fingerprint or classification_enabled:
+        snapshot = read_snapshot(workbook_path)
+        current_taxonomy = taxonomy_fingerprint(snapshot.taxonomy_nodes, snapshot.merchant_aliases)
+        if preview.taxonomy_fingerprint and current_taxonomy != preview.taxonomy_fingerprint:
+            issue = _issue("stale_taxonomy_fingerprint", "Taxonomy changed after preview")
+            return ApplyResult(False, "Stale taxonomy preview", (issue,))
 
     new_labels: tuple[TransactionLabel, ...] = ()
     aliases_to_write: tuple[MerchantAlias, ...] = ()

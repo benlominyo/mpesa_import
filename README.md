@@ -72,7 +72,7 @@ To request a write, run interactively:
 python mpesa_import.py --statement path/to/statement.pdf --workbook data/workbooks/finance.xlsx --apply
 ```
 
-A write requires a rendered preview, an interactive terminal, explicit confirmation, a closed spreadsheet application, a matching workbook fingerprint, and an available writer lock. The current CLI and R import panel do not expose controls for resolving category-review or duplicate-decision issues, so previews with those blockers cannot currently be applied. `--apply` is refused in non-interactive or CI runs.
+A write requires a rendered preview, an interactive terminal, explicit confirmation, a closed spreadsheet application, a matching workbook fingerprint, and an available writer lock. The CLI has no row-level taxonomy or duplicate-decision controls; use the local R dashboard to review those decisions. In its selected-statement import panel, choose an active Purpose leaf and explicitly approve it for every row; Flow, Tags, and Merchant are optional. Resolve each duplicate candidate as Import or Skip, stage the decisions, inspect the resulting preview, then confirm Apply. The app rechecks the workbook, taxonomy, and statement fingerprints and refuses incomplete or stale decisions. CLI `--apply` is refused in non-interactive or CI runs.
 
 The import CLI never creates a workbook. Backups and runtime audit metadata are local and ignored by Git. The current CLI and R import panel do not collect passwords for encrypted PDFs; they return a blocking password issue. Do not pass passwords as command arguments or store them in settings.
 
@@ -220,10 +220,28 @@ Excel/OneDrive/SharePoint coauthoring with app or CLI writes is not supported;
 sequential edits on either computer are supported.
 
 The dashboard also provides staged transaction edits and selected-PDF import
-review. Only Date, Description, Category, Income, and Expenses can be staged.
-Cancel or changing the staged preview has no disk effect. Apply remains gated by
-explicit confirmation and the Python `apply_preview` operation, which rechecks
-fingerprints, locks, backups, and workbook preservation before replacement.
+review. Transaction edits can change only Date, Description, Category, Income,
+and Expenses. Import review is separate: Purpose is required and owner-approved
+for each imported row, Flow/Tags/Merchant are optional, and every duplicate
+candidate needs an Import or Skip decision. Stage and inspect the resolved
+preview before explicitly confirming Apply. Cancel or changing the staged
+preview has no disk effect; the Python apply operation rechecks fingerprints,
+locks, backups, and workbook preservation before replacement.
+
+The **Local spending analytics** panel is read-only and runs on the selected
+local workbook snapshot. Choose a year-month, an active Purpose root whose active
+descendants define the Food numerator, and four distinct active Flow IDs for
+expense, income, transfer, and refund. The app does not infer those meanings from
+the taxonomy names. Choose a provisional cluster count and either text/merchant
+patterns or spending-pattern features, then select **Run local analytics**.
+Food results show the purchase denominator, Food numerator, coverage, and
+excluded income/transfers/refunds; unavailable or ambiguous mappings show a
+suppressed/mapping-required state instead of a synthetic result. Clusters are
+exploratory, not taxonomy labels or import decisions. Aggregate cluster counts
+and diagnostics are shown first; transaction rows are fetched only after you
+select a cluster and explicitly request its local drill-down. These reports do
+not modify the workbook, and the app rejects a drill-down if the workbook has
+changed since the report was created.
 
 ## OpenClaw money-pulse command
 

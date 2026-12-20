@@ -418,6 +418,23 @@ def test_import_apply_rejects_missing_or_invalid_assignment(tmp_path: Path, case
     assert not (tmp_path / "backups" / "ledger").exists()
 
 
+def test_appended_import_without_taxonomy_fingerprint_still_requires_classification(tmp_path: Path) -> None:
+    workbook = _classification_workbook(tmp_path / "ledger.xlsx")
+    before = workbook.read_bytes()
+    snapshot = read_snapshot(workbook)
+    preview = ChangePreview(
+        source_fingerprint=snapshot.fingerprint_sha256,
+        row_proposals=(_import_proposal("tx-unclassified", "Synthetic Unclassified Purchase"),),
+    )
+
+    result = apply_preview(workbook, preview, confirmed=True)
+
+    assert not result.success
+    assert any(issue.code == "stale_taxonomy_fingerprint" for issue in result.issues)
+    assert workbook.read_bytes() == before
+    assert not (tmp_path / "backups" / "ledger").exists()
+
+
 def test_approved_classification_and_merchant_rule_round_trip(tmp_path: Path) -> None:
     workbook = _classification_workbook(tmp_path / "ledger.xlsx")
     preview = _reviewed_import_preview(
