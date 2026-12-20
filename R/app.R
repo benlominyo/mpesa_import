@@ -47,20 +47,20 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         shiny::hr(),
         shiny::textInput("statement", "Selected M-Pesa PDF"),
         shiny::actionButton("stageImport", "Preview selected statement"),
+        shiny::actionButton("stageImportDecisions", "Stage reviewed import decisions"),
         shiny::numericInput("editRow", "Edit source row", value = 4, min = 1),
         shiny::textInput("editDescription", "New description", value = ""),
         shiny::textInput("editCategory", "New category", value = ""),
         shiny::numericInput("editIncome", "Income", value = NA, step = 0.01),
         shiny::numericInput("editExpenses", "Expenses", value = NA, step = 0.01),
         shiny::actionButton("stageEdit", "Stage transaction edit"),
-        shiny::selectInput("purposeReview", "Purpose leaf review", choices = c("Unassigned")),
-        shiny::selectInput("merchantReview", "Merchant context", choices = c("Unassigned")),
-        shiny::checkboxGroupInput("tagReview", "Independent tags", choices = c()),
         shiny::checkboxInput("confirmApply", "I reviewed the preview and confirm apply", FALSE),
         shiny::actionButton("applyChange", "Apply approved change")
       ),
       shiny::mainPanel(
         shiny::uiOutput("qualityWarnings"),
+        shiny::h3("Import classification decisions"),
+        shiny::uiOutput("importReviewControls"),
         shiny::h3("Classification review"),
         shiny::tableOutput("classificationReview"),
         shiny::h3("Reviewed change preview"),
@@ -83,16 +83,34 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
     snapshot <- shiny::reactiveVal(NULL)
     stagedPreview <- shiny::reactiveVal(NULL)
     applyStatus <- shiny::reactiveVal("")
+    reset_apply_confirmation <- function() {
+      shiny::updateCheckboxInput(session, "confirmApply", value = FALSE)
+    }
 
     load_snapshot <- function() {
       path <- trimws(input$workbook)
       if (!nzchar(path) || !file.exists(path)) {
+        stagedPreview(NULL)
+        reset_apply_confirmation()
         snapshot(list(transactions = list(), issues = list(
           list(code = "missing_workbook", severity = "error", message = "Select an existing local workbook")
         )))
         return(invisible(NULL))
       }
-      snapshot(read_finance_snapshot(path, python_path = python_path, repo_root = repo_root))
+      current <- read_finance_snapshot(path, python_path = python_path, repo_root = repo_root)
+      staged <- stagedPreview()
+      if (!is.null(staged)) {
+        still_current <- if (identical(staged$review_kind, "import")) {
+          staged_review_is_current(staged, current$fingerprint, current$taxonomy_fingerprint,
+            statement_file_fingerprint(trimws(input$statement)))
+        } else identical(as.character(staged$source_fingerprint %||% ""), as.character(current$fingerprint %||% ""))
+        if (!still_current) {
+          stagedPreview(NULL)
+          reset_apply_confirmation()
+          applyStatus("Staged decisions were cleared because the workbook, taxonomy, or selected statement changed")
+        }
+      }
+      snapshot(current)
     }
 
     shiny::observeEvent(input$refresh, load_snapshot(), ignoreNULL = FALSE)
@@ -104,8 +122,71 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         preview_bridge = function(statement_path, workbook_path) {
           python_stage_statement_import(statement_path, workbook_path, python_path, repo_root)
         })
+      if (isTRUE(preview$preview_ready)) {
+        fresh_snapshot <- read_finance_snapshot(workbook, python_path = python_path, repo_root = repo_root)
+        if (!identical(as.character(preview$source_fingerprint %||% ""), as.character(fresh_snapshot$fingerprint %||% ""))) {
+          preview$preview_ready <- FALSE
+          preview$issues <- c(preview$issues %||% list(), list(list(code = "stale_preview", severity = "error",
+            message = "Workbook changed while the import preview was being staged; create a fresh preview")))
+        } else {
+          choices <- classification_review_choices(fresh_snapshot)
+          preview$review_kind <- "import"
+          preview$python_base_preview <- preview$python_preview
+          preview$classification_choices <- choices
+          preview$active_purpose_leaf_ids <- names(choices$purpose)
+          preview$source_file_fingerprint <- statement_file_fingerprint(statement)
+          preview$review_taxonomy_fingerprint <- fresh_snapshot$taxonomy_fingerprint
+        }
+      }
       stagedPreview(preview)
+      reset_apply_confirmation()
       applyStatus("")
+    })
+
+    shiny::observeEvent(input$stageImportDecisions, {
+      preview <- stagedPreview()
+      if (is.null(preview) || !identical(preview$review_kind, "import") || !isTRUE(preview$preview_ready)) {
+        applyStatus("Stage a valid statement preview before reviewing import classifications")
+        return(invisible(NULL))
+      }
+      workbook <- trimws(input$workbook)
+      fresh_snapshot <- read_finance_snapshot(workbook, python_path = python_path, repo_root = repo_root)
+      if (!staged_review_is_current(preview, fresh_snapshot$fingerprint,
+          fresh_snapshot$taxonomy_fingerprint, statement_file_fingerprint(trimws(input$statement)))) {
+        stagedPreview(NULL)
+        applyStatus("Staged decisions were cleared because the workbook, taxonomy, or selected statement changed; preview it again")
+        return(invisible(NULL))
+      }
+
+      decisions <- lapply(seq_along(preview$row_proposals %||% list()), function(index) {
+        proposal <- preview$row_proposals[[index]]
+        assignment <- proposal$classification %||% list()
+        duplicate <- Filter(function(candidate) identical(as.integer(candidate$proposal_index %||% -1L), index - 1L),
+          preview$duplicate_candidates %||% list())
+        list(
+          transaction_id = as.character(proposal$after[["Transaction ID"]] %||% ""),
+          proposal_index = as.integer(index),
+          flow_id = input[[paste0("import_flow_", index)]] %||% NULL,
+          purpose_leaf_id = input[[paste0("import_purpose_", index)]] %||% NULL,
+          tag_ids = input[[paste0("import_tags_", index)]] %||% character(),
+          merchant_id = input[[paste0("import_merchant_", index)]] %||% NULL,
+          owner_approved = isTRUE(input[[paste0("import_approve_", index)]]),
+          duplicate_decision = if (length(duplicate)) input[[paste0("import_duplicate_", index)]] %||% NULL else NULL
+        )
+      })
+      resolved <- python_resolve_import_decisions(preview, decisions, python_path, repo_root)
+      resolved$active_purpose_leaf_ids <- preview$active_purpose_leaf_ids
+      resolved$classification_choices <- preview$classification_choices
+      resolved$review_kind <- "import"
+      resolved$source_file_fingerprint <- preview$source_file_fingerprint
+      resolved$review_taxonomy_fingerprint <- preview$review_taxonomy_fingerprint
+      stagedPreview(resolved)
+      reset_apply_confirmation()
+      applyStatus(if (classification_review_complete(resolved)) {
+        "All import rows are resolved. Review the full preview, then confirm Apply."
+      } else {
+        "Decisions staged in Python; resolve each duplicate and approve an active Purpose for every imported row before Apply."
+      })
     })
 
     shiny::observeEvent(input$stageEdit, {
@@ -127,6 +208,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         python_preview_edits(workbook_path, edits, python_path, repo_root)
       })
       stagedPreview(preview)
+      reset_apply_confirmation()
       applyStatus("")
     })
 
@@ -136,7 +218,22 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         applyStatus("Stage a preview before apply")
         return(invisible(NULL))
       }
-      result <- apply_reviewed_change(trimws(input$workbook), preview,
+      if (identical(preview$review_kind, "import")) {
+        fresh_snapshot <- read_finance_snapshot(trimws(input$workbook), python_path = python_path, repo_root = repo_root)
+        if (!staged_review_is_current(preview, fresh_snapshot$fingerprint,
+            fresh_snapshot$taxonomy_fingerprint, statement_file_fingerprint(trimws(input$statement)))) {
+          stagedPreview(NULL)
+          reset_apply_confirmation()
+          applyStatus("Apply blocked: source or taxonomy changed; all staged decisions were cleared")
+          return(invisible(NULL))
+        }
+        if (!classification_review_complete(preview)) {
+          applyStatus("Apply blocked: each imported row needs an explicit active, owner-approved Purpose and each duplicate needs an import/skip decision")
+          return(invisible(NULL))
+        }
+      }
+      guard_preview <- apply_guard_view(preview)
+      result <- apply_reviewed_change(trimws(input$workbook), guard_preview,
         isTRUE(input$confirmApply),
         apply_bridge = function(workbook_path, reviewed_preview, confirmed) {
           python_apply_preview(workbook_path, reviewed_preview, confirmed, python_path, repo_root)
@@ -144,6 +241,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       applyStatus(result$message)
       if (isTRUE(result$success)) {
         stagedPreview(NULL)
+        reset_apply_confirmation()
         load_snapshot()
       }
     })
@@ -177,12 +275,71 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       format(income - expenses, big.mark = ",", scientific = FALSE)
     })
 
+    output$importReviewControls <- shiny::renderUI({
+      preview <- stagedPreview()
+      if (is.null(preview) || !identical(preview$review_kind, "import")) {
+        return(shiny::p("Preview a statement to review row-level classifications and duplicate decisions."))
+      }
+      proposals <- preview$row_proposals %||% list()
+      if (!length(proposals)) return(shiny::p("This preview has no proposed transaction rows."))
+      choices <- preview$classification_choices %||% list(purpose = character(), flow = character(), tag = character(), merchant = character())
+      shiny::tagList(lapply(seq_along(proposals), function(index) {
+        proposal <- proposals[[index]]
+        assignment <- proposal$classification %||% list()
+        after <- proposal$after %||% list()
+        duplicate <- Filter(function(candidate) identical(as.integer(candidate$proposal_index %||% -1L), index - 1L),
+          preview$duplicate_candidates %||% list())
+        purpose_id <- as.character(assignment$purpose_leaf_id %||% "")
+        purpose_initial <- if (purpose_id %in% names(choices$purpose)) purpose_id else ""
+        flow_id <- as.character(assignment$flow_id %||% "")
+        flow_initial <- if (flow_id %in% names(choices$flow)) flow_id else ""
+        tag_initial <- intersect(as.character(unlist(assignment$tag_ids %||% character(), use.names = FALSE)), names(choices$tag))
+        merchant_id <- as.character(assignment$merchant_id %||% "")
+        merchant_initial <- if (merchant_id %in% names(choices$merchant)) merchant_id else ""
+        approve_initial <- identical(assignment$review_status %||% "pending", "owner-approved") && nzchar(purpose_initial)
+        description <- as.character(after$Description %||% "Unlabeled transaction")
+        proposal_id <- as.character(after[["Transaction ID"]] %||% "")
+        proposal_date <- as.character(after$Date %||% "")
+        class_evidence <- Filter(nzchar, c(
+          if (nzchar(as.character(assignment$assignment_method %||% ""))) paste0("Method: ", assignment$assignment_method) else "",
+          if (!is.null(assignment$confidence) && !is.na(assignment$confidence)) paste0("Confidence: ", assignment$confidence) else "",
+          if (nzchar(as.character(assignment$rationale %||% ""))) paste0("Classification evidence: ", assignment$rationale) else ""
+        ))
+        duplicate_controls <- if (length(duplicate)) {
+          duplicate_choice <- as.character(duplicate[[1]]$decision %||% "")
+          shiny::selectInput(paste0("import_duplicate_", index), "Duplicate decision",
+            choices = c("Choose import or skip" = "", "Import" = "import", "Skip" = "skip"), selected = duplicate_choice)
+        } else NULL
+        shiny::wellPanel(
+          shiny::strong(paste0("Row ", index, " — ", proposal$destination_sheet %||% "")),
+          shiny::p(paste(Filter(nzchar, c(if (nzchar(proposal_date)) proposal_date else "",
+            if (nzchar(proposal_id)) paste0("Transaction ID: ", proposal_id) else "")), collapse = " | ")),
+          shiny::p(description),
+          shiny::p(as.character(proposal$category_rationale %||% "Review the suggested classification")),
+          if (length(class_evidence)) shiny::p(paste(class_evidence, collapse = " | ")) else NULL,
+          if (length(duplicate) && nzchar(as.character(duplicate[[1]]$evidence %||% "")))
+            shiny::p(paste0("Duplicate evidence: ", duplicate[[1]]$evidence)) else NULL,
+          shiny::selectInput(paste0("import_purpose_", index), "Purpose leaf (required)",
+            choices = c("Choose a Purpose" = "", choices$purpose), selected = purpose_initial),
+          shiny::selectInput(paste0("import_flow_", index), "Flow (optional)",
+            choices = c("Unassigned" = "", choices$flow), selected = flow_initial),
+          shiny::checkboxGroupInput(paste0("import_tags_", index), "Tags (optional)",
+            choices = choices$tag, selected = tag_initial),
+          shiny::selectInput(paste0("import_merchant_", index), "Merchant (optional)",
+            choices = c("Unassigned" = "", choices$merchant), selected = merchant_initial),
+          shiny::checkboxInput(paste0("import_approve_", index), "I approve this Purpose and selected labels", value = approve_initial),
+          duplicate_controls
+        )
+      }))
+    })
+
     output$classificationReview <- shiny::renderTable({
       current <- snapshot()
       if (is.null(current)) return(data.frame())
       rows <- classification_review_rows(current)
       if (!nrow(rows)) return(data.frame())
-      rows[c("transaction_id", "source_sheet", "source_row", "purpose_path", "merchant", "assignment_method", "review_status", "exception_reason")]
+      rows$tags <- vapply(rows$tags, function(values) paste(values, collapse = ", "), character(1))
+      rows[c("transaction_id", "source_sheet", "source_row", "purpose_path", "flow", "merchant", "tags", "assignment_method", "review_status", "pending", "exception_reason")]
     }, bordered = TRUE, striped = TRUE)
 
     output$changePreview <- shiny::renderText({
@@ -199,7 +356,11 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         paste0(change$destination_sheet, " | Before: ", paste(names(change$before), change$before, sep = "=", collapse = ", "),
           " | After: ", paste(names(change$after), change$after, sep = "=", collapse = ", "),
           " | ", change$category_rationale,
-          if (change$duplicate_candidate) " | Duplicate decision required" else "")
+          if (identical(preview$review_kind, "import")) paste0(" | Purpose: ", change$purpose,
+            " | Flow: ", change$flow, " | Tags: ", paste(change$tags, collapse = ", "),
+            " | Merchant: ", change$merchant, " | Review: ", change$review_status) else "",
+          if (change$duplicate_candidate) paste0(" | Duplicate ", change$duplicate_decision,
+            if (nzchar(change$duplicate_evidence)) paste0(" (", change$duplicate_evidence, ")") else "") else "")
       }, character(1)), collapse = "\n")
     })
 

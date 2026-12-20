@@ -209,29 +209,29 @@ The findings are cross-cutting but share one acceptance boundary: a reviewed cla
 - Extend `read_finance_snapshot` to return plain R lists for taxonomy nodes, merchants, aliases, labels, and transaction review rows joined by stable transaction ID. The review row carries source traceability and readable Purpose/Flow/Tag/Merchant, assignment method/status, plus pending/exception state; missing joins stay visibly unassigned.
 - `classification_review_complete(preview)` is true only when each non-skipped new import proposal has an owner-approved active Purpose choice; duplicate skip/import choices remain explicit.
 
-- [ ] **Step 1: Add failing R tests for choice population, row joining, and decision staging**
+- [x] **Step 1: Add failing R tests for choice population, row joining, and decision staging**
 
   Test `classification_review_rows` with approved labels and a missing-label row, verify the hierarchy path/tags/merchant and source location join correctly, and verify every `ImportDecision` reaches the Python resolver bridge. Test that missing/pending Purpose or unresolved duplicate cannot pass `classification_review_complete`.
 
-- [ ] **Step 2: Run targeted R tests and confirm the current placeholders fail**
+- [x] **Step 2: Run targeted R tests and confirm the current placeholders fail**
 
   Run: `Rscript -e 'testthat::test_file("R/tests/testthat/test-classification-review.R"); testthat::test_file("R/tests/testthat/test-python-bridge.R"); testthat::test_file("R/tests/testthat/test-reviewed-edits.R")'`
   Expected: FAIL on unjoined classification values, absent decision bridge, and static/unpopulated choice controls.
 
-- [ ] **Step 3: Extend typed snapshot and import-decision bridges**
+- [x] **Step 3: Extend typed snapshot and import-decision bridges**
 
   Convert only plain scalar/list values between Python and R. Populate active Purpose-leaf, Flow, Tag, and Merchant controls from the current snapshot. Stage explicit row decisions through Python validation; never approve in R alone.
 
-- [ ] **Step 4: Render and resolve row-level review without bypassing existing safeguards**
+- [x] **Step 4: Render and resolve row-level review without bypassing existing safeguards**
 
   Render each staged proposal with its current suggestion/evidence and editable classification controls; include explicit per-row duplicate decisions. Resolve decisions into the staged Python preview and require the existing final Apply confirmation. Clear staged decisions after success or any source/taxonomy fingerprint change.
 
-- [ ] **Step 5: Run all R review/bridge regression tests**
+- [x] **Step 5: Run all R review/bridge regression tests**
 
   Run: `Rscript -e 'testthat::test_dir("R/tests/testthat")'`
   Expected: PASS; the app can populate choices, display joined classifications, resolve a row, and still blocks incomplete or stale previews.
 
-- [ ] **Step 6: Commit the Shiny decision workflow**
+- [x] **Step 6: Commit the Shiny decision workflow**
 
   ```bash
   git add R/modules/import_review.R R/modules/classification.R R/modules/dashboard.R R/modules/python_bridge.R R/app.R R/tests/testthat/test-classification-review.R R/tests/testthat/test-python-bridge.R R/tests/testthat/test-reviewed-edits.R

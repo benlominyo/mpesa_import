@@ -5,35 +5,68 @@ classification_snapshot <- function() {
   list(
     transactions = list(
       list(transaction_id = "tx-1", source_sheet = "January", source_row = 4,
-        description = "Synthetic market", purpose_path = "Household > Food",
-        merchant = "Market", tags = list("Essential", "Recurring"),
-        assignment_method = "approved_rule", review_status = "owner-approved",
-        confidence = 1, rationale = "One approved rule matched", exception_reason = ""),
+        description = "Synthetic market", income = NULL, expenses = 25),
       list(transaction_id = "tx-2", source_sheet = "February", source_row = 5,
-        description = "Synthetic novel", purpose_path = "", merchant = "",
-        tags = list(), assignment_method = "model", review_status = "pending",
-        confidence = NA, rationale = "Unseen example", exception_reason = "Purpose requires review")
+        description = "Synthetic novel", income = NULL, expenses = 10)
     ),
     taxonomy = list(
-      list(label_id = "purpose_house", display_name = "Household", parent_id = NULL, active = TRUE),
-      list(label_id = "purpose_food", display_name = "Food", parent_id = "purpose_house", active = TRUE)
+      list(label_id = "purpose_house", dimension = "purpose", display_name = "Household", parent_id = NULL, active = TRUE),
+      list(label_id = "purpose_food", dimension = "purpose", display_name = "Food", parent_id = "purpose_house", active = TRUE),
+      list(label_id = "purpose_retired", dimension = "purpose", display_name = "Retired", parent_id = NULL, active = FALSE),
+      list(label_id = "flow_expense", dimension = "flow", display_name = "Expense", parent_id = NULL, active = TRUE),
+      list(label_id = "tag_essential", dimension = "tag", display_name = "Essential", parent_id = NULL, active = TRUE),
+      list(label_id = "purpose_other", dimension = "purpose", display_name = "Other", parent_id = "purpose_house", active = TRUE)
     ),
+    merchants = list(list(merchant_id = "merchant-market", display_name = "Market", active = TRUE)),
     merchant_aliases = list(
-      list(alias_id = "alias-market", merchant_id = "merchant-market", normalized_pattern = "synthetic market", active = TRUE)
+      list(alias_id = "alias-market", merchant_id = "merchant-market", normalized_pattern = "synthetic market", match_type = "exact", active = TRUE)
     ),
     transaction_labels = list(
-      list(transaction_id = "tx-1", dimension = "purpose", label_id = "purpose_food", review_status = "owner-approved")
+      list(transaction_id = "tx-1", dimension = "purpose", label_id = "purpose_food", assignment_method = "manual", review_status = "owner-approved"),
+      list(transaction_id = "tx-1", dimension = "flow", label_id = "flow_expense", assignment_method = "manual", review_status = "owner-approved"),
+      list(transaction_id = "tx-1", dimension = "tag", label_id = "tag_essential", assignment_method = "manual", review_status = "owner-approved")
     )
   )
 }
 
 
-test_that("review rows show purpose merchant and multiple tags", {
+test_that("review rows join approved classifications and expose missing labels", {
   rows <- classification_review_rows(classification_snapshot())
   expect_equal(nrow(rows), 2)
   expect_equal(rows$purpose_path[[1]], "Household > Food")
   expect_equal(rows$merchant[[1]], "Market")
-  expect_equal(sort(rows$tags[[1]]), c("Essential", "Recurring"))
+  expect_equal(rows$flow[[1]], "Expense")
+  expect_equal(rows$tags[[1]], "Essential")
+  expect_equal(rows$source_sheet[[1]], "January")
+  expect_equal(rows$source_row[[1]], 4L)
+  expect_equal(rows$purpose_path[[2]], "Unassigned")
+  expect_true(rows$pending[[2]])
+  expect_match(rows$exception_reason[[2]], "Purpose")
+})
+
+
+test_that("classification controls expose only active choices with Purpose leaves", {
+  choices <- classification_review_choices(classification_snapshot())
+  expect_named(choices, c("purpose", "flow", "tag", "merchant"))
+  expect_setequal(names(choices$purpose), c("purpose_food", "purpose_other"))
+  expect_equal(unname(choices$purpose[["purpose_food"]]), "Household > Food")
+  expect_false("purpose_house" %in% names(choices$purpose))
+  expect_false("purpose_retired" %in% names(choices$purpose))
+  expect_named(choices$flow, "flow_expense")
+  expect_named(choices$tag, "tag_essential")
+  expect_named(choices$merchant, "merchant-market")
+})
+
+
+test_that("ambiguous merchant aliases remain visibly unassigned", {
+  snapshot <- classification_snapshot()
+  snapshot$merchant_aliases <- c(snapshot$merchant_aliases, list(
+    list(alias_id = "alias-market-prefix", merchant_id = "merchant-market",
+      normalized_pattern = "synthetic", match_type = "prefix", active = TRUE)
+  ))
+  rows <- classification_review_rows(snapshot)
+  expect_equal(rows$merchant[[1]], "Unassigned")
+  expect_match(rows$exception_reason[[1]], "Ambiguous merchant")
 })
 
 
@@ -61,6 +94,30 @@ test_that("unresolved new import blocks apply", {
     )
   )
   expect_false(classification_review_complete(preview))
+})
+
+
+test_that("every import row needs an active owner-approved Purpose and explicit duplicate decision", {
+  proposal <- function(id, purpose = "purpose_food", status = "owner-approved", duplicate = FALSE) {
+    list(after = list(`Transaction ID` = id), duplicate_candidate = duplicate,
+      classification = list(purpose_leaf_id = purpose, review_status = status))
+  }
+  ordinary <- list(row_proposals = list(proposal("tx-1")), duplicate_candidates = list(),
+    active_purpose_leaf_ids = "purpose_food")
+  expect_true(classification_review_complete(ordinary))
+
+  inactive <- ordinary
+  inactive$row_proposals[[1]]$classification$purpose_leaf_id <- "purpose_retired"
+  expect_false(classification_review_complete(inactive))
+
+  unresolved <- list(row_proposals = list(proposal("tx-1", duplicate = TRUE)),
+    duplicate_candidates = list(list(proposal_index = 0L, decision = NULL)),
+    active_purpose_leaf_ids = "purpose_food")
+  expect_false(classification_review_complete(unresolved))
+
+  skipped <- unresolved
+  skipped$duplicate_candidates[[1]]$decision <- "skip"
+  expect_true(classification_review_complete(skipped))
 })
 
 

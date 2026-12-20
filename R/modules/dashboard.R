@@ -76,15 +76,20 @@ read_finance_snapshot <- function(workbook_path, python_path = NULL, repo_root =
   taxonomy_nodes <- lapply(reticulate::py_to_r(snapshot$taxonomy_nodes), function(node) list(
     label_id = as.character(node$label_id), dimension = as.character(node$dimension),
     display_name = as.character(node$display_name), parent_id = if (is.null(node$parent_id)) NULL else as.character(node$parent_id), active = isTRUE(node$active)))
+  merchants <- lapply(reticulate::py_to_r(snapshot$merchants), function(merchant) list(
+    merchant_id = as.character(merchant$merchant_id), display_name = as.character(merchant$display_name), active = isTRUE(merchant$active)))
   merchant_aliases <- lapply(reticulate::py_to_r(snapshot$merchant_aliases), function(alias) list(
     alias_id = as.character(alias$alias_id), merchant_id = as.character(alias$merchant_id),
     normalized_pattern = as.character(alias$normalized_pattern), match_type = as.character(alias$match_type), active = isTRUE(alias$active)))
   transaction_labels <- lapply(reticulate::py_to_r(snapshot$transaction_labels), function(label) list(
     transaction_id = as.character(label$transaction_id), dimension = as.character(label$dimension),
     label_id = as.character(label$label_id), assignment_method = as.character(label$assignment_method), review_status = as.character(label$review_status)))
+  taxonomy_module <- reticulate::import("finance_workflow.taxonomy")
+  taxonomy_version <- as.character(taxonomy_module$taxonomy_fingerprint(snapshot$taxonomy_nodes, snapshot$merchant_aliases))
 
-  list(transactions = transactions, taxonomy_nodes = taxonomy_nodes,
+  list(transactions = transactions, taxonomy_nodes = taxonomy_nodes, merchants = merchants,
     merchant_aliases = merchant_aliases, transaction_labels = transaction_labels, issues = issues,
     fingerprint = snapshot$fingerprint_sha256,
+    taxonomy_fingerprint = taxonomy_version,
     category_choices = reticulate::py_to_r(snapshot$category_choices))
 }

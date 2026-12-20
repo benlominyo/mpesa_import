@@ -1,11 +1,16 @@
 plain_classification_snapshot <- function(snapshot) {
   stopifnot(is.list(snapshot))
-  taxonomy <- lapply(snapshot$taxonomy %||% list(), function(node) list(
+  taxonomy <- lapply(snapshot$taxonomy_nodes %||% snapshot$taxonomy %||% list(), function(node) list(
     label_id = as.character(node$label_id %||% ""),
     dimension = as.character(node$dimension %||% ""),
     display_name = as.character(node$display_name %||% ""),
     parent_id = if (is.null(node$parent_id)) NULL else as.character(node$parent_id),
     active = isTRUE(node$active)
+  ))
+  merchants <- lapply(snapshot$merchants %||% list(), function(merchant) list(
+    merchant_id = as.character(merchant$merchant_id %||% ""),
+    display_name = as.character(merchant$display_name %||% ""),
+    active = isTRUE(merchant$active)
   ))
   merchant_aliases <- lapply(snapshot$merchant_aliases %||% list(), function(alias) list(
     alias_id = as.character(alias$alias_id %||% ""),
@@ -21,7 +26,7 @@ plain_classification_snapshot <- function(snapshot) {
     assignment_method = as.character(label$assignment_method %||% ""),
     review_status = as.character(label$review_status %||% "pending")
   ))
-  list(taxonomy = taxonomy, merchant_aliases = merchant_aliases, transaction_labels = transaction_labels)
+  list(taxonomy = taxonomy, merchants = merchants, merchant_aliases = merchant_aliases, transaction_labels = transaction_labels)
 }
 
 finance_repo_root <- function(app_file) {
