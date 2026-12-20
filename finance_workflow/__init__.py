@@ -1,12 +1,17 @@
 """Shared local finance workflow package."""
 
 from .categories import CategoryRule, CategorySuggestion, suggest_category
+from .migration import build_migration_candidate, preview_migration
 from .models import (
     ApplyResult,
     ChangePreview,
     DuplicateCandidate,
     LedgerEdit,
     LedgerTransaction,
+    MigrationDecision,
+    MigrationGroup,
+    MigrationPreview,
+    MigrationResult,
     ParsedTransaction,
     RowProposal,
     StatementParseResult,
@@ -27,6 +32,10 @@ __all__ = [
     "DuplicateCandidate",
     "LedgerEdit",
     "LedgerTransaction",
+    "MigrationDecision",
+    "MigrationGroup",
+    "MigrationPreview",
+    "MigrationResult",
     "ParsedTransaction",
     "RowProposal",
     "StatementParseResult",
@@ -34,10 +43,12 @@ __all__ = [
     "WorkbookSchema",
     "WorkbookSnapshot",
     "apply_preview",
+    "build_migration_candidate",
     "inspect_schema",
     "parse_statement",
     "preview_edits",
     "preview_import",
+    "preview_migration",
     "read_snapshot",
     "suggest_category",
 ]

@@ -96,6 +96,47 @@ class WorkbookSchema:
 
 
 @dataclass(frozen=True)
+class MigrationGroup:
+    normalized_key: str
+    transaction_ids: tuple[str, ...]
+    legacy_label_counts: Mapping[str, int] = field(default_factory=dict)
+    needs_row_review: bool = False
+
+
+@dataclass(frozen=True)
+class MigrationPreview:
+    source_fingerprint: str
+    groups: tuple[MigrationGroup, ...] = ()
+    source_row_count: int = 0
+    income_total: float = 0.0
+    expense_total: float = 0.0
+    issues: tuple[ValidationIssue, ...] = ()
+
+
+@dataclass(frozen=True)
+class MigrationDecision:
+    transaction_id: str
+    flow_id: str | None = None
+    purpose_leaf_id: str | None = None
+    tag_ids: tuple[str, ...] = ()
+    merchant_id: str | None = None
+    merchant_alias_id: str | None = None
+    owner_approved: bool = False
+
+
+@dataclass(frozen=True)
+class MigrationResult:
+    candidate_path: str
+    source_fingerprint: str
+    candidate_fingerprint: str
+    source_row_count: int
+    candidate_row_count: int
+    income_total: float
+    expense_total: float
+    issues: tuple[ValidationIssue, ...] = ()
+
+
+@dataclass(frozen=True)
 class ParsedTransaction:
     """A normalized, receipt-traceable transaction from a statement."""
 

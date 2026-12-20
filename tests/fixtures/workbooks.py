@@ -132,6 +132,38 @@ def create_period_alias_workbook(path: Path) -> Path:
     return path
 
 
+def create_migration_workbook(path: Path) -> Path:
+    """Create synthetic repeated legacy categories for reversible migration tests."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    workbook = Workbook()
+    categories = workbook.active
+    categories.title = "Categories"
+    categories.sheet_state = "hidden"
+    for index, category in enumerate(CATEGORIES, start=1):
+        categories.cell(index, 1, category)
+
+    sheet = workbook.create_sheet("January")
+    sheet.append(["Synthetic Ledger"])
+    sheet.append([])
+    sheet.append([*VISIBLE_COLUMNS, "Transaction ID"])
+    rows = (
+        ["January", "2026-01-05", "Synthetic Repeat Shop", "Food", None, 20.0, None, "tx-repeat-1"],
+        ["January", "2026-01-06", "Synthetic Repeat Shop", "Food", None, 30.0, None, "tx-repeat-2"],
+        ["January", "2026-01-07", "Synthetic Conflict Shop", "Food", None, 40.0, None, "tx-conflict-1"],
+        ["January", "2026-01-08", "Synthetic Conflict Shop", "Transport", None, 50.0, None, "tx-conflict-2"],
+    )
+    for offset, row in enumerate(rows, start=1):
+        sheet.append(row)
+        excel_row = 3 + offset
+        sheet.cell(excel_row, 7, f"=SUM($E$4:E{excel_row})-SUM($F$4:F{excel_row})")
+    table = Table(displayName="Ledger_January", ref="A3:H7")
+    table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
+    sheet.add_table(table)
+
+    workbook.save(path)
+    return path
+
+
 def create_wrong_year_workbook(path: Path) -> Path:
     """Create a synthetic explicit-period sheet with a conflicting date year."""
     path.parent.mkdir(parents=True, exist_ok=True)
