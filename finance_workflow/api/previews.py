@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, TypeVar
 
@@ -28,13 +28,22 @@ class PreviewBusy(PreviewUnavailable):
     pass
 
 
+class PreviewRejected(Exception):
+    """An apply attempt was refused before any workbook write; the preview stays open."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
 @dataclass
 class PreviewSession:
     preview_id: uuid.UUID
     expires_at: datetime
     preview: ChangePreview
     pdf_digest: str
-    apply_lock: threading.Lock = field(default_factory=threading.Lock)
+    applying: bool = False
     consumed: bool = False
 
 
@@ -82,20 +91,30 @@ class PreviewRegistry:
     def resolve(self, preview_id: uuid.UUID, preview: ChangePreview) -> PreviewSession:
         with self._lock:
             session = self.get(preview_id)
-            if session.consumed:
-                raise PreviewBusy("Preview has already been applied.")
+            if session.consumed or session.applying:
+                raise PreviewBusy("Preview has already been applied or is being applied.")
             session.preview = preview
             return session
 
     def apply(self, preview_id: uuid.UUID, callback: Callable[[PreviewSession], T]) -> T:
         session = self.get(preview_id)
-        if not session.apply_lock.acquire(blocking=False):
-            raise PreviewBusy("An apply attempt is already in progress.")
+        with self._lock:
+            if session.consumed or session.applying:
+                raise PreviewBusy("Preview has already been applied or is being applied.")
+            session.applying = True
         try:
+            result = callback(session)
+        except PreviewRejected:
             with self._lock:
-                if session.consumed:
-                    raise PreviewBusy("Preview has already been applied.")
+                session.applying = False
+            raise
+        except BaseException:
+            # Unknown failure after a possible workbook write: consume so it cannot be retried.
+            with self._lock:
+                session.applying = False
                 session.consumed = True
-            return callback(session)
-        finally:
-            session.apply_lock.release()
+            raise
+        with self._lock:
+            session.applying = False
+            session.consumed = True
+        return result

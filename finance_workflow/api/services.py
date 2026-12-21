@@ -25,7 +25,7 @@ from ..sqlite_store import (
 )
 from ..taxonomy import ClassificationAssignment, taxonomy_fingerprint
 from ..workbook import read_snapshot
-from .previews import PreviewBusy, PreviewExpired, PreviewRegistry, PreviewSession, PreviewUnavailable
+from .previews import PreviewBusy, PreviewExpired, PreviewRegistry, PreviewRejected, PreviewSession, PreviewUnavailable
 from .schemas import (
     ApplyResponse,
     AssignmentDecision,
@@ -334,6 +334,8 @@ class FinanceApiService:
     def _is_can_apply(self, preview: ChangePreview) -> bool:
         if not preview.row_proposals:
             return False
+        if any(item.decision not in {"import", "skip"} for item in preview.duplicate_candidates):
+            return False
         decisions_by_index = {item.proposal_index: item.decision for item in preview.duplicate_candidates}
         skipped = {index for index, decision in decisions_by_index.items() if decision == "skip"}
         if any(index not in decisions_by_index for index, item in enumerate(preview.row_proposals) if item.duplicate_candidate):
@@ -408,7 +410,7 @@ class FinanceApiService:
                 codes = {issue.code for issue in result.issues}
                 code = "stale_preview" if "stale_fingerprint" in codes or "stale_taxonomy_fingerprint" in codes else "apply_rejected"
                 message = "The workbook or taxonomy changed; create a new preview." if code == "stale_preview" else "The preview failed final validation and was not applied."
-                raise ApiServiceError(409, code, message)
+                raise PreviewRejected(code, message)
             duplicate_decisions = {item.proposal_index: item.decision for item in current.preview.duplicate_candidates}
             skipped_count = sum(value == "skip" for value in duplicate_decisions.values())
             included_count = len(current.preview.row_proposals) - skipped_count
@@ -433,6 +435,8 @@ class FinanceApiService:
 
         try:
             return self.previews.apply(preview_id, apply_once)
+        except PreviewRejected as exc:
+            raise ApiServiceError(409, exc.code, exc.message) from exc
         except PreviewUnavailable as exc:
             raise ApiServiceError(409, "preview_consumed", "This preview has expired or has already had an apply attempt.") from exc
 

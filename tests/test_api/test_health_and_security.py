@@ -35,6 +35,23 @@ def test_api_rejects_invalid_mutation_and_origin(tmp_path: Path) -> None:
     assert invalid_period.json() == {"code": "invalid_request", "message": "Request parameters are invalid."}
 
 
+def test_mutation_requires_exact_same_origin_or_fixed_dev_origin(tmp_path: Path) -> None:
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    client = TestClient(create_app(workbook, tmp_path / "cache.sqlite3"), base_url="http://127.0.0.1:8765")
+
+    missing_origin = client.post("/api/v1/workbook/refresh")
+    other_loopback_port = client.post("/api/v1/workbook/refresh", headers={"Origin": "http://127.0.0.1:9876"})
+    same_origin = client.post("/api/v1/workbook/refresh", headers={"Origin": "http://127.0.0.1:8765"})
+    dev_origin = client.post("/api/v1/workbook/refresh", headers={"Origin": "http://127.0.0.1:5173"})
+
+    assert missing_origin.status_code == 403
+    assert missing_origin.json()["code"] == "origin_not_allowed"
+    assert other_loopback_port.status_code == 403
+    assert other_loopback_port.json()["code"] == "origin_not_allowed"
+    assert same_origin.status_code == 200
+    assert dev_origin.status_code == 200
+
+
 def test_cli_rejects_non_loopback_host() -> None:
     try:
         validate_host("0.0.0.0")

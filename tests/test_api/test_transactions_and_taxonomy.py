@@ -34,7 +34,7 @@ def test_transactions_and_taxonomy_use_frozen_contract(tmp_path: Path) -> None:
     workbook = _taxonomy_workbook(tmp_path / "ledger.xlsx")
     client = TestClient(create_app(workbook, tmp_path / "cache.sqlite3"), base_url="http://127.0.0.1")
 
-    assert client.post("/api/v1/workbook/refresh").status_code == 200
+    assert client.post("/api/v1/workbook/refresh", headers={"Origin": "http://127.0.0.1"}).status_code == 200
     page = client.get("/api/v1/transactions", params={"period": "2026-01", "page_size": 10})
     taxonomy = client.get("/api/v1/taxonomy")
 

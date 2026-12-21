@@ -46,7 +46,7 @@ def _client(tmp_path: Path, monkeypatch) -> TestClient:
     book.close()
     app = create_app(workbook, tmp_path / "cache.sqlite3")
     monkeypatch.setattr("finance_workflow.api.services.preview_import", lambda _pdf, path: _preview(path))
-    return TestClient(app, base_url="http://127.0.0.1")
+    return TestClient(app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"})
 
 
 def _create_preview(client: TestClient) -> dict:
@@ -97,6 +97,28 @@ def test_unknown_preview_stale_source_and_invalid_row_id_are_rejected(tmp_path: 
     )
     assert invalid_taxonomy.status_code == 422
     assert invalid_taxonomy.json()["code"] == "invalid_decision"
+
+
+def test_unset_duplicate_decision_blocks_can_apply(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    response = client.put(
+        f"/api/v1/imports/{body['preview_id']}/decisions",
+        json={
+            "source_fingerprint": body["source_fingerprint"],
+            "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+            "decisions": [{
+                "transaction_id": "import-row-1", "purpose_leaf_id": "purpose_food", "flow_id": None,
+                "tag_ids": [], "merchant_id": None, "owner_approved": True, "duplicate_decision": None,
+            }, {
+                "transaction_id": "import-row-2", "purpose_leaf_id": "purpose_food", "flow_id": None,
+                "tag_ids": [], "merchant_id": None, "owner_approved": True, "duplicate_decision": None,
+            }],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["can_apply"] is False
 
 
 def test_import_apply_rejects_stale_or_incomplete_preview(tmp_path: Path, monkeypatch) -> None:

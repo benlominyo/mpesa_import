@@ -89,6 +89,23 @@ class RequestBodyTooLarge(Exception):
     pass
 
 
+DEV_ORIGIN = "http://127.0.0.1:5173"
+
+
+def _is_allowed_mutation_origin(origin: str | None, request_host: str) -> bool:
+    """Mutations need an Origin that is the app's own origin, or the fixed Vite dev origin."""
+    if not origin:
+        return False
+    if origin == DEV_ORIGIN:
+        return True
+    try:
+        parsed = urlsplit(origin)
+        origin_is_local = parsed.scheme == "http" and _is_loopback_host(parsed.hostname)
+    except ValueError:
+        return False
+    return origin_is_local and parsed.netloc.casefold() == request_host.casefold()
+
+
 def _is_loopback_host(host: str | None) -> bool:
     if not host:
         return False
@@ -150,18 +167,11 @@ def create_app(
                     status_code=403,
                     content={"code": "host_not_allowed", "message": "Requests must use a loopback host."},
                 )
-            origin = request.headers.get("origin")
-            if origin:
-                try:
-                    parsed = urlsplit(origin)
-                    origin_is_local = parsed.scheme == "http" and _is_loopback_host(parsed.hostname)
-                except ValueError:
-                    origin_is_local = False
-                if not origin_is_local:
-                    return JSONResponse(
-                        status_code=403,
-                        content={"code": "origin_not_allowed", "message": "Request origin is not allowed."},
-                    )
+            if not _is_allowed_mutation_origin(request.headers.get("origin"), request.headers.get("host", "")):
+                return JSONResponse(
+                    status_code=403,
+                    content={"code": "origin_not_allowed", "message": "Request origin is not allowed."},
+                )
         try:
             return await call_next(request)
         except Exception:
