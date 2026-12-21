@@ -157,7 +157,7 @@ def create_app(
 
     @app.middleware("http")
     async def enforce_local_mutations(request: Request, call_next):
-        if request.url.path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        if request.url.path.startswith("/api/"):
             try:
                 host_header = urlsplit(f"//{request.headers.get('host', '')}").hostname
             except ValueError:
@@ -167,6 +167,7 @@ def create_app(
                     status_code=403,
                     content={"code": "host_not_allowed", "message": "Requests must use a loopback host."},
                 )
+        if request.url.path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             if not _is_allowed_mutation_origin(request.headers.get("origin"), request.headers.get("host", "")):
                 return JSONResponse(
                     status_code=403,
@@ -195,7 +196,7 @@ def create_app(
 
     @app.get("/api/v1/transactions", response_model=TransactionPage)
     def transactions(
-        page: int = Query(1, ge=1),
+        page: int = Query(1, ge=1, le=10000),
         page_size: int = Query(25, ge=1, le=100),
         period: str | None = Query(None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$"),
         review_status: str | None = Query(None, pattern=r"^(pending|owner-approved)$"),
