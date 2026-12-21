@@ -622,3 +622,43 @@ def test_unknown_edit_row_is_reported_and_empty_preview_cannot_apply(tmp_path: P
     assert not result.success
     assert result.issues[0].code == "no_changes"
     assert not (wb.parent / "backups").exists()
+
+
+from finance_workflow.models import ParsedTransaction, StatementParseResult
+from datetime import datetime as _statement_datetime
+
+
+def _one_statement_row(monkeypatch, *, description: str, paid_in: float | None, withdrawn: float | None) -> None:
+    row = ParsedTransaction(
+        timestamp=_statement_datetime(2026, 1, 5, 10, 30),
+        description=description,
+        status="Completed",
+        paid_in=paid_in,
+        withdrawn=withdrawn,
+        balance=None,
+        receipt_number="R-TEST",
+    )
+    monkeypatch.setattr(operations_module, "parse_statement",
+                        lambda *args, **kwargs: StatementParseResult(accepted_transactions=(row,)))
+
+
+def test_same_date_alone_is_not_a_duplicate(tmp_path: Path, monkeypatch) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    _one_statement_row(monkeypatch, description="New Shop", paid_in=None, withdrawn=9.99)
+
+    preview = preview_import(tmp_path / "statement.pdf", wb)
+
+    assert preview.duplicate_candidates == ()
+
+
+@pytest.mark.parametrize(("description", "paid_in"), [
+    ("Synthetic salary", None),   # same date and description as an existing January row
+    ("Other shop", 1000.0),       # same date and income amount as the existing salary row
+])
+def test_same_date_plus_description_or_amount_is_a_duplicate(tmp_path: Path, monkeypatch, description, paid_in) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    _one_statement_row(monkeypatch, description=description, paid_in=paid_in, withdrawn=None)
+
+    preview = preview_import(tmp_path / "statement.pdf", wb)
+
+    assert len(preview.duplicate_candidates) == 1

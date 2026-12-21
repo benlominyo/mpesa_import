@@ -21,6 +21,7 @@ from .models import (
     ChangePreview,
     DuplicateCandidate,
     LedgerEdit,
+    LedgerTransaction,
     ImportDecision,
     RowProposal,
     ValidationIssue,
@@ -101,6 +102,14 @@ def preview_edits(workbook_path: Path, edits: Sequence[LedgerEdit]) -> ChangePre
     )
 
 
+def _ledger_date_text(value: object) -> str:
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d")
+    if isinstance(value, date):
+        return value.isoformat()
+    return str(value or "")
+
+
 def preview_import(
     source_pdf: Path,
     workbook_path: Path,
@@ -126,6 +135,10 @@ def preview_import(
 
     if not snapshot.fingerprint_sha256:
         issues.append(_issue("missing_workbook", f"Workbook not found: {workbook_path}"))
+
+    existing_by_date: dict[str, list[LedgerTransaction]] = {}
+    for existing in snapshot.transactions:
+        existing_by_date.setdefault(_ledger_date_text(existing.date), []).append(existing)
 
     for transaction in parsed.accepted_transactions:
         timestamp = transaction.timestamp
@@ -167,23 +180,17 @@ def preview_import(
         ))
 
         duplicate_evidence: list[str] = []
-        for existing in snapshot.transactions:
-            existing_date = existing.date
-            if isinstance(existing_date, datetime):
-                date_text = existing_date.strftime("%Y-%m-%d")
-            elif isinstance(existing_date, date):
-                date_text = existing_date.isoformat()
-            else:
-                date_text = str(existing_date or "")
-
-            if date_text == timestamp.strftime("%Y-%m-%d"):
-                duplicate_evidence.append("date")
+        for existing in existing_by_date.get(timestamp.strftime("%Y-%m-%d"), ()):
+            matched: list[str] = []
             if existing.description.casefold() == transaction.description.casefold():
-                duplicate_evidence.append("description")
+                matched.append("description")
             if existing.income is not None and income is not None and abs(existing.income - income) < 0.005:
-                duplicate_evidence.append("income")
+                matched.append("income")
             if existing.expenses is not None and expenses is not None and abs(existing.expenses - expenses) < 0.005:
-                duplicate_evidence.append("expense")
+                matched.append("expense")
+            if matched:
+                duplicate_evidence.append("date")
+                duplicate_evidence.extend(matched)
 
         proposal_index = len(proposals)
         is_duplicate = bool(duplicate_evidence)
