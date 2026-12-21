@@ -271,11 +271,13 @@ git commit -m "fix(apply): use schema header row, report log failure as warning,
 ### Task 4: Statement parser — status before amount, multi-page tables, real-PDF test (#9, #10)
 
 **Files:**
+
 - Modify: `finance_workflow/statement.py` (`parse_statement` L156-212)
 - Modify: `tests/fixtures/statements.py` (add a real ruled-PDF writer)
 - Test: `tests/test_statement.py`
 
 **Interfaces:**
+
 - Produces:
   - `write_ruled_statement_pdf(path: Path, pages: list[list[list[str]]]) -> Path`. Each page is a table: a list of rows of 7 cells. A page whose first row is the header defines the columns.
   - New issue code `unrecognized_table`, severity `"warning"`.
@@ -338,15 +340,17 @@ git commit -m "fix(statement): filter status first, carry header across pages, w
 ### Task 5: Duplicate detection — paired evidence, indexed by date (#13)
 
 **Files:**
+
 - Modify: `finance_workflow/operations.py` (`preview_import` L167-192)
 - Test: `tests/test_workbook_operations.py`
 
 **Interfaces:**
+
 - Produces:
   - A row is a duplicate candidate only when an existing row has the same date and the same casefolded description, or the same date and the same amount within 0.005.
   - The `DuplicateCandidate.evidence` string keeps its format (`"date, description"`, `"date, expense"`, ...).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_same_date_alone_is_not_a_duplicate(tmp_path, monkeypatch):
@@ -363,21 +367,21 @@ def test_same_date_plus_description_or_amount_is_a_duplicate(tmp_path, monkeypat
 
 Pick the amounts and descriptions from `create_supported_workbook`'s January rows.
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_workbook_operations.py -k duplicate -q -p no:cacheprovider`
 Expected: the first test fails.
 
-- [ ] **Step 3: Implement the changes**
+- [x] **Step 3: Implement the changes**
 
 Before the loop, build `existing_by_date: dict[str, list[LedgerTransaction]]` using the existing date-text logic. Per new row, collect evidence only from same-date rows. Flag a row only when evidence contains `"date"` plus `"description"` or an amount.
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: the Python test command.
 Expected: all pass. The existing duplicate tests still pass, so adjust a fixture only if one relied on date-only evidence, and say so in the commit.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/operations.py tests/test_workbook_operations.py
@@ -389,6 +393,7 @@ git commit -m "fix(import): require date plus description or amount for duplicat
 ### Task 6: SQLite index — prefix aliases, pending filter, safe path and reads (#11, #14, Smaller/SQLite)
 
 **Files:**
+
 - Modify: `finance_workflow/sqlite_store.py`:
   - `DEFAULT_SQLITE_PATH` (L17), `SCHEMA_VERSION` (L18)
   - `_connect` (L79-104), `_migrate_v1_to_v2` (L110-168), `initialize_database` (L176-212)
@@ -397,6 +402,7 @@ git commit -m "fix(import): require date plus description or amount for duplicat
 - Test: `tests/test_sqlite_store.py` (fix L173's `'contains'` to `'prefix'`)
 
 **Interfaces:**
+
 - Produces:
   - `SCHEMA_VERSION = 3`.
   - `DEFAULT_SQLITE_PATH = Path(__file__).resolve().parents[1] / "local-data" / "finance.sqlite3"`.
