@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 from datetime import date, datetime
 from pathlib import Path
@@ -52,117 +53,120 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
     transactions: list[LedgerTransaction] = []
     issues: list[ValidationIssue] = list(schema.issues)
 
-    for sheet_name in schema.month_sheets:
-        sheet = workbook[sheet_name]
-        header_row = schema.header_rows[sheet_name]
-        column_numbers = {name: number for name, number in schema.required_columns.items()}
-
-        for source_row in range(header_row + 1, sheet.max_row + 1):
-            values = {name: sheet.cell(source_row, column_numbers[name]).value for name in column_numbers}
-            if not any(value is not None for value in values.values()):
-                continue
-
-            description = str(values.get("Description") or "").strip()
-            if not description:
-                # Keep summary/title markers in the Month column out of the
-                # transaction stream. Any other populated ledger field without
-                # a description remains malformed and blocks guarded writes.
-                meaningful_values = (
-                    value for name, value in values.items()
-                    if name != "Month" and not (isinstance(value, str) and value.startswith("="))
-                )
-                if any(value is not None for value in meaningful_values):
-                    issues.append(ValidationIssue(
-                        "missing_description",
-                        "Ledger row has no description",
-                        sheet=sheet_name,
-                        coordinate=f"{sheet_name}!{source_row}",
-                    ))
-                continue
-
-            def amount(name: str) -> float | None:
-                value = values[name]
-                if value is None:
-                    return None
-                if name == "Balance" and isinstance(value, str) and value.startswith("="):
-                    # Balance is formula-managed in supported workbooks. Its
-                    # cached result may be absent or stale, so it is not a
-                    # transaction input for validation or reconciliation.
-                    return None
-                if isinstance(value, (int, float)):
-                    return float(value)
-                try:
-                    return float(str(value).replace(",", ""))
-                except ValueError:
-                    issues.append(ValidationIssue(
-                        "malformed_amount",
-                        f"Ledger row has malformed {name}",
-                        sheet=sheet_name,
-                        coordinate=f"{sheet_name}!{column_numbers[name]}{source_row}",
-                    ))
-                    return None
-
-            month = str(values.get("Month") or "").strip() or None
-            category = str(values.get("Category") or "").strip() or None
-            if category is not None and category not in schema.category_choices:
-                issues.append(ValidationIssue(
-                    "category_not_in_validation",
-                    "Ledger category is absent from workbook vocabulary",
-                    sheet=sheet_name,
-                    coordinate=f"{sheet_name}!{column_numbers['Category']}{source_row}",
-                ))
-
-            date_value = values.get("Date")
-            if not isinstance(date_value, (date, datetime, str)) and date_value is not None:
-                date_value = str(date_value)
-
-            period = period_for_transaction(sheet_name, date_value)
-            if date_value is not None and period is None:
-                issues.append(ValidationIssue(
-                    "wrong_year_destination" if "-" in sheet_name else "malformed_date",
-                    "Ledger date does not match the source period sheet",
-                    sheet=sheet_name,
-                    coordinate=f"{sheet_name}!{column_numbers['Date']}{source_row}",
-                ))
-
+    try:
+        for sheet_name in schema.month_sheets:
+            sheet = workbook[sheet_name]
+            header_row = schema.header_rows[sheet_name]
+            column_numbers = {name: number for name, number in schema.required_columns.items()}
             tx_column = next((cell.column for cell in sheet[header_row] if str(cell.value or "").strip().casefold() in ("transaction id", "transaction_id")), None)
-            transaction_id = str(sheet.cell(source_row, tx_column).value).strip() if tx_column and sheet.cell(source_row, tx_column).value is not None else None
 
-            if month:
-                month_matches = month.casefold() == sheet_name.casefold()
-                explicit_period = period_for_transaction(sheet_name, date_value)
-                if explicit_period and month.casefold() in (explicit_period, sheet_name.casefold(), explicit_period.split("-")[-1]):
-                    month_matches = True
-                if not month_matches:
-                    month_names = ("", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
-                    if explicit_period:
-                        month_number = int(explicit_period[-2:])
-                        month_name = month_names[month_number]
-                        if month.casefold() in (month_name.casefold(), month_name[:3].casefold(), f"{month_number:02d}"):
-                            month_matches = True
-                if not month_matches:
+            for source_row in range(header_row + 1, sheet.max_row + 1):
+                values = {name: sheet.cell(source_row, column_numbers[name]).value for name in column_numbers}
+                if not any(value is not None for value in values.values()):
+                    continue
+
+                description = str(values.get("Description") or "").strip()
+                if not description:
+                    # Keep summary/title markers in the Month column out of the
+                    # transaction stream. Any other populated ledger field without
+                    # a description remains malformed and blocks guarded writes.
+                    meaningful_values = (
+                        value for name, value in values.items()
+                        if name != "Month" and not (isinstance(value, str) and value.startswith("="))
+                    )
+                    if any(value is not None for value in meaningful_values):
+                        issues.append(ValidationIssue(
+                            "missing_description",
+                            "Ledger row has no description",
+                            sheet=sheet_name,
+                            coordinate=f"{sheet_name}!{source_row}",
+                        ))
+                    continue
+
+                def amount(name: str) -> float | None:
+                    value = values[name]
+                    if value is None:
+                        return None
+                    if name == "Balance" and isinstance(value, str) and value.startswith("="):
+                        # Balance is formula-managed in supported workbooks. Its
+                        # cached result may be absent or stale, so it is not a
+                        # transaction input for validation or reconciliation.
+                        return None
+                    try:
+                        number = float(value) if isinstance(value, (int, float)) else float(str(value).replace(",", ""))
+                    except ValueError:
+                        number = None
+                    if number is None or not math.isfinite(number):
+                        issues.append(ValidationIssue(
+                            "malformed_amount",
+                            f"Ledger row has malformed {name}",
+                            sheet=sheet_name,
+                            coordinate=f"{sheet_name}!{column_numbers[name]}{source_row}",
+                        ))
+                        return None
+                    return number
+
+                month = str(values.get("Month") or "").strip() or None
+                category = str(values.get("Category") or "").strip() or None
+                if category is not None and category not in schema.category_choices:
                     issues.append(ValidationIssue(
-                        "sheet_month_mismatch",
-                        "Ledger Month does not match the source sheet",
+                        "category_not_in_validation",
+                        "Ledger category is absent from workbook vocabulary",
                         sheet=sheet_name,
-                        coordinate=f"{sheet_name}!{column_numbers['Month']}{source_row}",
+                        coordinate=f"{sheet_name}!{column_numbers['Category']}{source_row}",
                     ))
 
-            transactions.append(LedgerTransaction(
-                month=month,
-                date=date_value,
-                description=description,
-                category=category,
-                income=amount("Income"),
-                expenses=amount("Expenses"),
-                balance=amount("Balance"),
-                source_sheet=sheet_name,
-                source_row=source_row,
-                period=period,
-                transaction_id=transaction_id,
-            ))
+                date_value = values.get("Date")
+                if not isinstance(date_value, (date, datetime, str)) and date_value is not None:
+                    date_value = str(date_value)
 
-    workbook.close()
+                period = period_for_transaction(sheet_name, date_value)
+                if date_value is not None and period is None:
+                    issues.append(ValidationIssue(
+                        "wrong_year_destination" if "-" in sheet_name else "malformed_date",
+                        "Ledger date does not match the source period sheet",
+                        sheet=sheet_name,
+                        coordinate=f"{sheet_name}!{column_numbers['Date']}{source_row}",
+                    ))
+
+                transaction_id = str(sheet.cell(source_row, tx_column).value).strip() if tx_column and sheet.cell(source_row, tx_column).value is not None else None
+
+                if month:
+                    month_matches = month.casefold() == sheet_name.casefold()
+                    explicit_period = period_for_transaction(sheet_name, date_value)
+                    if explicit_period and month.casefold() in (explicit_period, sheet_name.casefold(), explicit_period.split("-")[-1]):
+                        month_matches = True
+                    if not month_matches:
+                        month_names = ("", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+                        if explicit_period:
+                            month_number = int(explicit_period[-2:])
+                            month_name = month_names[month_number]
+                            if month.casefold() in (month_name.casefold(), month_name[:3].casefold(), f"{month_number:02d}"):
+                                month_matches = True
+                    if not month_matches:
+                        issues.append(ValidationIssue(
+                            "sheet_month_mismatch",
+                            "Ledger Month does not match the source sheet",
+                            sheet=sheet_name,
+                            coordinate=f"{sheet_name}!{column_numbers['Month']}{source_row}",
+                        ))
+
+                transactions.append(LedgerTransaction(
+                    month=month,
+                    date=date_value,
+                    description=description,
+                    category=category,
+                    income=amount("Income"),
+                    expenses=amount("Expenses"),
+                    balance=amount("Balance"),
+                    source_sheet=sheet_name,
+                    source_row=source_row,
+                    period=period,
+                    transaction_id=transaction_id,
+                ))
+    finally:
+        workbook.close()
+
     temporary_snapshot = WorkbookSnapshot(
         path=str(path),
         fingerprint_sha256=fingerprint,
