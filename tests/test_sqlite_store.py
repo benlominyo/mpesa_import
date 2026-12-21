@@ -288,6 +288,22 @@ def test_existing_caller_directory_is_not_restricted_on_posix(tmp_path) -> None:
     assert stat.S_IMODE(db_dir.stat().st_mode) == 0o750
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes are not available")
+def test_symlink_dotdot_path_does_not_restrict_unrelated_directory(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    redirected_parent = tmp_path / "outside" / "child"
+    redirected_parent.mkdir(parents=True)
+    caller_data_dir = tmp_path / "outside" / "local-data"
+    caller_data_dir.mkdir()
+    os.chmod(caller_data_dir, 0o750)
+    (tmp_path / "link").symlink_to(redirected_parent, target_is_directory=True)
+    db_path = tmp_path / "link" / ".." / "local-data" / "finance.sqlite3"
+
+    initialize_database(db_path)
+
+    assert stat.S_IMODE(caller_data_dir.stat().st_mode) == 0o750
+
+
 def test_refresh_and_cache_status_lifecycle(tmp_path) -> None:
     db_path = tmp_path / "local-data" / "finance.sqlite3"
     snapshot = _synthetic_snapshot(fingerprint="fp-1")

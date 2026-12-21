@@ -80,13 +80,18 @@ def _connect(db_path: Path | str) -> sqlite3.Connection:
     path = Path(db_path)
     parent_existed = path.parent.exists()
     path.parent.mkdir(parents=True, exist_ok=True)
-    default_data_dir = Path(os.path.abspath(DEFAULT_SQLITE_PATH.parent))
-    requested_data_dir = Path(os.path.abspath(path.parent))
-    is_existing_app_data_dir = (
-        parent_existed
-        and requested_data_dir == default_data_dir
-        and not path.parent.is_symlink()
-    )
+    try:
+        default_data_dir = DEFAULT_SQLITE_PATH.parent.resolve(strict=False)
+        requested_data_dir = path.parent.resolve(strict=False)
+        is_existing_app_data_dir = (
+            parent_existed
+            and requested_data_dir == default_data_dir
+            and not path.parent.is_symlink()
+        )
+    except (OSError, RuntimeError):
+        # If symlink resolution fails, do not change permissions on an
+        # existing directory whose ownership cannot be established safely.
+        is_existing_app_data_dir = False
     if not parent_existed or is_existing_app_data_dir:
         try:
             os.chmod(path.parent, 0o700)
