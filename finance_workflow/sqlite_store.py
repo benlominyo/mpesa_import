@@ -80,7 +80,14 @@ def _connect(db_path: Path | str) -> sqlite3.Connection:
     path = Path(db_path)
     parent_existed = path.parent.exists()
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not parent_existed:
+    default_data_dir = Path(os.path.abspath(DEFAULT_SQLITE_PATH.parent))
+    requested_data_dir = Path(os.path.abspath(path.parent))
+    is_existing_app_data_dir = (
+        parent_existed
+        and requested_data_dir == default_data_dir
+        and not path.parent.is_symlink()
+    )
+    if not parent_existed or is_existing_app_data_dir:
         try:
             os.chmod(path.parent, 0o700)
         except OSError:
@@ -97,7 +104,6 @@ def _connect(db_path: Path | str) -> sqlite3.Connection:
 
 def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
     """Upgrade a v1 SQLite index to v2 (composite FK and OpenAPI-aligned enums)."""
-    conn.execute("PRAGMA foreign_keys = OFF")
     conn.execute(
         """
         CREATE TABLE taxonomy_nodes_v2 (
@@ -160,7 +166,6 @@ def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_tx_labels_tx_dim ON transaction_labels(transaction_id, dimension)"
     )
-    conn.execute("PRAGMA foreign_keys = ON")
 
 
 def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
@@ -181,12 +186,24 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
         if current_version >= SCHEMA_VERSION:
             return
         if current_version == 1:
-            _migrate_v1_to_v2(conn)
-            conn.execute(
-                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-                (SCHEMA_VERSION, datetime.now(timezone.utc).isoformat()),
-            )
-            conn.commit()
+            # SQLite DDL is transactional, but only after an explicit BEGIN.
+            # Disable FK enforcement before the transaction because the table
+            # rebuild temporarily drops and recreates referenced tables.
+            conn.execute("PRAGMA foreign_keys = OFF")
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                _migrate_v1_to_v2(conn)
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    (SCHEMA_VERSION, datetime.now(timezone.utc).isoformat()),
+                )
+                conn.commit()
+            except BaseException:
+                if conn.in_transaction:
+                    conn.rollback()
+                raise
+            finally:
+                conn.execute("PRAGMA foreign_keys = ON")
             return
 
         conn.execute(
