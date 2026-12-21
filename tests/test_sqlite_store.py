@@ -194,7 +194,7 @@ def test_initialize_database_creates_schema_and_migrations(tmp_path) -> None:
 
     with sqlite3.connect(db_path) as conn:
         versions = conn.execute("SELECT version FROM schema_migrations").fetchall()
-        assert versions == [(1,)]
+        assert versions == [(2,)]
 
         tables = {
             row[0]
@@ -338,3 +338,104 @@ def test_query_monthly_sql_matches_python_aggregates(tmp_path) -> None:
     assert empty_summary.transaction_count == 0
     assert empty_summary.income_minor == 0
     assert empty_summary.expense_minor == 0
+
+
+def test_v1_to_v2_migration_upgrades_existing_db(tmp_path) -> None:
+    db_path = tmp_path / "legacy_v1.sqlite3"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (1, '2026-12-20T00:00:00+00:00')"
+        )
+        conn.execute(
+            """
+            CREATE TABLE workbook_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                fingerprint TEXT NOT NULL,
+                taxonomy_fingerprint TEXT NOT NULL,
+                refreshed_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE transactions (
+                transaction_id TEXT PRIMARY KEY,
+                period TEXT,
+                date_iso TEXT,
+                description TEXT NOT NULL,
+                legacy_category TEXT,
+                income_minor INTEGER,
+                expense_minor INTEGER,
+                balance_minor INTEGER,
+                source_sheet TEXT NOT NULL,
+                source_row INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE taxonomy_nodes (
+                label_id TEXT PRIMARY KEY,
+                dimension TEXT NOT NULL CHECK (dimension IN ('purpose', 'flow', 'tag')),
+                parent_id TEXT,
+                display_name TEXT NOT NULL,
+                active INTEGER NOT NULL CHECK (active IN (0, 1))
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE merchants (
+                merchant_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                active INTEGER NOT NULL CHECK (active IN (0, 1))
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE merchant_aliases (
+                alias_id TEXT PRIMARY KEY,
+                merchant_id TEXT NOT NULL REFERENCES merchants(merchant_id) ON DELETE CASCADE,
+                normalized_pattern TEXT NOT NULL,
+                match_type TEXT NOT NULL CHECK (match_type IN ('exact', 'contains', 'regex')),
+                active INTEGER NOT NULL CHECK (active IN (0, 1))
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE transaction_labels (
+                transaction_id TEXT NOT NULL REFERENCES transactions(transaction_id) ON DELETE CASCADE,
+                dimension TEXT NOT NULL CHECK (dimension IN ('purpose', 'flow', 'tag')),
+                label_id TEXT NOT NULL REFERENCES taxonomy_nodes(label_id) ON DELETE CASCADE,
+                assignment_method TEXT NOT NULL CHECK (
+                    assignment_method IN ('manual', 'rule', 'model', 'legacy', 'migration')
+                ),
+                review_status TEXT NOT NULL CHECK (
+                    review_status IN ('pending', 'owner-approved', 'rejected')
+                ),
+                PRIMARY KEY (transaction_id, dimension, label_id)
+            )
+            """
+        )
+        conn.commit()
+
+    snapshot = _synthetic_snapshot(fingerprint="fp-v2")
+    result = refresh_from_snapshot(db_path, snapshot, taxonomy_fingerprint="tax-v2")
+    assert result.label_count == 5
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
+        assert versions == [1, 2]
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                """
+                INSERT INTO transaction_labels (transaction_id, dimension, label_id, assignment_method, review_status)
+                VALUES ('tx-3', 'purpose', 'flow:expense', 'manual', 'owner-approved')
+                """
+            )
