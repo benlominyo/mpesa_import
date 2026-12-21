@@ -537,3 +537,88 @@ def test_conflicting_merchant_alias_blocks_apply(tmp_path: Path) -> None:
     assert not result.success
     assert result.issues
     assert workbook.read_bytes() == before
+
+
+from datetime import datetime as _real_datetime
+
+from finance_workflow import operations as operations_module
+from finance_workflow.models import LedgerEdit
+from finance_workflow.operations import preview_edits
+from tests.fixtures.workbooks import create_period_alias_workbook
+
+
+def _legacy_append_preview(
+    workbook: Path, description: str, *, sheet: str = "January", category: str | None = "Food",
+) -> ChangePreview:
+    after = {
+        "Month": sheet, "Date": "2026-01-09", "Description": description,
+        "Category": category, "Income": None, "Expenses": 10.0, "Balance": None,
+    }
+    return ChangePreview(
+        source_fingerprint=workbook_fingerprint(workbook),
+        row_proposals=(RowProposal(destination_sheet=sheet, destination_row=0, after=after),),
+    )
+
+
+def test_append_below_header_when_blank_row_above_title(tmp_path: Path) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    book = load_workbook(wb)
+    book["January"].insert_rows(1)
+    book.save(wb)
+
+    result = apply_preview(wb, _legacy_append_preview(wb, "Probe A"), confirmed=True)
+
+    assert result.success
+    assert "Probe A" in [t.description for t in read_snapshot(wb).transactions]
+
+
+def test_append_on_period_alias_sheet_lands_below_header(tmp_path: Path) -> None:
+    wb = create_period_alias_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+
+    result = apply_preview(wb, _legacy_append_preview(wb, "Probe Alias", sheet="2026-01", category=None), confirmed=True)
+
+    assert result.success
+    assert "Probe Alias" in [t.description for t in read_snapshot(wb).transactions]
+
+
+def test_log_failure_after_replace_reports_success_with_warning(tmp_path: Path) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    (wb.parent.parent / "local-data").write_text("blocks the log folder", encoding="utf-8")
+
+    result = apply_preview(wb, _legacy_append_preview(wb, "Probe B"), confirmed=True)
+
+    assert result.success
+    assert [(issue.code, issue.severity) for issue in result.issues] == [("audit_log_failed", "warning")]
+    assert "Probe B" in [t.description for t in read_snapshot(wb).transactions]
+
+
+def test_backup_names_are_unique_within_one_second(tmp_path: Path, monkeypatch) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    ticks = {"n": 0}
+
+    class SameSecondDatetime(_real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            ticks["n"] += 1
+            return _real_datetime(2026, 12, 21, 10, 0, 0, ticks["n"])
+
+    monkeypatch.setattr(operations_module, "datetime", SameSecondDatetime)
+
+    assert apply_preview(wb, _legacy_append_preview(wb, "Probe C1"), confirmed=True).success
+    assert apply_preview(wb, _legacy_append_preview(wb, "Probe C2"), confirmed=True).success
+
+    backups = list((wb.parent / "backups" / wb.stem).glob("*.xlsx"))
+    assert len(backups) == 2
+
+
+def test_unknown_edit_row_is_reported_and_empty_preview_cannot_apply(tmp_path: Path) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+
+    preview = preview_edits(wb, [LedgerEdit(source_sheet="January", source_row=999, changes={"Description": "x"})])
+    assert "source_row_not_found" in {issue.code for issue in preview.issues}
+
+    empty = ChangePreview(source_fingerprint=workbook_fingerprint(wb))
+    result = apply_preview(wb, empty, confirmed=True)
+    assert not result.success
+    assert result.issues[0].code == "no_changes"
+    assert not (wb.parent / "backups").exists()
