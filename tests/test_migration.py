@@ -355,3 +355,137 @@ def test_malformed_preexisting_transaction_ids_block_migration(tmp_path: Path, m
 
     assert "malformed_transaction_id" in {issue.code for issue in result.issues}
     assert not candidate.exists()
+
+
+from openpyxl import Workbook
+
+from finance_workflow.workbook import read_snapshot as _read_snapshot
+
+
+def _legacy_layout(path: Path, *, headers, rows, sheet_title: str = "January", extra=None) -> Path:
+    workbook = Workbook()
+    categories = workbook.active
+    categories.title = "Categories"
+    categories.sheet_state = "hidden"
+    for index, name in enumerate(("Food", "Transport", "Income"), start=1):
+        categories.cell(index, 1, name)
+    sheet = workbook.create_sheet(sheet_title)
+    sheet.append(list(headers))
+    for row in rows:
+        sheet.append(list(row))
+    if extra:
+        extra(workbook)
+    workbook.save(path)
+    return path
+
+
+def test_notes_in_column_i_survive_migration(tmp_path: Path) -> None:
+    source = _legacy_layout(
+        tmp_path / "legacy.xlsx",
+        headers=["Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", None, "Notes"],
+        rows=[
+            ["January", "2026-01-05", "Synthetic Shop", "Food", None, 20.0, None, None, "note-one"],
+            ["January", "2026-01-06", "Synthetic Cafe", None, None, 30.0, None, None, "note-two"],
+        ],
+    )
+    candidate = tmp_path / "candidate.xlsx"
+
+    result = build_migration_candidate(
+        source, candidate, taxonomy=SYNTHETIC_TAXONOMY, merchants=SYNTHETIC_MERCHANTS,
+        aliases=(), decisions=(), confirmed=True,
+    )
+
+    assert not result.issues
+    sheet = load_workbook(candidate)["January"]
+    assert sheet["I1"].value == "Notes"
+    assert [sheet["I2"].value, sheet["I3"].value] == ["note-one", "note-two"]
+
+
+def test_sheet_name_with_space_builds(tmp_path: Path) -> None:
+    source = _legacy_layout(
+        tmp_path / "legacy.xlsx",
+        headers=["Month", "Date", "Description", "Category", "Income", "Expenses", "Balance"],
+        rows=[["2025 January", "2025-01-05", "Synthetic Shop", "Food", None, 20.0, None]],
+        sheet_title="2025 January",
+    )
+
+    result = build_migration_candidate(
+        source, tmp_path / "candidate.xlsx", taxonomy=SYNTHETIC_TAXONOMY, merchants=SYNTHETIC_MERCHANTS,
+        aliases=(), decisions=(), confirmed=True,
+    )
+
+    assert not result.issues
+
+
+def test_alias_active_state_is_kept_without_decisions(tmp_path: Path) -> None:
+    source = create_migration_workbook(tmp_path / "legacy.xlsx")
+    candidate = tmp_path / "candidate.xlsx"
+
+    result = build_migration_candidate(
+        source, candidate, taxonomy=SYNTHETIC_TAXONOMY, merchants=SYNTHETIC_MERCHANTS,
+        aliases=SYNTHETIC_ALIASES, decisions=(), confirmed=True,
+    )
+
+    assert not result.issues
+    assert [alias.active for alias in _read_snapshot(candidate).merchant_aliases] == [True]
+
+
+def test_source_labels_are_kept_without_decisions(tmp_path: Path) -> None:
+    from tests.fixtures.workbooks import create_period_alias_workbook
+
+    source = create_period_alias_workbook(tmp_path / "legacy.xlsx")
+    candidate = tmp_path / "candidate.xlsx"
+
+    result = build_migration_candidate(
+        source, candidate, taxonomy=SYNTHETIC_TAXONOMY, merchants=SYNTHETIC_MERCHANTS,
+        aliases=(), decisions=(), confirmed=True,
+    )
+
+    assert not result.issues
+    labels = [
+        (label.transaction_id, label.dimension, label.label_id, label.review_status)
+        for label in _read_snapshot(candidate).transaction_labels
+    ]
+    assert labels == [("tx-2026-01", "purpose", "purpose_test", "owner-approved")]
+
+
+def test_numeric_category_round_trips(tmp_path: Path) -> None:
+    source = _legacy_layout(
+        tmp_path / "legacy.xlsx",
+        headers=["Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID"],
+        rows=[["January", "2026-01-05", "Synthetic Shop", 5, None, 20.0, None, "tx-num-1"]],
+    )
+    candidate = tmp_path / "candidate.xlsx"
+
+    build_migration_candidate(
+        source, candidate, taxonomy=SYNTHETIC_TAXONOMY, merchants=SYNTHETIC_MERCHANTS,
+        aliases=(), decisions=(), confirmed=True,
+    )
+
+    codes = {issue.code for issue in _read_snapshot(candidate).issues}
+    assert "category_not_in_validation" not in codes
+
+
+def test_replaced_registry_has_no_gaps(tmp_path: Path) -> None:
+    def add_merchants(workbook) -> None:
+        sheet = workbook.create_sheet("Merchants")
+        sheet.append(["Merchant ID", "Display Name", "Active"])
+        sheet.append(["merchant_old_a", "Old A", True])
+        sheet.append(["merchant_old_b", "Old B", True])
+
+    source = create_migration_workbook(tmp_path / "legacy.xlsx")
+    workbook = load_workbook(source)
+    add_merchants(workbook)
+    workbook.save(source)
+    workbook.close()
+    candidate = tmp_path / "candidate.xlsx"
+
+    result = build_migration_candidate(
+        source, candidate, taxonomy=SYNTHETIC_TAXONOMY, merchants=SYNTHETIC_MERCHANTS,
+        aliases=(), decisions=(), confirmed=True,
+    )
+
+    assert not result.issues
+    sheet = load_workbook(candidate)["Merchants"]
+    assert sheet.max_row == 2
+    assert sheet["A2"].value == "merchant_test"

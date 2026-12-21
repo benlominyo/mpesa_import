@@ -616,7 +616,7 @@ git commit -m "fix(analytics): cent-exact totals, expense-only clusters, true cl
   - Source labels are kept when no decisions file is given.
   - Replaced registry sheets have no blank-row gaps.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_notes_in_column_i_survive(tmp_path):        # headers A-G, H blank, I="Notes"
@@ -638,23 +638,23 @@ def test_replaced_registry_has_no_gaps(tmp_path):     # source Merchants 2 rows,
     assert _first_data_row(candidate, "Merchants") == 2 and _max_row(candidate, "Merchants") == 2
 ```
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_migration.py -q -p no:cacheprovider`
 Expected: 6 failures.
 
-- [ ] **Step 3: Implement the changes**
+- [x] **Step 3: Implement the changes**
 
 Make the changes listed in Interfaces. Then:
 - `str()` the category when collecting the vocabulary, and drop the blanket `category_not_in_validation` filter.
 - Call `sheet.delete_rows(2, sheet.max_row)` before rewriting a registry sheet.
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: the Python test command.
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/migration.py tests/test_migration.py

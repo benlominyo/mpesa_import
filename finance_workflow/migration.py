@@ -515,29 +515,41 @@ def build_migration_candidate(
                         header_row = row
                         break
                 if header_row is not None:
-                    legacy_column = 9
                     category_column = next(column for column in range(1, sheet.max_column + 1) if str(sheet.cell(header_row, column).value or "").strip().casefold() == "category")
                     category_columns.append((sheet, header_row, category_column))
                     for row in range(header_row + 1, sheet.max_row + 1):
                         category = sheet.cell(row, category_column).value
-                        if isinstance(category, str) and category.strip() and category.strip() not in legacy_categories:
-                            legacy_categories.append(category.strip())
+                        if category is not None and str(category).strip() and str(category).strip() not in legacy_categories:
+                            legacy_categories.append(str(category).strip())
                     transaction_id_column = next((
                         column for column in range(1, sheet.max_column + 1)
                         if str(sheet.cell(header_row, column).value or "").strip().casefold() in {"transaction id", "transaction_id"}
                     ), None)
                     if transaction_id_column is None:
-                        transaction_id_column = max(
-                            (column for column in range(1, sheet.max_column + 1) if sheet.cell(header_row, column).value not in (None, "")),
-                            default=category_column,
-                        ) + 1
-                        if any(sheet.cell(row, transaction_id_column).value is not None for row in range(header_row + 1, sheet.max_row + 1)):
+                        # The guarded writer reads and writes the Transaction ID in column H.
+                        transaction_id_column = 8
+                        if sheet.cell(header_row, 8).value not in (None, "") or any(
+                            sheet.cell(row, 8).value is not None for row in range(header_row + 1, sheet.max_row + 1)
+                        ):
                             workbook.close()
                             temporary_path.unlink(missing_ok=True)
                             return MigrationResult(str(candidate_path), source_fingerprint, "", preview.source_row_count, 0, preview.income_total, preview.expense_total, (
                                 _issue("transaction_id_column_conflict", "Cannot safely add the Transaction ID column"),
                             ))
                         sheet.cell(header_row, transaction_id_column, "Transaction ID")
+                    # The legacy column goes after every used header, so existing data
+                    # (for example a Notes column in I) is never overwritten.
+                    used_columns = [
+                        column for column in range(1, sheet.max_column + 1)
+                        if sheet.cell(header_row, column).value not in (None, "")
+                    ] + [transaction_id_column]
+                    legacy_column = max(used_columns) + 1
+                    if any(sheet.cell(row, legacy_column).value is not None for row in range(header_row + 1, sheet.max_row + 1)):
+                        workbook.close()
+                        temporary_path.unlink(missing_ok=True)
+                        return MigrationResult(str(candidate_path), source_fingerprint, "", preview.source_row_count, 0, preview.income_total, preview.expense_total, (
+                            _issue("legacy_column_conflict", "Cannot safely add the Legacy Category column"),
+                        ))
                     sheet.cell(header_row, legacy_column, "Legacy Category")
                     for row in range(header_row + 1, sheet.max_row + 1):
                         transaction_id = ids_by_row.get((sheet.title, row))
@@ -545,8 +557,9 @@ def build_migration_candidate(
                             sheet.cell(row, transaction_id_column, transaction_id)
                         if sheet.cell(row, category_column).value is not None:
                             sheet.cell(row, legacy_column, sheet.cell(row, category_column).value)
-                    header_row_range = f"A{header_row}:I{sheet.max_row}"
-                    table_name = f"Legacy_Audit_{sheet.title}"[:200]
+                    last_column = get_column_letter(max(legacy_column, transaction_id_column))
+                    header_row_range = f"A{header_row}:{last_column}{sheet.max_row}"
+                    table_name = f"Legacy_Audit_{re.sub(r'[^A-Za-z0-9_]', '_', sheet.title)}"[:200]
                     if table_name not in sheet.tables:
                         table = Table(displayName=table_name, ref=header_row_range)
                         table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
@@ -600,9 +613,7 @@ def build_migration_candidate(
             if sheet_name in workbook.sheetnames:
                 sheet = workbook[sheet_name]
                 if sheet.max_row:
-                    for row in sheet.iter_rows(min_row=1, max_row=sheet.max_row):
-                        for cell in row:
-                            cell.value = None
+                    sheet.delete_rows(1, sheet.max_row)
             else:
                 sheet = workbook.create_sheet(sheet_name)
             for column, header in enumerate(headers, start=1):
@@ -619,16 +630,13 @@ def build_migration_candidate(
         for row, merchant in enumerate(merchants, start=2):
             merchant_sheet.append([merchant.merchant_id, merchant.display_name, merchant.active])
 
-        approved_alias_ids = {
-            decision.merchant_alias_id
-            for decision in decisions
-            if decision.owner_approved and decision.merchant_alias_id
-        }
         alias_sheet = replace_or_create("Merchant Aliases", ("Alias ID", "Merchant ID", "Normalized Pattern", "Match Type", "Active"))
         for alias in aliases:
-            alias_sheet.append([alias.alias_id, alias.merchant_id, alias.normalized_pattern, alias.match_type, alias.active and alias.alias_id in approved_alias_ids])
+            alias_sheet.append([alias.alias_id, alias.merchant_id, alias.normalized_pattern, alias.match_type, alias.active])
 
         label_sheet = replace_or_create("Transaction Labels", ("Transaction ID", "Dimension", "Label ID", "Assignment Method", "Review Status"))
+        for label in source_snapshot.transaction_labels:
+            label_sheet.append([label.transaction_id, label.dimension, label.label_id, label.assignment_method, label.review_status])
         for decision in decisions:
             review_status = "owner-approved" if decision.owner_approved else "pending"
             if decision.purpose_leaf_id:
@@ -664,10 +672,7 @@ def build_migration_candidate(
         candidate_row_count = len(candidate_snapshot.transactions)
         candidate_income = sum(float(row.income or 0.0) for row in candidate_snapshot.transactions)
         candidate_expense = sum(float(row.expenses or 0.0) for row in candidate_snapshot.transactions)
-        issues = [
-            issue for issue in candidate_snapshot.issues
-            if issue.code not in {"category_not_in_validation"}
-        ]
+        issues = list(candidate_snapshot.issues)
 
         for transaction in candidate_snapshot.transactions:
             expected_id = ids_by_row.get((transaction.source_sheet, transaction.source_row))
