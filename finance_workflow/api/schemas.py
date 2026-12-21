@@ -101,12 +101,12 @@ class Suggestion(ApiModel):
 
 class AssignmentDecision(ApiModel):
     transaction_id: constr(min_length=1, max_length=128)
-    purpose_leaf_id: Optional[constr(max_length=128)]
-    flow_id: Optional[constr(max_length=128)]
+    purpose_leaf_id: Optional[constr(max_length=128)] = Field(...)
+    flow_id: Optional[constr(max_length=128)] = Field(...)
     tag_ids: List[constr(max_length=128)]
-    merchant_id: Optional[constr(max_length=128)]
+    merchant_id: Optional[constr(max_length=128)] = Field(...)
     owner_approved: StrictBool
-    duplicate_decision: Optional[Literal["import", "skip"]]
+    duplicate_decision: Optional[Literal["import", "skip"]] = Field(...)
 
 
 class ImportRow(ApiModel):

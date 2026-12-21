@@ -64,3 +64,12 @@ def test_invalid_query_does_not_echo_private_search_text(tmp_path: Path) -> None
     assert response.status_code == 422
     assert response.json() == {"code": "invalid_request", "message": "Request parameters are invalid."}
     assert private_text not in response.text
+
+def test_huge_page_number_is_rejected_not_500(tmp_path: Path) -> None:
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    client = TestClient(create_app(workbook, tmp_path / "cache.sqlite3"), base_url="http://127.0.0.1")
+    assert client.post("/api/v1/workbook/refresh", headers={"Origin": "http://127.0.0.1"}).status_code == 200
+
+    response = client.get("/api/v1/transactions", params={"page": 10**18})
+
+    assert response.status_code == 422

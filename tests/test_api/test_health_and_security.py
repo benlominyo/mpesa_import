@@ -59,3 +59,55 @@ def test_cli_rejects_non_loopback_host() -> None:
         assert str(exc) == "The API may bind only to a loopback address."
     else:
         raise AssertionError("non-loopback bind host was accepted")
+
+import json
+
+import pytest
+from pydantic import ValidationError
+
+from finance_workflow.api.schemas import AssignmentDecision
+
+
+@pytest.mark.parametrize("path", [
+    "/api/v1/health",
+    "/api/v1/workbook/status",
+    "/api/v1/transactions",
+    "/api/v1/taxonomy",
+])
+def test_reads_reject_foreign_host(tmp_path: Path, path: str) -> None:
+    workbook = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    client = TestClient(create_app(workbook, tmp_path / "cache.sqlite3"), base_url="http://evil.example:8765")
+
+    response = client.get(path)
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "host_not_allowed"
+
+
+def test_assignment_decision_requires_all_contract_fields() -> None:
+    with pytest.raises(ValidationError):
+        AssignmentDecision(transaction_id="t1", tag_ids=[], owner_approved=True)
+
+    explicit = AssignmentDecision(
+        transaction_id="t1", purpose_leaf_id=None, flow_id=None, tag_ids=[],
+        merchant_id=None, owner_approved=False, duplicate_decision=None,
+    )
+    assert explicit.purpose_leaf_id is None
+
+
+def _max_length(schema: dict) -> int | None:
+    if "maxLength" in schema:
+        return schema["maxLength"]
+    for branch in schema.get("anyOf", []):
+        found = _max_length(branch)
+        if found is not None:
+            return found
+    return None
+
+
+def test_openapi_matches_assignment_decision_bounds() -> None:
+    spec = json.loads(Path("finance_workflow/api/openapi.json").read_text(encoding="utf-8"))
+    props = spec["components"]["schemas"]["AssignmentDecision"]["properties"]
+
+    for name in ("purpose_leaf_id", "flow_id", "merchant_id"):
+        assert _max_length(props[name]) == 128
