@@ -680,7 +680,7 @@ git commit -m "fix(migration): keep notes, labels and alias state; safe table na
   - JSON nesting errors raise `ValueError`.
   - The candidate is published with `os.link(temp, candidate)` after `fsync`, so an existing file is never overwritten. On a platform without hard links, fall back to `os.replace` after re-checking `exists()`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_confirmed_must_be_true(tmp_path):
@@ -708,12 +708,12 @@ def test_category_dropdown_shows_error(tmp_path):
 
 Use the actual field name on `MigrationResult` for "written". Read `finance_workflow/models.py:128` before writing the test.
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_migration.py tests/test_classification_cli.py -q -p no:cacheprovider`
 Expected: 6 failures.
 
-- [ ] **Step 3: Implement the changes**
+- [x] **Step 3: Implement the changes**
 
 Make the changes listed in Interfaces. Then:
 - `_normalize_key` uses `re.sub(r"[\W_]+", "_", value.casefold())`.
@@ -721,12 +721,12 @@ Make the changes listed in Interfaces. Then:
 - Set `showErrorMessage = True`.
 - Fix the ID docstring: "IDs depend on the source file's exact bytes; any edit to the source invalidates decision files made from an earlier preview."
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: the Python test command.
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/migration.py mpesa_import.py tests/test_migration.py tests/test_classification_cli.py

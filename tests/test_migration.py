@@ -489,3 +489,90 @@ def test_replaced_registry_has_no_gaps(tmp_path: Path) -> None:
     sheet = load_workbook(candidate)["Merchants"]
     assert sheet.max_row == 2
     assert sheet["A2"].value == "merchant_test"
+
+
+def test_confirmed_must_be_true(tmp_path: Path) -> None:
+    source = create_migration_workbook(tmp_path / "legacy.xlsx")
+    candidate = tmp_path / "candidate.xlsx"
+
+    result = build_migration_candidate(
+        source, candidate, taxonomy=SYNTHETIC_TAXONOMY, merchants=SYNTHETIC_MERCHANTS,
+        aliases=SYNTHETIC_ALIASES, decisions=(), confirmed="no",
+    )
+
+    assert [issue.code for issue in result.issues] == ["confirmation_required"]
+    assert not candidate.exists()
+
+
+def test_missing_source_returns_issue(tmp_path: Path) -> None:
+    result = build_migration_candidate(
+        tmp_path / "missing.xlsx", tmp_path / "candidate.xlsx", taxonomy=SYNTHETIC_TAXONOMY,
+        merchants=SYNTHETIC_MERCHANTS, aliases=(), decisions=(), confirmed=True,
+    )
+
+    assert [issue.code for issue in result.issues] == ["missing_path"]
+
+
+def test_missing_candidate_folder_returns_issue(tmp_path: Path) -> None:
+    source = create_migration_workbook(tmp_path / "legacy.xlsx")
+
+    result = build_migration_candidate(
+        source, tmp_path / "no-such-folder" / "candidate.xlsx", taxonomy=SYNTHETIC_TAXONOMY,
+        merchants=SYNTHETIC_MERCHANTS, aliases=(), decisions=(), confirmed=True,
+    )
+
+    assert [issue.code for issue in result.issues] == ["missing_path"]
+
+
+def test_deep_json_is_value_error(tmp_path: Path) -> None:
+    from finance_workflow.migration import load_migration_taxonomy_json
+
+    deep = tmp_path / "deep.json"
+    deep.write_text("[" * 200_000 + "]" * 200_000, encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        load_migration_taxonomy_json(deep)
+
+
+def test_existing_candidate_is_never_overwritten(tmp_path: Path, monkeypatch) -> None:
+    from finance_workflow import migration
+
+    source = create_migration_workbook(tmp_path / "legacy.xlsx")
+    candidate = tmp_path / "candidate.xlsx"
+    real_read_snapshot = migration.read_snapshot
+
+    def racing_read_snapshot(path):
+        # Another writer creates the candidate after the early exists() check.
+        if str(path).endswith(".tmp.xlsx") and not candidate.exists():
+            candidate.write_bytes(b"owner file")
+        return real_read_snapshot(path)
+
+    monkeypatch.setattr(migration, "read_snapshot", racing_read_snapshot)
+
+    result = build_migration_candidate(
+        source, candidate, taxonomy=SYNTHETIC_TAXONOMY, merchants=SYNTHETIC_MERCHANTS,
+        aliases=(), decisions=(), confirmed=True,
+    )
+
+    assert "candidate_exists" in {issue.code for issue in result.issues}
+    assert candidate.read_bytes() == b"owner file"
+    assert not list(tmp_path.glob(".candidate-*.tmp.xlsx"))
+
+
+def test_non_latin_descriptions_get_distinct_keys() -> None:
+    from finance_workflow.migration import _normalize_key
+
+    assert _normalize_key("مطعم") != _normalize_key("متجر")
+
+
+def test_category_dropdown_shows_error_message(tmp_path: Path) -> None:
+    source = create_migration_workbook(tmp_path / "legacy.xlsx")
+    candidate = tmp_path / "candidate.xlsx"
+    build_migration_candidate(
+        source, candidate, taxonomy=SYNTHETIC_TAXONOMY, merchants=SYNTHETIC_MERCHANTS,
+        aliases=(), decisions=(), confirmed=True,
+    )
+
+    validations = load_workbook(candidate)["January"].data_validations.dataValidation
+    assert validations
+    assert all(validation.showErrorMessage for validation in validations)

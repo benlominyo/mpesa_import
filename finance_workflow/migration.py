@@ -42,13 +42,17 @@ _TRANSACTION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 
 
 def _normalize_key(description: str) -> str:
-    normalized = re.sub(r"[^a-z0-9]+", "_", description.casefold()).strip("_")
+    normalized = re.sub(r"[\W_]+", "_", description.casefold()).strip("_")
     digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:8]
     return f"{normalized or 'blank'}_{digest}"
 
 
 def stable_migration_transaction_id(source_fingerprint: str, source_sheet: str, source_row: int) -> str:
-    """Derive a transaction ID only from immutable source identity and coordinates."""
+    """Derive a transaction ID from the source file's exact bytes and its sheet/row coordinates.
+
+    Any edit to the source changes every generated ID, so decisions made against an
+    earlier preview fail closed instead of being applied to the wrong rows.
+    """
     if not isinstance(source_fingerprint, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", source_fingerprint):
         raise ValueError("Source fingerprint must be a SHA-256 hex digest")
     if not isinstance(source_sheet, str) or not source_sheet.strip():
@@ -184,7 +188,7 @@ def _json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 def _read_json_object(path: Path, kind: str) -> dict[str, object]:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=_json_object)
-    except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, RecursionError):
         raise ValueError(f"{kind} JSON is unreadable or malformed") from None
     if not isinstance(data, dict):
         raise ValueError(f"{kind} JSON must be an object")
@@ -441,11 +445,15 @@ def build_migration_candidate(
         return MigrationResult(str(candidate_path), "", "", 0, 0, 0.0, 0.0, (
             _issue("same_source_and_candidate", "Source and candidate paths must differ"),
         ))
+    if not source_path.is_file() or not candidate_path.parent.is_dir():
+        return MigrationResult(str(candidate_path), "", "", 0, 0, 0.0, 0.0, (
+            _issue("missing_path", "Source workbook or candidate folder is missing"),
+        ))
     if candidate_path.exists():
         return MigrationResult(str(candidate_path), "", "", 0, 0, 0.0, 0.0, (
             _issue("candidate_exists", "Candidate path already exists"),
         ))
-    if not confirmed:
+    if confirmed is not True:
         return MigrationResult(str(candidate_path), "", "", 0, 0, 0.0, 0.0, (
             _issue("confirmation_required", "Migration requires explicit confirmation"),
         ))
@@ -603,6 +611,7 @@ def build_migration_candidate(
                 else:
                     validation = DataValidation(type="list", formula1=formula, allow_blank=True)
                     validation.error = "Choose a category from the workbook list"
+                    validation.showErrorMessage = True
                     validation.errorTitle = "Invalid category"
                     validation.prompt = "Select a category"
                     validation.promptTitle = "Category"
@@ -701,7 +710,25 @@ def build_migration_candidate(
                 _issue("stale_source_fingerprint", "Source workbook changed during migration"),
             ))
 
-        os.replace(temporary_path, candidate_path)
+        # Publish without overwriting: a hard link fails if the candidate appeared since
+        # the exists() check above, so an owner's file is never replaced.
+        with open(temporary_path, "rb+") as handle:
+            os.fsync(handle.fileno())
+        try:
+            os.link(temporary_path, candidate_path)
+        except FileExistsError:
+            temporary_path.unlink(missing_ok=True)
+            return MigrationResult(str(candidate_path), source_fingerprint, "", preview.source_row_count, candidate_row_count, candidate_income, candidate_expense, (
+                _issue("candidate_exists", "Candidate path appeared during migration; nothing was written"),
+            ))
+        except OSError:
+            # Hard links are unavailable on this filesystem; re-check, then replace.
+            if candidate_path.exists():
+                temporary_path.unlink(missing_ok=True)
+                return MigrationResult(str(candidate_path), source_fingerprint, "", preview.source_row_count, candidate_row_count, candidate_income, candidate_expense, (
+                    _issue("candidate_exists", "Candidate path appeared during migration; nothing was written"),
+                ))
+            os.replace(temporary_path, candidate_path)
         candidate_fingerprint = workbook_fingerprint(candidate_path)
         return MigrationResult(
             str(candidate_path), source_fingerprint, candidate_fingerprint,
