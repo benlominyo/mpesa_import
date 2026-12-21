@@ -123,7 +123,7 @@ use internal Python functions or attempt this workflow with a real workbook.
 The source remains unchanged by the current supported application; a public
 migration workflow needs a dedicated, verified entry point before use.
 
-For Excel refreshes, close Excel before a programmatic summary update, inspect the `Monthly Analysis` table, and confirm the preview before apply. The summary uses only validated owner-approved labels and records a Generated At / Taxonomy Version marker. Direct workbook edits require a fresh preview and should not be treated as refreshed until the marker is updated.
+The `Monthly Analysis` summary refresh is not yet exposed as a user command. The code builds it from validated owner-approved labels and records a Generated At / Taxonomy Version marker; it is tested only. Direct workbook edits require a fresh preview and should not be treated as refreshed until the marker is updated.
 
 ## Sample
 

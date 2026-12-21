@@ -17,7 +17,7 @@ from .taxonomy import (
 
 
 def _issue(code: str, message: str, label_id: str | None = None) -> ValidationIssue:
-    return ValidationIssue(code=code, message="Label validation failed.", label_id=label_id)
+    return ValidationIssue(code=code, message=message, label_id=label_id)
 
 
 def _normalized_description(description: str) -> str:
@@ -59,7 +59,7 @@ def validate_transaction_labels(
             if label.transaction_id in purpose_seen:
                 issues.append(_issue("duplicate_purpose", "Transaction has multiple Purpose assignments", label.label_id))
             purpose_seen.add(label.transaction_id)
-            if any(child.parent_id == label.label_id for child in nodes.values() if child.dimension == "purpose"):
+            if any(child.parent_id == label.label_id and child.active for child in nodes.values() if child.dimension == "purpose"):
                 issues.append(_issue("purpose_not_leaf", "Purpose assignment is not a leaf", label.label_id))
         elif label.dimension == "flow":
             if label.transaction_id in flow_seen:

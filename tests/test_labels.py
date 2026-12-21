@@ -171,3 +171,29 @@ def test_import_assignment_validation_fails_closed(assignment, expected_code: st
     issues = _validate_import_assignment(assignment, SYNTHETIC_NODES, SYNTHETIC_MERCHANTS)
 
     assert expected_code in {issue.code for issue in issues}
+
+
+from finance_workflow.labels import validate_import_assignment, validate_transaction_labels as _validate_labels
+from finance_workflow.models import LedgerTransaction, WorkbookSnapshot as _Snapshot
+from finance_workflow.taxonomy import ClassificationAssignment, TaxonomyNode as _Node
+
+
+def test_inactive_child_does_not_make_parent_non_leaf() -> None:
+    nodes = (_Node("food", "purpose", "Food", None, True), _Node("old", "purpose", "Old", "food", False))
+    assignment = ClassificationAssignment("tx-1", None, "food", (), None, "manual", 1.0, "owner", "owner-approved")
+    transaction = LedgerTransaction(
+        month="January", date=None, description="Synthetic", category=None, income=None, expenses=1.0,
+        balance=None, source_sheet="January", source_row=5, period="2026-01", transaction_id="tx-1",
+    )
+    snapshot = _Snapshot(path="synthetic", fingerprint_sha256="f", transactions=(transaction,), taxonomy_nodes=nodes)
+
+    assert validate_import_assignment(assignment, nodes, ()) == ()
+    assert _validate_labels(snapshot, (TransactionLabel("tx-1", "purpose", "food", "manual", "owner-approved"),)) == ()
+
+
+def test_label_issue_messages_are_specific() -> None:
+    snapshot = _Snapshot(path="synthetic", fingerprint_sha256="f")
+
+    issues = _validate_labels(snapshot, (TransactionLabel("tx-missing", "purpose", "missing", "manual", "owner-approved"),))
+
+    assert {"Unknown transaction ID", "Unknown taxonomy label"} <= {issue.message for issue in issues}

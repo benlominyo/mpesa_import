@@ -102,3 +102,30 @@ def test_summary_version_marks_stale_after_taxonomy_change(tmp_path: Path) -> No
 
     result_preview = preview_summary_refresh(workbook)
     assert result_preview.taxonomy_fingerprint != preview.taxonomy_fingerprint
+
+
+def test_excel_coverage_is_zero_when_only_unknown_refunds(tmp_path: Path) -> None:
+    from tests.fixtures.workbooks import create_period_alias_workbook
+
+    workbook = create_period_alias_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    book = load_workbook(workbook)
+    book["2026-02"]["F2"] = -20.0
+    book.save(workbook)
+
+    preview = preview_summary_refresh(workbook)
+    rows = {row["Period"]: row for row in preview.table_proposals[0].rows}
+
+    assert rows["2026-02"]["Purpose Coverage"] == 0.0
+
+
+def test_unknown_label_is_reported_once(tmp_path: Path) -> None:
+    from tests.fixtures.workbooks import create_period_alias_workbook
+
+    workbook = create_period_alias_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    book = load_workbook(workbook)
+    book["Transaction Labels"].append(["tx-missing", "purpose", "purpose_test", "manual", "owner-approved"])
+    book.save(workbook)
+
+    preview = preview_summary_refresh(workbook)
+
+    assert [issue.code for issue in preview.issues].count("unknown_transaction") == 1

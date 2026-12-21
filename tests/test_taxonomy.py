@@ -99,3 +99,11 @@ def test_taxonomy_validation_uses_shared_issue_contract() -> None:
 
     assert isinstance(issue, SharedValidationIssue)
     assert issue.label_id == "child"
+
+
+def test_purpose_leaf_ignores_inactive_children() -> None:
+    nodes = (
+        TaxonomyNode("food", "purpose", "Food", None, True),
+        TaxonomyNode("old", "purpose", "Old", "food", False),
+    )
+    assert validate_purpose_assignment(nodes, "food") == ()

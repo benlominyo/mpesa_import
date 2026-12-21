@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Mapping
 
+from .labels import validate_transaction_labels
 from .models import (
     ChangePreview,
     ValidationIssue,
@@ -16,44 +17,16 @@ from .workbook import read_snapshot, workbook_fingerprint
 
 
 def _issue(code: str, message: str, sheet: str = "Transaction Labels", severity: str = "error") -> ValidationIssue:
-    return ValidationIssue(code=code, message="Excel classification validation failed.", severity=severity, sheet=sheet)
+    return ValidationIssue(code=code, message=message, severity=severity, sheet=sheet)
 
 
 def validate_excel_classification(snapshot: WorkbookSnapshot) -> tuple[ValidationIssue, ...]:
     """Fail closed for invalid Excel links; pending values never enter training."""
-    issues: list[ValidationIssue] = []
-    transaction_ids = {row.transaction_id for row in snapshot.transactions if row.transaction_id}
-    nodes = {node.label_id: node for node in snapshot.taxonomy_nodes}
-    purpose_seen: set[str] = set()
-    flow_seen: set[str] = set()
-
+    # Label rules live in labels.py only, so Excel and the snapshot agree.
+    issues: list[ValidationIssue] = list(validate_transaction_labels(snapshot, snapshot.transaction_labels))
     for label in snapshot.transaction_labels:
-        if label.review_status not in ("pending", "owner-approved"):
-            issues.append(_issue("invalid_review_status", "Invalid Review Status", "Transaction Labels"))
-        elif label.review_status == "pending":
+        if label.review_status == "pending":
             issues.append(_issue("pending_label", "Pending label is excluded from training", "Transaction Labels", "warning"))
-
-        if label.transaction_id not in transaction_ids:
-            issues.append(_issue("unknown_transaction", "Unknown transaction ID", "Transaction Labels"))
-        node = nodes.get(label.label_id)
-        if node is None:
-            issues.append(_issue("unknown_label", "Unknown taxonomy ID", "Transaction Labels"))
-            continue
-        if not node.active:
-            issues.append(_issue("inactive_label", "Inactive taxonomy ID", "Transaction Labels"))
-        if node.dimension != label.dimension:
-            issues.append(_issue("wrong_dimension", "Label ID dimension mismatch", "Transaction Labels"))
-
-        if label.dimension == "purpose":
-            if label.transaction_id in purpose_seen:
-                issues.append(_issue("duplicate_purpose", "Multiple Purpose links", "Transaction Labels"))
-            purpose_seen.add(label.transaction_id)
-            if any(child.parent_id == label.label_id for child in nodes.values() if child.dimension == "purpose"):
-                issues.append(_issue("purpose_not_leaf", "Purpose link is not a leaf", "Transaction Labels"))
-        elif label.dimension == "flow":
-            if label.transaction_id in flow_seen:
-                issues.append(_issue("duplicate_flow", "Multiple Flow links", "Transaction Labels"))
-            flow_seen.add(label.transaction_id)
 
     merchant_ids = {merchant.merchant_id for merchant in snapshot.merchants if merchant.active}
     for alias in snapshot.merchant_aliases:
@@ -67,11 +40,22 @@ def validate_excel_classification(snapshot: WorkbookSnapshot) -> tuple[Validatio
     return tuple(issues)
 
 
+def _purpose_coverage(totals: Mapping[str, float | int]) -> float:
+    expenses = float(totals["expenses"])
+    unknown = float(totals["unknown_purpose_expense"])
+    if expenses > 0:
+        return 1.0 - unknown / expenses
+    # No net spending: coverage is complete only when nothing is unassigned.
+    return 1.0 if unknown == 0 else 0.0
+
+
 def preview_summary_refresh(workbook_path) -> ChangePreview:
     """Build an aggregate-only Monthly Analysis update without workbook writes."""
     snapshot = read_snapshot(workbook_path)
     issues = list(snapshot.issues)
-    issues.extend(validate_excel_classification(snapshot))
+    for issue in validate_excel_classification(snapshot):
+        if issue not in issues:  # label issues come from the snapshot too; report each once
+            issues.append(issue)
 
     approved_labels = {
         (label.transaction_id, label.dimension): label.label_id
@@ -102,10 +86,7 @@ def preview_summary_refresh(workbook_path) -> ChangePreview:
             "Expenses": float(totals["expenses"]),
             "Net": float(totals["income"]) - float(totals["expenses"]),
             "Unknown Purpose Expense": float(totals["unknown_purpose_expense"]),
-            "Purpose Coverage": (
-                1.0 - (float(totals["unknown_purpose_expense"]) / float(totals["expenses"])
-                       if float(totals["expenses"]) > 0 else 0.0)
-            ),
+            "Purpose Coverage": _purpose_coverage(totals),
             "Notes": "Approved labels only",
             "Generated At": datetime.now().isoformat(timespec="seconds"),
             "Taxonomy Version": taxonomy_fingerprint(snapshot.taxonomy_nodes, snapshot.merchant_aliases),
