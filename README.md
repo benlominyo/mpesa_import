@@ -209,18 +209,21 @@ The optional `/money_pulse` skill directly dispatches to a local stdio MCP
 server and bypasses the model. It reads only the repository's
 `data/workbooks/finance.xlsx` and returns completed-month totals, category
 expense aggregates, and issue counts; it does not return transaction details.
-Install its optional dependency from the repository root:
+Install its optional dependency in a separate environment from the repository
+root, because `mcp` requires Pydantic 2 and cannot share the API's Pydantic v1
+environment:
 
 ```sh
-python -m pip install -r requirements-openclaw.txt
+python3 -m venv .venv-mcp
+.venv-mcp/bin/python -m pip install -r requirements-openclaw.txt
 ```
 
 Register the server separately on each machine, from the repository root. On
-macOS, use the repository venv's Python and absolute paths:
+macOS, use that MCP venv's Python and absolute paths:
 
 ```sh
 openclaw mcp add finance \
-  --command "$(pwd)/.venv/bin/python" \
+  --command "$(pwd)/.venv-mcp/bin/python" \
   --arg "$(pwd)/openclaw/finance_mcp_server.py" \
   --cwd "$(pwd)" \
   --include money_pulse
@@ -241,7 +244,7 @@ On Windows PowerShell:
 ```powershell
 $repo = (Resolve-Path .).Path
 openclaw mcp add finance `
-  --command "$repo\.venv\Scripts\python.exe" `
+  --command "$repo\.venv-mcp\Scripts\python.exe" `
   --arg "$repo\openclaw\finance_mcp_server.py" `
   --cwd $repo `
   --include money_pulse
@@ -269,9 +272,13 @@ virtual environments, machine-specific configuration, previews, and generated
 packaging files are excluded from Git. Runtime audit records contain metadata
 only, never transaction descriptions or amounts.
 
-The `.github/workflows/tests.yml` workflow runs the Python and R test suites on
-macOS and Windows. It installs the Python requirements used by both suites and
-the OpenClaw MCP tests, then runs only the synthetic fixtures. A pre-test guard
+The `.github/workflows/tests.yml` workflow runs on macOS and Windows in two
+isolated jobs. The `tests` job installs `requirements.txt` (the API environment,
+pinned to Pydantic v1) and runs the Python suite except the MCP tests, then the
+R suite. The `mcp-tests` job installs `requirements-openclaw.txt` (Pydantic 2
+with `mcp`) in its own environment and runs `tests/test_finance_mcp.py`, failing
+if `mcp` is missing rather than skipping. Both jobs run only the synthetic
+fixtures. A pre-test guard
 rejects tracked files in the local statement, workbook, log, and preview
 directories; the workflow has read-only repository permissions and uploads no
 artifacts. It does not use the canonical `finance.xlsx` or real statements.

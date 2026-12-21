@@ -1,0 +1,9 @@
+# Local API environment. Pydantic v1 is pinned to match the reviewed Task 3 contract.
+# mcp needs Pydantic 2, so it lives in requirements-openclaw.txt and runs in its own environment.
+-r requirements-base.txt
+fastapi>=0.110,<0.116
+pydantic>=1.10,<2
+uvicorn>=0.27,<1
+python-multipart>=0.0.9
+# Required by fastapi.testclient in tests/test_api.
+httpx>=0.24,<1

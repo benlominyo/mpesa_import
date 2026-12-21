@@ -6,6 +6,7 @@ from datetime import date, timedelta
 import asyncio
 import json
 from pathlib import Path
+import os
 import shutil
 import sys
 
@@ -17,6 +18,14 @@ import pytest
 PRIVATE_DESCRIPTION = "MCP_TEST_PRIVATE_DESCRIPTION_4d83"
 PRIVATE_RECEIPT = "MCP_TEST_PRIVATE_RECEIPT_920154"
 PRIVATE_BAD_AMOUNT = "MCP_TEST_PRIVATE_BAD_AMOUNT_a62c"
+
+
+def _require_mcp() -> None:
+    """Skip locally when mcp is absent; the MCP CI job sets FINANCE_REQUIRE_MCP=1 so absence fails."""
+    if os.environ.get("FINANCE_REQUIRE_MCP") == "1":
+        import mcp  # noqa: F401 - a missing package must fail the MCP job, not skip it
+        return
+    pytest.importorskip("mcp", reason="install requirements-openclaw.txt for MCP tests")
 
 
 def _last_completed_month(today: date) -> tuple[str, date, str]:
@@ -51,7 +60,7 @@ def _write_synthetic_workbook(repo_root: Path) -> tuple[str, str]:
 
 
 def _synthetic_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
-    pytest.importorskip("mcp", reason="install requirements-openclaw.txt for MCP tests")
+    _require_mcp()
     from openclaw import finance_mcp_server
 
     repo_root = tmp_path / "finance repo"
@@ -113,7 +122,7 @@ def test_skill_uses_direct_dispatch() -> None:
 
 
 def test_mcp_stdio_server_runs_against_synthetic_repository(tmp_path: Path) -> None:
-    pytest.importorskip("mcp", reason="install requirements-openclaw.txt for MCP tests")
+    _require_mcp()
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 

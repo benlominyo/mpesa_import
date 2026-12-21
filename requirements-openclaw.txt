@@ -1,1 +1,3 @@
+# OpenClaw MCP environment: shared domain/test deps plus mcp (Pydantic 2). Do not mix with requirements-api.txt.
+-r requirements-base.txt
 mcp>=1.0,<2
