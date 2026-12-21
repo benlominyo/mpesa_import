@@ -86,3 +86,68 @@ def test_inspect_schema_supports_date_alias_and_period_sheets(tmp_path: Path) ->
     assert len(schema.taxonomy_nodes) == 1
     assert len(schema.merchant_aliases) == 1
     assert not schema.issues
+
+
+import math
+import time
+
+from openpyxl import Workbook, load_workbook
+
+from finance_workflow import workbook as workbook_module
+from finance_workflow.workbook import read_snapshot
+
+
+@pytest.mark.parametrize("text", ["nan", "inf", "-Infinity"])
+def test_non_finite_amount_text_is_malformed(tmp_path: Path, text: str) -> None:
+    wb = create_supported_workbook(tmp_path / "finance.xlsx")
+    book = load_workbook(wb)
+    book["January"]["F5"] = text
+    book.save(wb)
+
+    snap = read_snapshot(wb)
+
+    assert "malformed_amount" in {issue.code for issue in snap.issues}
+    assert all(t.expenses is None or math.isfinite(t.expenses) for t in snap.transactions)
+
+
+def test_snapshot_of_3000_rows_reads_quickly(tmp_path: Path) -> None:
+    wb = create_supported_workbook(tmp_path / "big.xlsx")
+    book = load_workbook(wb)
+    sheet = book["January"]
+    for index in range(3000):
+        sheet.append(["January", "2026-01-05", f"Synthetic {index}", "Food", None, 1.0, None, f"tx-bulk-{index}"])
+    book.save(wb)
+
+    started = time.perf_counter()
+    snap = read_snapshot(wb)
+
+    assert len(snap.transactions) >= 3000
+    assert time.perf_counter() - started < 3.0
+
+
+def test_workbook_is_closed_when_row_parsing_raises(tmp_path: Path, monkeypatch) -> None:
+    wb = create_supported_workbook(tmp_path / "finance.xlsx")
+    opened: list[int] = []
+    closed: list[int] = []
+    real_load = workbook_module.load_workbook
+    real_close = Workbook.close
+
+    def recording_load(path, **kwargs):
+        book = real_load(path, **kwargs)
+        opened.append(id(book))
+        return book
+
+    def spy_close(self):
+        closed.append(id(self))
+        return real_close(self)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("synthetic parse failure")
+
+    monkeypatch.setattr(workbook_module, "load_workbook", recording_load)
+    monkeypatch.setattr(Workbook, "close", spy_close)
+    monkeypatch.setattr(workbook_module, "period_for_transaction", boom)
+
+    with pytest.raises(RuntimeError, match="synthetic parse failure"):
+        read_snapshot(wb)
+    assert opened and opened[-1] in closed

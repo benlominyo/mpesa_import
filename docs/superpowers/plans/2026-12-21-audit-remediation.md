@@ -44,11 +44,12 @@
 - [x] **Step 1: Ask the owner to commit or stash the three pre-existing doc edits**
 
 These three files have uncommitted owner edits. Tasks 11 and 15 touch `docs/quickstart.md`.
+
 - `docs/quickstart.md`
 - `docs/superpowers/plans/2026-12-20-hierarchical-ledger-categorization-remediation.md`
 - `docs/superpowers/plans/2026-12-20-local-typescript-sqlite-review-app.md`
 
-Run `git status --short`. Expected: no ` M` lines before you continue.
+Run `git status --short`. Expected: no `M` lines before you continue.
 
 - [x] **Step 2: Branch and record the baseline**
 
@@ -60,12 +61,14 @@ Expected: 188 / 4 / 134 passed.
 ### Task 1: API — Host check on every request, strict decision contract (#1, API contract)
 
 **Files:**
+
 - Modify: `finance_workflow/api/app.py` (middleware `enforce_local_mutations`, ~L158-181; `transactions` query bound, L198)
 - Modify: `finance_workflow/api/schemas.py:102-109` (`AssignmentDecision`)
 - Modify: `finance_workflow/api/openapi.json` (AssignmentDecision `maxLength` at ~L342-345; 422 on `getImportPreview`; 400 on `createImportPreview`; `page` maximum)
 - Test: `tests/test_api/test_health_and_security.py`, `tests/test_api/test_transactions_and_taxonomy.py`
 
 **Interfaces:**
+
 - Produces: every `/api/` request with a non-loopback Host returns `403 {"code": "host_not_allowed"}`. `page` query bound `le=10000`.
 
 - [x] **Step 1: Write the failing tests**
@@ -130,13 +133,15 @@ git commit -m "fix(api): check Host on reads, require decision fields, bound pag
 ### Task 2: Workbook reader — finite amounts, one header lookup per sheet (#2, #5, Smaller/Writes)
 
 **Files:**
+
 - Modify: `finance_workflow/workbook.py` (`read_snapshot`: `amount()` ~L83-103; `tx_column` L128; `load_workbook` / `close` L51 and L165)
 - Test: `tests/test_workbook_schema.py`
 
 **Interfaces:**
+
 - Produces: `read_snapshot` never returns a non-finite amount. A non-finite cell yields `malformed_amount` and `None`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 @pytest.mark.parametrize("text", ["nan", "inf", "-Infinity"])
@@ -159,22 +164,22 @@ def test_workbook_is_closed_when_row_parsing_raises(tmp_path, monkeypatch):
     assert closed == [True]
 ```
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_workbook_schema.py -q -p no:cacheprovider`
 Expected: no `malformed_amount` for `nan`. The read takes more than 3 s. `close` is not called.
 
-- [ ] **Step 3: Implement the changes**
+- [x] **Step 3: Implement the changes**
 - In `amount()`, after the float conversion, treat a value that is not `math.isfinite` like a `ValueError`, so it gets the existing issue and returns `None`.
 - Compute `tx_column` once per sheet, before the `source_row` loop.
 - Wrap the sheet loop in `try:` / `finally: workbook.close()`.
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: the Python test command (full suite).
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/workbook.py tests/test_workbook_schema.py
@@ -186,10 +191,12 @@ git commit -m "fix(workbook): reject non-finite amounts, hoist header lookup, al
 ### Task 3: Apply path — correct append row, honest result, unique backups, empty edits (#3, #4, #7, Smaller/Writes, Smaller/Code)
 
 **Files:**
+
 - Modify: `finance_workflow/operations.py` (`preview_edits` L55-62; `apply_preview` backup name L642-643, header search L662-675, duplicate Balance formula L691-694, log write L785-797)
 - Test: `tests/test_workbook_operations.py`
 
 **Interfaces:**
+
 - Consumes: `inspect_schema(path).header_rows: dict[str, int]` (from `finance_workflow/schema.py`).
 - Produces:
   - `apply_preview` returns `ApplyResult(True, ..., issues=(ValidationIssue("audit_log_failed", ..., severity="warning"),))` when only the log write fails.
