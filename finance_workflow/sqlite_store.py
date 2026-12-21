@@ -14,8 +14,8 @@ from typing import Any, Literal
 from .models import LedgerTransaction, WorkbookSnapshot
 from .taxonomy import TaxonomyNode
 
-DEFAULT_SQLITE_PATH = Path("local-data") / "finance.sqlite3"
-SCHEMA_VERSION = 2
+DEFAULT_SQLITE_PATH = Path(__file__).resolve().parents[1] / "local-data" / "finance.sqlite3"
+SCHEMA_VERSION = 3
 
 CacheStatus = Literal["current", "stale", "missing"]
 
@@ -96,15 +96,57 @@ def _connect(db_path: Path | str) -> sqlite3.Connection:
         try:
             os.chmod(path.parent, 0o700)
         except OSError:
-            pass
+            if os.name != "nt":
+                raise
     conn = sqlite3.connect(str(path))
     try:
         os.chmod(path, 0o600)
     except OSError:
-        pass
+        if os.name != "nt":
+            conn.close()
+            raise
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
+
+
+_MERCHANT_ALIASES_DDL = """
+    CREATE TABLE IF NOT EXISTS merchant_aliases (
+        alias_id TEXT PRIMARY KEY,
+        merchant_id TEXT NOT NULL REFERENCES merchants(merchant_id) ON DELETE CASCADE,
+        normalized_pattern TEXT NOT NULL,
+        match_type TEXT NOT NULL CHECK (match_type IN ('exact', 'prefix')),
+        active INTEGER NOT NULL CHECK (active IN (0, 1))
+    )
+"""
+
+
+def _record_version(conn: sqlite3.Connection, version: int) -> None:
+    conn.execute(
+        "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+        (version, datetime.now(timezone.utc).isoformat()),
+    )
+
+
+def _migrate_v2_to_v3(conn: sqlite3.Connection) -> None:
+    """Allow prefix aliases: rebuild merchant_aliases and drop cached workbook state."""
+    has_aliases = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'merchant_aliases'"
+    ).fetchone() is not None
+    if has_aliases:
+        conn.execute("ALTER TABLE merchant_aliases RENAME TO merchant_aliases_v2")
+        conn.execute(_MERCHANT_ALIASES_DDL)
+        conn.execute(
+            """
+            INSERT INTO merchant_aliases (alias_id, merchant_id, normalized_pattern, match_type, active)
+            SELECT alias_id, merchant_id, normalized_pattern, match_type, active
+            FROM merchant_aliases_v2
+            """
+        )
+        conn.execute("DROP TABLE merchant_aliases_v2")
+    else:
+        conn.execute(_MERCHANT_ALIASES_DDL)
+    conn.execute("DROP TABLE IF EXISTS workbook_state")
 
 
 def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
@@ -190,18 +232,18 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
         current_version = int(row["max_version"]) if row and row["max_version"] is not None else 0
         if current_version >= SCHEMA_VERSION:
             return
-        if current_version == 1:
+        if current_version in (1, 2):
             # SQLite DDL is transactional, but only after an explicit BEGIN.
             # Disable FK enforcement before the transaction because the table
             # rebuild temporarily drops and recreates referenced tables.
             conn.execute("PRAGMA foreign_keys = OFF")
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                _migrate_v1_to_v2(conn)
-                conn.execute(
-                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-                    (SCHEMA_VERSION, datetime.now(timezone.utc).isoformat()),
-                )
+                if current_version == 1:
+                    _migrate_v1_to_v2(conn)
+                    _record_version(conn, 2)
+                _migrate_v2_to_v3(conn)
+                _record_version(conn, SCHEMA_VERSION)
                 conn.commit()
             except BaseException:
                 if conn.in_transaction:
@@ -209,7 +251,6 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
                 raise
             finally:
                 conn.execute("PRAGMA foreign_keys = ON")
-            return
 
         conn.execute(
             """
@@ -258,17 +299,7 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
             )
             """
         )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS merchant_aliases (
-                alias_id TEXT PRIMARY KEY,
-                merchant_id TEXT NOT NULL REFERENCES merchants(merchant_id) ON DELETE CASCADE,
-                normalized_pattern TEXT NOT NULL,
-                match_type TEXT NOT NULL CHECK (match_type IN ('exact', 'contains', 'regex')),
-                active INTEGER NOT NULL CHECK (active IN (0, 1))
-            )
-            """
-        )
+        conn.execute(_MERCHANT_ALIASES_DDL)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS transaction_labels (
@@ -296,7 +327,7 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
             "CREATE INDEX IF NOT EXISTS idx_merchant_aliases_pattern ON merchant_aliases(normalized_pattern, active)"
         )
         conn.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
             (SCHEMA_VERSION, datetime.now(timezone.utc).isoformat()),
         )
         conn.commit()
@@ -307,17 +338,27 @@ def cache_status(
     fingerprint: str | None,
     taxonomy_fingerprint: str | None,
 ) -> CacheStatus:
-    """Return whether the SQLite index is missing, current, or stale."""
+    """Return whether the SQLite index is missing, current, or stale.
+
+    Opens the index read-only and never changes its permissions. An index that
+    exists but cannot be read (locked, corrupt, or from an older schema) is stale.
+    """
     path = Path(db_path)
     if not path.exists():
         return "missing"
     try:
-        with _connect(path) as conn:
-            row = conn.execute(
-                "SELECT fingerprint, taxonomy_fingerprint FROM workbook_state WHERE id = 1"
-            ).fetchone()
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=1.0)
     except sqlite3.DatabaseError:
-        return "missing"
+        return "stale"
+    try:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT fingerprint, taxonomy_fingerprint FROM workbook_state WHERE id = 1"
+        ).fetchone()
+    except sqlite3.DatabaseError:
+        return "stale"
+    finally:
+        conn.close()
     if row is None:
         return "missing"
     if row["fingerprint"] == fingerprint and row["taxonomy_fingerprint"] == taxonomy_fingerprint:
@@ -504,7 +545,18 @@ def query_transactions(
         escaped = filters.q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         params.append(f"%{escaped}%")
 
-    if filters.review_status:
+    if filters.review_status == "pending":
+        where_clauses.append(
+            """
+            NOT EXISTS (
+                SELECT 1 FROM transaction_labels tl
+                WHERE tl.transaction_id = t.transaction_id
+                  AND tl.dimension = 'purpose'
+                  AND tl.review_status = 'owner-approved'
+            )
+            """
+        )
+    elif filters.review_status:
         where_clauses.append(
             """
             EXISTS (
@@ -520,6 +572,7 @@ def query_transactions(
     where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
 
     with _connect(db_path) as conn:
+        conn.execute("BEGIN")  # one read snapshot for the count, items and labels
         total_row = conn.execute(
             f"SELECT COUNT(*) AS cnt FROM transactions t {where_sql}",
             params,

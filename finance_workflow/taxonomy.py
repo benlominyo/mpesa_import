@@ -177,7 +177,7 @@ def validate_purpose_assignment(nodes: Sequence[TaxonomyNode], label_id: str) ->
         return (ValidationIssue("inactive_purpose", "Purpose leaf is inactive.", label_id=label_id),)
     if node.dimension != "purpose":
         return (ValidationIssue("wrong_dimension", "Assigned ID is not a Purpose.", label_id=label_id),)
-    if any(child.parent_id == label_id for child in nodes if child.dimension == "purpose"):
+    if any(child.parent_id == label_id and child.active for child in nodes if child.dimension == "purpose"):
         return (ValidationIssue("purpose_not_leaf", "Purpose assignment requires an active leaf.", label_id=label_id),)
     return ()
 

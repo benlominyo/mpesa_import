@@ -7,6 +7,7 @@ import os
 import sqlite3
 import stat
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -170,7 +171,7 @@ def _synthetic_snapshot(
                 alias_id="a-1",
                 merchant_id="m-1",
                 normalized_pattern="synthetic grocer",
-                match_type="contains",
+                match_type="prefix",
                 active=True,
             ),
         ),
@@ -195,7 +196,7 @@ def test_initialize_database_creates_schema_and_migrations(tmp_path) -> None:
 
     with sqlite3.connect(db_path) as conn:
         versions = conn.execute("SELECT version FROM schema_migrations").fetchall()
-        assert versions == [(2,)]
+        assert versions == [(3,)]
 
         tables = {
             row[0]
@@ -267,12 +268,13 @@ def test_restrictive_permissions_on_posix(tmp_path) -> None:
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes are not available")
 def test_existing_default_data_directory_is_restricted_on_posix(tmp_path, monkeypatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    db_dir = tmp_path / "local-data"
+    db_path = tmp_path / "local-data" / "finance.sqlite3"
+    monkeypatch.setattr(sqlite_store, "DEFAULT_SQLITE_PATH", db_path)
+    db_dir = db_path.parent
     db_dir.mkdir()
     os.chmod(db_dir, 0o755)
 
-    initialize_database()
+    initialize_database(db_path)
 
     assert stat.S_IMODE(db_dir.stat().st_mode) == 0o700
 
@@ -475,7 +477,7 @@ def test_v1_to_v2_migration_upgrades_existing_db(tmp_path) -> None:
     with sqlite3.connect(db_path) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
         versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
-        assert versions == [1, 2]
+        assert versions == [1, 2, 3]
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
                 """
@@ -532,5 +534,123 @@ def test_v1_to_v2_migration_failure_rolls_back_and_can_retry(tmp_path, monkeypat
             "SELECT transaction_id, label_id, assignment_method, review_status "
             "FROM transaction_labels WHERE transaction_id = 'tx-existing'"
         ).fetchall()
-    assert versions == [1, 2]
+    assert versions == [1, 2, 3]
     assert labels == [("tx-existing", "purpose:food", "approved_rule", "owner-approved")]
+
+
+from finance_workflow.sqlite_store import (
+    DEFAULT_SQLITE_PATH,
+    TransactionFilters,
+    _connect,
+    cache_status as _cache_status,
+    initialize_database,
+    query_transactions,
+    refresh_from_snapshot as _refresh_from_snapshot,
+)
+from finance_workflow.taxonomy import taxonomy_fingerprint as _taxonomy_fingerprint
+from finance_workflow.workbook import read_snapshot as _read_snapshot
+from tests.fixtures.workbooks import create_period_alias_workbook, create_supported_workbook
+
+
+def _refreshed_index(tmp_path, workbook):
+    snap = _read_snapshot(workbook)
+    tfp = _taxonomy_fingerprint(snap.taxonomy_nodes, snap.merchant_aliases)
+    db = tmp_path / "index.sqlite3"
+    _refresh_from_snapshot(db, snap, tfp)
+    return db, snap, tfp
+
+
+def test_prefix_alias_refreshes(tmp_path: Path) -> None:
+    wb = create_period_alias_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    db, snap, tfp = _refreshed_index(tmp_path, wb)
+
+    assert _cache_status(db, snap.fingerprint_sha256, tfp) == "current"
+
+
+def test_v2_index_upgrades_and_forces_refresh(tmp_path: Path) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    before = wb.read_bytes()
+    db = tmp_path / "index.sqlite3"
+    conn = sqlite3.connect(str(db))
+    conn.executescript(
+        """
+        CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+        INSERT INTO schema_migrations VALUES (2, '2026-12-01T00:00:00+00:00');
+        CREATE TABLE workbook_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL,
+            taxonomy_fingerprint TEXT NOT NULL, refreshed_at TEXT NOT NULL);
+        INSERT INTO workbook_state VALUES (1, 'old-fp', 'old-tfp', '2026-12-01T00:00:00+00:00');
+        CREATE TABLE merchants (
+            merchant_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, active INTEGER NOT NULL);
+        INSERT INTO merchants VALUES ('m1', 'Synthetic Shop', 1);
+        CREATE TABLE merchant_aliases (
+            alias_id TEXT PRIMARY KEY,
+            merchant_id TEXT NOT NULL REFERENCES merchants(merchant_id) ON DELETE CASCADE,
+            normalized_pattern TEXT NOT NULL,
+            match_type TEXT NOT NULL CHECK (match_type IN ('exact', 'contains', 'regex')),
+            active INTEGER NOT NULL CHECK (active IN (0, 1)));
+        INSERT INTO merchant_aliases VALUES ('a1', 'm1', 'synthetic shop', 'exact', 1);
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    initialize_database(db)
+
+    snap = _read_snapshot(wb)
+    tfp = _taxonomy_fingerprint(snap.taxonomy_nodes, snap.merchant_aliases)
+    assert _cache_status(db, snap.fingerprint_sha256, tfp) != "current"
+    with _connect(db) as check:
+        assert check.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 3
+        assert check.execute("SELECT COUNT(*) FROM merchant_aliases WHERE alias_id = 'a1'").fetchone()[0] == 1
+        check.execute(
+            "INSERT INTO merchant_aliases VALUES ('a2', 'm1', 'shop', 'prefix', 1)"
+        )
+    assert wb.read_bytes() == before
+
+
+def test_pending_filter_excludes_owner_approved_purpose(tmp_path: Path) -> None:
+    wb = create_period_alias_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    db, _snap, _tfp = _refreshed_index(tmp_path, wb)
+
+    pending = query_transactions(db, TransactionFilters(page=1, page_size=100, period=None, review_status="pending", q=None))
+    approved = query_transactions(db, TransactionFilters(page=1, page_size=100, period=None, review_status="owner-approved", q=None))
+
+    assert {item["transaction_id"] for item in pending.items} == {"tx-2026-02"}
+    assert {item["transaction_id"] for item in approved.items} == {"tx-2026-01"}
+
+
+def test_default_path_is_repo_anchored() -> None:
+    repo_root = Path(sqlite_store.__file__).resolve().parents[1]
+    assert DEFAULT_SQLITE_PATH.is_absolute()
+    assert DEFAULT_SQLITE_PATH == repo_root / "local-data" / "finance.sqlite3"
+
+
+def test_cache_status_is_read_only_and_locked_index_is_stale(tmp_path: Path, monkeypatch) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    db, snap, tfp = _refreshed_index(tmp_path, wb)
+    chmod_calls: list[object] = []
+    monkeypatch.setattr(os, "chmod", lambda *args, **kwargs: chmod_calls.append(args))
+
+    assert _cache_status(db, snap.fingerprint_sha256, tfp) == "current"
+    assert chmod_calls == []
+
+    holder = sqlite3.connect(str(db), isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        assert _cache_status(db, snap.fingerprint_sha256, tfp) == "stale"
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+
+def test_chmod_failure_raises_on_posix(tmp_path: Path, monkeypatch) -> None:
+    if os.name == "nt":
+        pytest.skip("POSIX permission check")
+
+    def refuse(*args, **kwargs):
+        raise PermissionError("synthetic chmod refusal")
+
+    monkeypatch.setattr(os, "chmod", refuse)
+    with pytest.raises(OSError):
+        _connect(tmp_path / "new-dir" / "index.sqlite3")

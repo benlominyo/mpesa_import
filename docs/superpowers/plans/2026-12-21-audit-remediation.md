@@ -409,7 +409,7 @@ git commit -m "fix(import): require date plus description or amount for duplicat
   - `cache_status` opens read-only. It returns `"missing"` only when the file is absent, and `"stale"` for any other database error.
   - `review_status="pending"` means "no owner-approved Purpose label".
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_prefix_alias_refreshes(tmp_path):
@@ -437,12 +437,12 @@ def test_cache_status_does_not_chmod_and_reports_locked_db_as_stale(tmp_path):
     assert cache_status(db, fp, tfp) == "stale" and chmod_calls == []
 ```
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_sqlite_store.py -q -p no:cacheprovider`
 Expected: `CHECK constraint failed`, missing unlabelled rows, a relative path, and a chmod call.
 
-- [ ] **Step 3: Implement the changes**
+- [x] **Step 3: Implement the changes**
 - Set the CHECK to `('exact', 'prefix')`.
 - Add a v2→v3 migration in `initialize_database`: drop and recreate `merchant_aliases` with the new CHECK, and `DELETE FROM workbook_state`, in one transaction. Also add `DELETE FROM workbook_state` to `_migrate_v1_to_v2`, so labels dropped by its INNER JOIN force a refresh.
 - Change the pending filter to `NOT EXISTS (owner-approved purpose label)`.
@@ -450,12 +450,12 @@ Expected: `CHECK constraint failed`, missing unlabelled rows, a relative path, a
 - In `_connect`, re-raise chmod `OSError` when `os.name != "nt"`.
 - In `query_transactions`, run the count and item SELECTs inside one `BEGIN` … `COMMIT`.
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: the Python test command.
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/sqlite_store.py tests/test_sqlite_store.py
@@ -467,6 +467,7 @@ git commit -m "fix(sqlite): allow prefix aliases (schema v3), fix pending filter
 ### Task 7: Labels and Excel checks — one leaf rule, real messages, coverage (#12, #16, Excel bullets)
 
 **Files:**
+
 - Modify: `finance_workflow/labels.py` (`_issue` L19-20, leaf check L62)
 - Modify: `finance_workflow/taxonomy.py` (`validate_purpose_assignment` leaf check L180)
 - Modify: `finance_workflow/excel.py` (`_issue` L18-19, delete the copied label block L22-67 but keep alias checks, coverage L105-108, fingerprint L122)
@@ -474,9 +475,10 @@ git commit -m "fix(sqlite): allow prefix aliases (schema v3), fix pending filter
 - Test: `tests/test_labels.py`, `tests/test_taxonomy.py`, `tests/test_excel_classification.py`
 
 **Interfaces:**
+
 - Produces: one rule for "leaf": no **active** purpose child, used by `labels.validate_transaction_labels`, `labels.validate_import_assignment` and `taxonomy.validate_purpose_assignment`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_inactive_child_does_not_make_parent_non_leaf():
@@ -499,24 +501,24 @@ def test_unknown_label_reported_once(tmp_path):
     assert [i.code for i in preview.issues].count("unknown_transaction") == 1
 ```
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_labels.py tests/test_taxonomy.py tests/test_excel_classification.py -q -p no:cacheprovider`
 Expected: 4 failures.
 
-- [ ] **Step 3: Implement the changes**
+- [x] **Step 3: Implement the changes**
 - Add `and child.active` to the two leaf checks.
 - Pass `message=message` in both `_issue` helpers.
 - Coverage is `1.0` only when unknown is `0`.
 - Use `snapshot.fingerprint_sha256` at `excel.py:122`.
 - Delete the copied label checks in `excel.py`. `read_snapshot` already adds them.
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: the Python test command.
 Expected: all pass. Some existing tests may assert the old fixed text "Label validation failed."; update them to the specific message.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/labels.py finance_workflow/taxonomy.py finance_workflow/excel.py README.md tests/test_labels.py tests/test_taxonomy.py tests/test_excel_classification.py
