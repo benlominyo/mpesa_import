@@ -1,3 +1,4 @@
+import pytest
 import pandas as pd
 
 from finance_workflow.classification import (
@@ -246,3 +247,37 @@ def test_evaluation_reports_when_splits_have_insufficient_data() -> None:
     assert not report.chronological_holdout
     assert report.grouped_reason
     assert report.chronological_reason
+
+
+def test_gated_model_assignment_is_still_pending(monkeypatch) -> None:
+    import dataclasses
+
+    from finance_workflow import classification
+
+    model = fit_local_classifiers(synthetic_evaluation_dataset(), random_state=11)
+    assert model is not None
+    model = dataclasses.replace(
+        model,
+        calibration_error={
+            **model.calibration_error,
+            ("purpose", "purpose_food"): 0.0,
+            ("tag", "tag_essential"): 0.0,
+        },
+    )
+    monkeypatch.setattr(classification, "model_auto_assign_allowed", lambda *args, **kwargs: True)
+
+    suggestion = recommend_classification(
+        "synthetic food groceries supermarket produce meals purchase",
+        taxonomy=CLASSIFICATION_TAXONOMY,
+        aliases=(),
+        model=model,
+        policy=ClassifierPolicy(),
+    )
+
+    assert suggestion.review_status == "pending"
+    assert "owner approval" in suggestion.rationale.casefold()
+
+
+def test_random_state_must_be_an_integer() -> None:
+    with pytest.raises(ValueError):
+        fit_local_classifiers(synthetic_evaluation_dataset(), random_state=None)

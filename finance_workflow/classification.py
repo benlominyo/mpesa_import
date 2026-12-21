@@ -390,6 +390,8 @@ def _risk_and_calibration(
 
 def fit_local_classifiers(dataset: pd.DataFrame, *, random_state: int = 42) -> ModelBundle | None:
     """Fit local in-memory estimators from rows with an approved Purpose target."""
+    if isinstance(random_state, bool) or not isinstance(random_state, int):
+        raise ValueError("random_state must be an integer")
     frame = _purpose_rows(dataset)
     if frame.empty:
         return None
@@ -663,11 +665,12 @@ def recommend_classification(
         )
 
     if purpose_allowed and tags_allowed:
+        # Passing the policy gates never approves a suggestion; an owner must still approve it.
         return ClassificationAssignment(
             None, None, purpose_leaf_id, tuple(sorted(tag_suggestions)), None,
             "model", confidence,
-            "Model assignment passed owner-approved support, measured-risk, and calibration gates.",
-            "owner-approved",
+            "Model assignment passed owner-approved gates; owner approval is still required.",
+            "pending",
         )
 
     missing_evidence = []

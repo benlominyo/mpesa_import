@@ -6,6 +6,7 @@ from collections import Counter
 from datetime import date, datetime
 
 from .models import MoneyPulsePeriod, MoneyPulseReport, WorkbookSnapshot
+from .sqlite_store import to_minor_units
 
 
 def _as_date(value: date | datetime | str | None) -> date | None:
@@ -51,9 +52,9 @@ def build_money_pulse(
     for index in month_indexes:
         period = _period_name(index)
         aggregates[period] = {
-            "income": 0.0,
-            "expenses": 0.0,
-            "categories": {},
+            "income_minor": 0,
+            "expenses_minor": 0,
+            "categories_minor": {},
         }
 
     allowed_categories = set(snapshot.category_choices)
@@ -67,24 +68,28 @@ def build_money_pulse(
         if values is None:
             continue
 
-        income = transaction.income or 0.0
-        expenses = transaction.expenses or 0.0
-        values["income"] = float(values["income"]) + income
-        values["expenses"] = float(values["expenses"]) + expenses
+        # Sum exact integer cents; convert to currency only when building the report.
+        income_minor = to_minor_units(transaction.income) or 0
+        expenses_minor = to_minor_units(transaction.expenses) or 0
+        values["income_minor"] = int(values["income_minor"]) + income_minor
+        values["expenses_minor"] = int(values["expenses_minor"]) + expenses_minor
 
         if transaction.category in allowed_categories and transaction.expenses is not None:
-            categories = values["categories"]
+            categories = values["categories_minor"]
             assert isinstance(categories, dict)
             category = transaction.category
-            categories[category] = categories.get(category, 0.0) + expenses
+            categories[category] = categories.get(category, 0) + expenses_minor
 
     periods = tuple(
         MoneyPulsePeriod(
             period=period,
-            income_total=float(values["income"]),
-            expense_total=float(values["expenses"]),
-            net_total=float(values["income"]) - float(values["expenses"]),
-            expense_totals_by_category=dict(values["categories"]),
+            income_total=int(values["income_minor"]) / 100,
+            expense_total=int(values["expenses_minor"]) / 100,
+            net_total=(int(values["income_minor"]) - int(values["expenses_minor"])) / 100,
+            expense_totals_by_category={
+                category: amount_minor / 100
+                for category, amount_minor in dict(values["categories_minor"]).items()
+            },
         )
         for period, values in aggregates.items()
     )

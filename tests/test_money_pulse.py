@@ -105,3 +105,21 @@ def test_money_pulse_reports_empty_and_quality_issue_counts() -> None:
     assert all(month.income_total == month.expense_total == month.net_total == 0 for month in report.periods)
     assert all(month.expense_totals_by_category == {} for month in report.periods)
     assert report.issue_counts == {"malformed_date": 1, "malformed_amount": 2}
+
+
+def test_money_pulse_sums_are_exact_in_cents() -> None:
+    from datetime import date as _date
+    from finance_workflow.models import LedgerTransaction as _Tx, WorkbookSnapshot as _Snap
+    from finance_workflow.report import build_money_pulse as _pulse
+
+    transactions = tuple(
+        _Tx(month="January", date="2026-01-05", description=f"Synthetic {index}", category=None,
+            income=None, expenses=0.10, balance=None, source_sheet="January", source_row=index + 5,
+            period="2026-01", transaction_id=f"tx-cent-{index}")
+        for index in range(10)
+    )
+    snapshot = _Snap(path="synthetic", fingerprint_sha256="f", transactions=transactions)
+
+    report = _pulse(snapshot, as_of=_date(2026, 2, 1), completed_months=1)
+
+    assert report.periods[-1].expense_total == 1.0

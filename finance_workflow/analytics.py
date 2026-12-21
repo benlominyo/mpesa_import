@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 import re
 from collections.abc import Mapping
 
@@ -138,6 +139,8 @@ def build_food_share(
     if mapping_error:
         return _suppressed_food_report(period, mapping_error)
     assert mapping is not None
+    if not any(not period or transaction.period == period for transaction in snapshot.transactions):
+        return _suppressed_food_report(period, "No ledger rows for this period")
     semantic_by_flow = {flow_id: semantic for semantic, flow_id in mapping.items()}
     labels, invalid_labels = _approved_labels(snapshot)
 
@@ -155,6 +158,8 @@ def build_food_share(
         if period and transaction.period != period:
             continue
         income, expenses = _transaction_amounts(transaction)
+        if not math.isfinite(income) or not math.isfinite(expenses):
+            return _suppressed_food_report(period, "A ledger amount is not a finite number.")
         has_income = income != 0.0
         has_expenses = expenses != 0.0
         if not has_income and not has_expenses:
@@ -220,9 +225,12 @@ def build_food_share(
 
 
 def _period_transactions(snapshot: WorkbookSnapshot, period: str) -> tuple[LedgerTransaction, ...]:
+    """Expense rows for the period. Clusters describe spending only, never income."""
     return tuple(
         transaction for transaction in snapshot.transactions
-        if not period or transaction.period == period
+        if (not period or transaction.period == period)
+        and float(transaction.expenses or 0.0) > 0.0
+        and float(transaction.income or 0.0) == 0.0
     )
 
 
@@ -315,6 +323,8 @@ def discover_clusters(
 ) -> ClusterReport:
     if feature_mode not in _CLUSTER_FEATURE_MODES:
         raise ValueError("feature_mode must be 'text_merchant' or 'spending_pattern'")
+    if isinstance(random_state, bool) or not isinstance(random_state, int):
+        raise ValueError("random_state must be an integer")
     members = _period_transactions(snapshot, period)
     if n_clusters < 2:
         return _suppressed_cluster_report(snapshot, period, n_clusters, random_state, feature_mode,
@@ -344,7 +354,7 @@ def discover_clusters(
     descriptors = []
     for cluster_id in sorted(set(assignments.tolist())):
         cluster_members = [member for member, assigned in zip(members, assignments) if assigned == cluster_id]
-        values = [abs(float(member.expenses or member.income or 0.0)) for member in cluster_members]
+        values = [abs(float(member.expenses or 0.0)) for member in cluster_members]
         descriptors.append({
             "provisional_cluster_id": f"provisional-{int(cluster_id)}",
             "member_count": len(cluster_members),
