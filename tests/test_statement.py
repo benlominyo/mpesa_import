@@ -93,3 +93,56 @@ def test_password_and_malformed_statement_fail_closed(tmp_path: Path, monkeypatc
     assert malformed_result.accepted_transactions == ()
     assert malformed_result.issues
     assert any(issue.code in {"statement_header_missing", "malformed_pdf"} for issue in malformed_result.issues)
+
+
+from tests.fixtures.statements import write_ruled_statement_pdf
+
+
+class FakeMultiPagePDF:
+    def __init__(self, page_tables):
+        self.pages = [FakePage(tables) for tables in page_tables]
+
+    def close(self):
+        pass
+
+
+STATEMENT_HEADER = ["Receipt No.", "Completion Time", "Details", "Transaction Status", "Paid In", "Withdrawn", "Balance"]
+
+
+def test_failed_row_without_amounts_is_excluded_not_blocking(tmp_path: Path, monkeypatch) -> None:
+    pdf = write_synthetic_pdf(tmp_path / "statement.pdf")
+    table = [STATEMENT_HEADER,
+             ["S1", "2026-01-05 10:30:00", "Shop", "Completed", "", "125.50", "874.50"],
+             ["S2", "2026-01-06 11:00:00", "Failed Shop", "Failed", "", "", ""]]
+    monkeypatch.setattr(statement_module.pdfplumber, "open", lambda *args, **kwargs: FakePDF([table]))
+
+    result = parse_statement(pdf)
+
+    assert [t.receipt_number for t in result.accepted_transactions] == ["S1"]
+    assert result.excluded_status_counts == {"Failed": 1}
+    assert not [issue for issue in result.issues if issue.severity == "error"]
+
+
+def test_continuation_page_without_header_reuses_last_header(tmp_path: Path) -> None:
+    pdf = write_ruled_statement_pdf(tmp_path / "statement.pdf", [
+        [STATEMENT_HEADER, ["S1", "2026-01-05 10:30:00", "Shop", "Completed", "", "125.50", "874.50"]],
+        [["S3", "2026-01-07 09:00:00", "Page Two Shop", "Completed", "", "40.00", "834.50"]],
+    ])
+
+    result = parse_statement(pdf)
+
+    assert [t.receipt_number for t in result.accepted_transactions] == ["S1", "S3"]
+
+
+def test_unrecognized_table_is_warning_not_error(tmp_path: Path, monkeypatch) -> None:
+    pdf = write_synthetic_pdf(tmp_path / "statement.pdf")
+    summary = [["Statement summary", "Total"], ["Opening balance", "1000.00"]]
+    body = [STATEMENT_HEADER, ["S1", "2026-01-05 10:30:00", "Shop", "Completed", "", "125.50", "874.50"]]
+    monkeypatch.setattr(statement_module.pdfplumber, "open",
+                        lambda *args, **kwargs: FakeMultiPagePDF([[summary], [body]]))
+
+    result = parse_statement(pdf)
+
+    severities = {issue.code: issue.severity for issue in result.issues}
+    assert severities.get("unrecognized_table") == "warning"
+    assert len(result.accepted_transactions) == 1

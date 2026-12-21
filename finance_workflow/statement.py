@@ -103,6 +103,17 @@ def _find_header(table: Iterable[list[object | None]]) -> tuple[int, dict[str, i
     return None
 
 
+def _starts_with_timestamp(row: list[object | None], columns: dict[str, int]) -> bool:
+    column = columns.get("timestamp")
+    if column is None or column >= len(row):
+        return False
+    try:
+        _parse_datetime(row[column])
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return True
+
+
 def parse_statement(
     path: Path,
     password_provider: Callable[[], str] | None = None,
@@ -152,6 +163,7 @@ def parse_statement(
         issues: list[ValidationIssue] = []
         excluded: Counter[str] = Counter()
         found_header = False
+        last_columns: dict[str, int] | None = None
 
         for page in pdf.pages:
             tables = page.extract_tables()
@@ -159,10 +171,20 @@ def parse_statement(
                 if not table:
                     continue
                 header = _find_header(table)
-                if header is None:
+                if header is not None:
+                    found_header = True
+                    header_index, columns = header
+                    last_columns = columns
+                elif last_columns is not None and _starts_with_timestamp(table[0], last_columns):
+                    header_index, columns = -1, last_columns
+                else:
+                    if any(cell is not None and str(cell).strip() for row in table for cell in row):
+                        issues.append(_issue(
+                            "unrecognized_table",
+                            "A table on this page has no recognizable transaction columns and was skipped",
+                            severity="warning",
+                        ))
                     continue
-                found_header = True
-                header_index, columns = header
 
                 for row_index, row in enumerate(table[header_index + 1:], start=header_index + 2):
                     if not any(cell is not None and str(cell).strip() for cell in row):
@@ -199,16 +221,16 @@ def parse_statement(
                         ))
                         continue
 
+                    if status.casefold() != "completed":
+                        excluded[status or "Unknown"] += 1
+                        continue
+
                     if paid_in is None and withdrawn is None:
                         issues.append(_issue(
                             "missing_amount",
                             f"Transaction row {row_index} has neither paid-in nor withdrawn amount",
                             coordinate=f"page-row-{row_index}",
                         ))
-                        continue
-
-                    if status.casefold() != "completed":
-                        excluded[status or "Unknown"] += 1
                         continue
 
                     accepted.append(ParsedTransaction(
