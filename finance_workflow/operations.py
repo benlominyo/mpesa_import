@@ -35,6 +35,7 @@ from .taxonomy import (
     taxonomy_fingerprint,
 )
 from .labels import approve_classification, validate_import_assignment
+from .schema import inspect_schema
 from .workbook import is_workbook_locked, read_snapshot, workbook_fingerprint, writer_lock
 
 
@@ -59,6 +60,7 @@ def preview_edits(workbook_path: Path, edits: Sequence[LedgerEdit]) -> ChangePre
 
         transaction = next((t for t in snapshot.transactions if t.source_sheet == edit.source_sheet and t.source_row == edit.source_row), None)
         if transaction is None:
+            issues.append(_issue("source_row_not_found", f"Source row was not found: {edit.source_sheet}!{edit.source_row}", sheet=edit.source_sheet, coordinate=f"{edit.source_sheet}!{edit.source_row}"))
             continue
         if edit.source_sheet and f"{edit.source_sheet}!G{edit.source_row}" in snapshot.formula_managed_cells:
             issues.append(_issue("formula_managed_edit", "Formula-managed Balance cells cannot be edited", sheet=edit.source_sheet, coordinate=f"{edit.source_sheet}!G{edit.source_row}"))
@@ -490,6 +492,7 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
         issue = _issue("stale_fingerprint", "Workbook changed after preview")
         return ApplyResult(False, "Stale workbook preview", (issue,))
 
+
     snapshot = None
 
     duplicate_decisions: dict[int, str] = {}
@@ -595,6 +598,11 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
                 ))
             return ApplyResult(False, "Classification review is invalid", tuple(result_issues))
 
+    if not preview.row_proposals and not preview.table_proposals:
+        return ApplyResult(False, "No changes to apply", (
+            _issue("no_changes", "The preview contains no ledger changes"),
+        ))
+
     blocking_codes = {
         "missing_workbook", "unreadable_workbook", "unknown_ledger_schema",
         "unsupported_feature", "no_changes", "missing_month_sheet",
@@ -639,7 +647,7 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
                     _issue("stale_fingerprint", "Workbook changed after preview"),
                 ))
 
-            timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
             backup_path = backup_dir / f"{workbook_path.stem}-{timestamp}.xlsx"
             shutil.copy2(workbook_path, backup_path)
 
@@ -654,18 +662,13 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
 
             workbook = load_workbook(workbook_path, data_only=False)
             try:
+                header_rows = inspect_schema(workbook_path).header_rows
                 for proposal in applicable_rows:
                     sheet = workbook[proposal.destination_sheet]
                     if proposal.destination_row:
                         target_row = proposal.destination_row
                     else:
-                        header_row = 1
-                        for row in range(1, sheet.max_row + 1):
-                            if all(str(sheet.cell(row, column).value).strip().lower() == str(name).lower()
-                                   for column, name in zip(range(1, 9), ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID"))
-                                   if sheet.cell(row, column).value is not None):
-                                header_row = row
-                                break
+                        header_row = header_rows[proposal.destination_sheet]
                         target_row = header_row + 1
                         for candidate_row in range(header_row + 1, sheet.max_row + 1):
                             if not any(sheet.cell(candidate_row, column).value is not None for column in range(1, 9)):
@@ -689,10 +692,6 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
                         sheet.cell(target_row, 8).value = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{preview.source_fingerprint}|{target_row}|{proposal.after.get('Description', '')}"))
 
                     if not proposal.destination_row:
-                        balance_cell = sheet.cell(target_row, 7)
-                        if not isinstance(balance_cell, MergedCell):
-                            balance_cell.value = f"=SUM($E$4:E{target_row})-SUM($F$4:F{target_row})"
-
                         for table in sheet.tables.values():
                             ref = table.ref
                             if ":" in ref:
@@ -782,20 +781,28 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
             os_replace = getattr(__import__("os"), "replace")
             os_replace(temp_path, workbook_path)
 
-            log_dir = workbook_path.parent.parent / "local-data"
-            log_dir.mkdir(parents=True, exist_ok=True)
-            log_path = log_dir / "import-log.jsonl"
-            record = {
-                "timestamp": datetime.now().isoformat(timespec="seconds"),
-                "source_basename": source_pdf_name(preview),
-                "row_count": len(applicable_rows),
-                "duplicate_count": len(preview.duplicate_candidates),
-                "result": "success",
-            }
-            with log_path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(record, sort_keys=True) + "\n")
+            log_issues: tuple[ValidationIssue, ...] = ()
+            try:
+                log_dir = workbook_path.parent.parent / "local-data"
+                log_dir.mkdir(parents=True, exist_ok=True)
+                log_path = log_dir / "import-log.jsonl"
+                record = {
+                    "timestamp": datetime.now().isoformat(timespec="seconds"),
+                    "source_basename": source_pdf_name(preview),
+                    "row_count": len(applicable_rows),
+                    "duplicate_count": len(preview.duplicate_candidates),
+                    "result": "success",
+                }
+                with log_path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(record, sort_keys=True) + "\n")
+            except OSError:
+                log_issues = (ValidationIssue(
+                    code="audit_log_failed",
+                    message="The workbook was updated, but the audit log could not be written.",
+                    severity="warning",
+                ),)
 
-            return ApplyResult(True, "Workbook updated successfully", backup_path=str(backup_path))
+            return ApplyResult(True, "Workbook updated successfully", issues=log_issues, backup_path=str(backup_path))
     except Exception as exc:
         if temp_path is not None:
             try:
