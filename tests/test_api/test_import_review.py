@@ -1,0 +1,241 @@
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+from finance_workflow.api.app import create_app
+from finance_workflow.models import ChangePreview, DuplicateCandidate, RowProposal
+from finance_workflow.taxonomy import taxonomy_fingerprint
+from finance_workflow.workbook import read_snapshot
+from tests.fixtures.workbooks import create_supported_workbook
+
+
+def _preview(workbook_path: Path) -> ChangePreview:
+    snapshot = read_snapshot(workbook_path)
+    return ChangePreview(
+        source_fingerprint=snapshot.fingerprint_sha256,
+        taxonomy_fingerprint=taxonomy_fingerprint(snapshot.taxonomy_nodes, snapshot.merchant_aliases),
+        row_proposals=(RowProposal(
+            "January", 0,
+            after={
+                "Date": datetime(2026, 1, 20), "Description": "Synthetic imported purchase",
+                "Income": None, "Expenses": 7.5, "Transaction ID": "import-row-1",
+            },
+            duplicate_candidate=True,
+        ), RowProposal(
+            "January", 0,
+            after={
+                "Date": datetime(2026, 1, 21), "Description": "Synthetic included purchase",
+                "Income": None, "Expenses": 9.0, "Transaction ID": "import-row-2",
+            },
+        )),
+        duplicate_candidates=(DuplicateCandidate(None, "date, expense", 0),),
+    )
+
+
+def _client(tmp_path: Path, monkeypatch) -> TestClient:
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    book = load_workbook(workbook)
+    taxonomy = book["Taxonomy"]
+    taxonomy.append(["purpose_food", "purpose", "Food", None, True])
+    taxonomy.tables["TaxonomyTable"].ref = "A1:E2"
+    book.save(workbook)
+    book.close()
+    app = create_app(workbook, tmp_path / "cache.sqlite3")
+    monkeypatch.setattr("finance_workflow.api.services.preview_import", lambda _pdf, path: _preview(path))
+    return TestClient(app, base_url="http://127.0.0.1")
+
+
+def _create_preview(client: TestClient) -> dict:
+    response = client.post(
+        "/api/v1/imports/preview",
+        files={"statement": ("statement.pdf", b"%PDF-1.4 synthetic", "application/pdf")},
+    )
+    assert response.status_code == 201
+    return response.json()
+
+
+def test_unknown_preview_stale_source_and_invalid_row_id_are_rejected(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    unknown = client.get("/api/v1/imports/00000000-0000-0000-0000-000000000000")
+    body = _create_preview(client)
+    stale = client.put(
+        f"/api/v1/imports/{body['preview_id']}/decisions",
+        json={"source_fingerprint": "wrong", "taxonomy_fingerprint": body["taxonomy_fingerprint"], "decisions": []},
+    )
+    invalid_id = client.put(
+        f"/api/v1/imports/{body['preview_id']}/decisions",
+        json={
+            "source_fingerprint": body["source_fingerprint"],
+            "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+            "decisions": [{
+                "transaction_id": "not-in-preview", "purpose_leaf_id": "purpose_food", "flow_id": None,
+                "tag_ids": [], "merchant_id": None, "owner_approved": True, "duplicate_decision": None,
+            }],
+        },
+    )
+
+    assert unknown.status_code == 404
+    assert unknown.json()["code"] == "preview_not_found"
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "stale_preview"
+    assert invalid_id.status_code == 422
+    assert invalid_id.json()["code"] == "invalid_decision"
+    invalid_taxonomy = client.put(
+        f"/api/v1/imports/{body['preview_id']}/decisions",
+        json={
+            "source_fingerprint": body["source_fingerprint"],
+            "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+            "decisions": [{
+                "transaction_id": "import-row-2", "purpose_leaf_id": "unknown-purpose", "flow_id": None,
+                "tag_ids": [], "merchant_id": None, "owner_approved": True, "duplicate_decision": None,
+            }],
+        },
+    )
+    assert invalid_taxonomy.status_code == 422
+    assert invalid_taxonomy.json()["code"] == "invalid_decision"
+
+
+def test_import_apply_rejects_stale_or_incomplete_preview(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    apply_body = {
+        "confirmed": True,
+        "source_fingerprint": body["source_fingerprint"],
+        "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+    }
+
+    incomplete = client.post(f"/api/v1/imports/{body['preview_id']}/apply", json=apply_body)
+    stale_taxonomy = client.post(
+        f"/api/v1/imports/{body['preview_id']}/apply",
+        json={**apply_body, "taxonomy_fingerprint": "different-taxonomy"},
+    )
+    workbook = load_workbook(tmp_path / "ledger.xlsx")
+    workbook["January"]["C4"] = "Synthetic workbook changed after preview"
+    workbook.save(tmp_path / "ledger.xlsx")
+    workbook.close()
+    stale_workbook = client.post(f"/api/v1/imports/{body['preview_id']}/apply", json=apply_body)
+
+    assert incomplete.status_code == 409
+    assert incomplete.json()["code"] == "preview_incomplete"
+    assert stale_taxonomy.status_code == 409
+    assert stale_taxonomy.json()["code"] == "stale_preview"
+    assert stale_workbook.status_code == 409
+    assert stale_workbook.json()["code"] == "stale_preview"
+
+
+def test_import_apply_omits_skipped_proposal(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    decisions = client.put(
+        f"/api/v1/imports/{body['preview_id']}/decisions",
+        json={
+            "source_fingerprint": body["source_fingerprint"],
+            "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+            "decisions": [{
+                "transaction_id": "import-row-1", "purpose_leaf_id": None, "flow_id": None,
+                "tag_ids": [], "merchant_id": None, "owner_approved": False, "duplicate_decision": "skip",
+            }, {
+                "transaction_id": "import-row-2", "purpose_leaf_id": "purpose_food", "flow_id": None,
+                "tag_ids": [], "merchant_id": None, "owner_approved": True, "duplicate_decision": None,
+            }],
+        },
+    )
+
+    assert decisions.status_code == 200
+    assert decisions.json()["rows"][0]["duplicate_decision"] == "skip"
+    assert decisions.json()["can_apply"] is True
+    applied = client.post(
+        f"/api/v1/imports/{body['preview_id']}/apply",
+        json={
+            "confirmed": True,
+            "source_fingerprint": body["source_fingerprint"],
+            "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+        },
+    )
+    assert applied.status_code == 200
+    assert applied.json()["included_count"] == 1
+    assert applied.json()["skipped_count"] == 1
+    snapshot = read_snapshot(tmp_path / "ledger.xlsx")
+    descriptions = {item.description for item in snapshot.transactions}
+    assert "Synthetic included purchase" in descriptions
+    assert "Synthetic imported purchase" not in descriptions
+
+
+def test_cache_refresh_failure_reports_applied_workbook_and_rebuild_required(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    staged = client.put(
+        f"/api/v1/imports/{body['preview_id']}/decisions",
+        json={
+            "source_fingerprint": body["source_fingerprint"],
+            "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+            "decisions": [{
+                "transaction_id": "import-row-1", "purpose_leaf_id": None, "flow_id": None,
+                "tag_ids": [], "merchant_id": None, "owner_approved": False, "duplicate_decision": "skip",
+            }, {
+                "transaction_id": "import-row-2", "purpose_leaf_id": "purpose_food", "flow_id": None,
+                "tag_ids": [], "merchant_id": None, "owner_approved": True, "duplicate_decision": None,
+            }],
+        },
+    )
+    assert staged.status_code == 200
+    monkeypatch.setattr(
+        "finance_workflow.api.services.refresh_from_snapshot",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("private cache path")),
+    )
+
+    response = client.post(
+        f"/api/v1/imports/{body['preview_id']}/apply",
+        json={
+            "confirmed": True,
+            "source_fingerprint": body["source_fingerprint"],
+            "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "workbook_applied": True,
+        "cache_status": "rebuild_required",
+        "included_count": 1,
+        "skipped_count": 1,
+        "refresh_required": True,
+    }
+    assert "private cache path" not in response.text
+    assert client.get("/api/v1/workbook/status").json()["cache_status"] == "rebuild_required"
+
+
+def test_api_errors_do_not_echo_financial_payload(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    private_text = "Synthetic private merchant 987654321"
+    response = client.put(
+        "/api/v1/imports/00000000-0000-0000-0000-000000000000/decisions",
+        json={
+            "source_fingerprint": "source", "taxonomy_fingerprint": "taxonomy",
+            "decisions": [{
+                "transaction_id": private_text, "purpose_leaf_id": "987654321", "flow_id": None,
+                "tag_ids": [], "merchant_id": None, "owner_approved": False,
+                "duplicate_decision": None,
+            }],
+        },
+    )
+
+    assert response.status_code == 404
+    assert private_text not in response.text
+    assert "987654321" not in response.text
+
+
+def test_pdf_upload_limit_is_enforced(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("finance_workflow.api.services.MAX_PDF_BYTES", 32)
+    client = _client(tmp_path, monkeypatch)
+    response = client.post(
+        "/api/v1/imports/preview",
+        files={"statement": ("large.pdf", b"%PDF-" + b"x" * 28, "application/pdf")},
+    )
+
+    assert response.status_code == 413
+    assert response.json()["code"] == "upload_too_large"

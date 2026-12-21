@@ -1,0 +1,185 @@
+"""Pydantic v1 request and response models for API contract v1."""
+
+from __future__ import annotations
+
+from typing import Dict, List, Literal, Optional
+from uuid import UUID
+
+from pydantic import BaseModel, Field, StrictBool, StrictInt, confloat, conint, constr
+
+
+class ApiModel(BaseModel):
+    class Config:
+        extra = "forbid"
+
+
+class ApiError(ApiModel):
+    code: constr(min_length=1, max_length=80)
+    message: constr(min_length=1, max_length=300)
+
+
+class HealthResponse(ApiModel):
+    status: Literal["ok"]
+    api_version: str
+    workbook_loaded: bool
+
+
+class WorkbookStatus(ApiModel):
+    ready: bool
+    fingerprint: Optional[str]
+    taxonomy_fingerprint: Optional[str]
+    transaction_count: conint(ge=0)
+    cache_status: Literal["current", "stale", "missing", "rebuild_required"]
+
+
+class RefreshResponse(ApiModel):
+    cache_status: Literal["current"]
+    fingerprint: str
+    taxonomy_fingerprint: str
+    transaction_count: conint(ge=0)
+
+
+class TransactionRow(ApiModel):
+    transaction_id: constr(min_length=1, max_length=128)
+    period: constr(regex=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+    date_iso: str
+    description: constr(max_length=1000)
+    income_minor: Optional[StrictInt]
+    expense_minor: Optional[StrictInt]
+    purpose_path: Optional[str]
+    flow: Optional[str]
+    merchant: Optional[str]
+    tag_names: List[str]
+    review_status: Literal["pending", "owner-approved"]
+    assignment_method: Optional[Literal["manual", "approved_rule", "model", "legacy"]]
+    exception_reason: constr(max_length=300)
+
+
+class TransactionPage(ApiModel):
+    items: List[TransactionRow]
+    page: conint(ge=1)
+    page_size: conint(ge=1, le=100)
+    total: conint(ge=0)
+
+
+class TaxonomyNodeResponse(ApiModel):
+    label_id: constr(min_length=1, max_length=128)
+    display_name: constr(min_length=1, max_length=120)
+    parent_id: Optional[str]
+    active: bool
+    children: List["TaxonomyNodeResponse"] = Field(default_factory=list)
+
+
+TaxonomyNodeResponse.update_forward_refs()
+
+
+class Choice(ApiModel):
+    id: constr(min_length=1, max_length=128)
+    display_name: constr(min_length=1, max_length=120)
+
+
+class TaxonomyResponse(ApiModel):
+    purpose_tree: List[TaxonomyNodeResponse]
+    flow_choices: List[Choice]
+    tag_choices: List[Choice]
+    merchant_choices: List[Choice]
+    taxonomy_fingerprint: str
+
+
+class Suggestion(ApiModel):
+    purpose_leaf_id: Optional[str]
+    flow_id: Optional[str]
+    tag_ids: List[str]
+    merchant_id: Optional[str]
+    assignment_method: Literal["approved_rule", "model"]
+    confidence: Optional[confloat(ge=0, le=1)]
+    rationale: constr(max_length=300)
+    support_by_facet: Dict[str, conint(ge=0)]
+    evaluation_by_facet: Dict[str, confloat(ge=0, le=1)]
+    pending: Literal[True]
+
+
+class AssignmentDecision(ApiModel):
+    transaction_id: constr(min_length=1, max_length=128)
+    purpose_leaf_id: Optional[constr(max_length=128)]
+    flow_id: Optional[constr(max_length=128)]
+    tag_ids: List[constr(max_length=128)]
+    merchant_id: Optional[constr(max_length=128)]
+    owner_approved: StrictBool
+    duplicate_decision: Optional[Literal["import", "skip"]]
+
+
+class ImportRow(ApiModel):
+    transaction_id: constr(min_length=1, max_length=128)
+    date_iso: str
+    description: constr(max_length=1000)
+    income_minor: Optional[StrictInt]
+    expense_minor: Optional[StrictInt]
+    destination_sheet: constr(max_length=80)
+    suggestion: Optional[Suggestion]
+    decision: Optional[AssignmentDecision]
+    duplicate_candidate: bool
+    duplicate_evidence: List[constr(max_length=80)]
+    duplicate_decision: Optional[Literal["import", "skip"]]
+
+
+class PreviewIssue(ApiModel):
+    code: constr(max_length=80)
+    severity: Literal["info", "warning", "error"]
+    message: constr(max_length=300)
+
+
+class ImportPreview(ApiModel):
+    preview_id: UUID
+    expires_at: str
+    rows: List[ImportRow]
+    issues: List[PreviewIssue]
+    source_fingerprint: str
+    taxonomy_fingerprint: str
+    can_apply: bool
+
+
+class DecisionRequest(ApiModel):
+    source_fingerprint: constr(min_length=1, max_length=128)
+    taxonomy_fingerprint: constr(min_length=1, max_length=128)
+    decisions: List[AssignmentDecision] = Field(max_items=5000)
+
+
+class ApplyRequest(ApiModel):
+    confirmed: Literal[True]
+    source_fingerprint: constr(min_length=1, max_length=128)
+    taxonomy_fingerprint: constr(min_length=1, max_length=128)
+
+
+class ApplyResponse(ApiModel):
+    workbook_applied: bool
+    cache_status: Literal["current", "rebuild_required", "not_applicable"]
+    included_count: conint(ge=0)
+    skipped_count: conint(ge=0)
+    refresh_required: bool
+
+
+class FoodShareResponse(ApiModel):
+    gross_amount_share: Optional[confloat(ge=0, le=1)]
+    gross_count_share: Optional[confloat(ge=0, le=1)]
+    classified_only_amount_share: Optional[confloat(ge=0, le=1)]
+    purpose_coverage_count: confloat(ge=0, le=1)
+    purpose_coverage_amount: confloat(ge=0, le=1)
+    suppressed_reason: Optional[constr(max_length=240)]
+
+
+class ClusterSummary(ApiModel):
+    provisional: Literal[True]
+    cluster_count: conint(ge=0)
+    suppressed_reason: Optional[constr(max_length=240)]
+
+
+class MonthlyAnalytics(ApiModel):
+    period: constr(regex=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+    income_minor: StrictInt
+    expense_minor: StrictInt
+    transaction_count: conint(ge=0)
+    classified_count: conint(ge=0)
+    unclassified_count: conint(ge=0)
+    food_share: Optional[FoodShareResponse]
+    clusters: ClusterSummary

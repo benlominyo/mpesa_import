@@ -1,0 +1,483 @@
+"""Synchronous adapters from HTTP DTOs to finance_workflow operations."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import tempfile
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import BinaryIO, Iterable, Mapping
+
+from ..analytics import build_food_share, discover_clusters
+from ..labels import validate_import_assignment
+from ..models import ChangePreview, ImportDecision
+from ..operations import apply_preview, preview_import, resolve_import_decisions
+from ..sqlite_store import (
+    DEFAULT_SQLITE_PATH,
+    TransactionFilters,
+    cache_status,
+    query_monthly_sql,
+    query_transactions,
+    refresh_from_snapshot,
+    to_minor_units,
+)
+from ..taxonomy import ClassificationAssignment, taxonomy_fingerprint
+from ..workbook import read_snapshot
+from .previews import PreviewBusy, PreviewExpired, PreviewRegistry, PreviewSession, PreviewUnavailable
+from .schemas import (
+    ApplyResponse,
+    AssignmentDecision,
+    Choice,
+    ClusterSummary,
+    FoodShareResponse,
+    ImportPreview,
+    ImportRow,
+    MonthlyAnalytics,
+    PreviewIssue,
+    Suggestion,
+    TaxonomyNodeResponse,
+    TaxonomyResponse,
+    TransactionPage,
+    WorkbookStatus,
+)
+
+MAX_PDF_BYTES = 25 * 1024 * 1024
+UPLOAD_CHUNK_BYTES = 64 * 1024
+
+
+class ApiServiceError(Exception):
+    def __init__(self, status_code: int, code: str, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+@dataclass
+class ApplyOutcome:
+    response: ApplyResponse
+
+
+def _safe_issue(issue) -> PreviewIssue:
+    severity = issue.severity if issue.severity in {"info", "warning", "error"} else "error"
+    code = issue.code if isinstance(issue.code, str) and issue.code.isidentifier() else "review_required"
+    if code == "duplicate_review_required":
+        message = "A possible duplicate needs an explicit Import or Skip choice."
+        severity = "warning"
+    elif severity == "info":
+        message = "Informational item in this preview."
+    else:
+        message = "This preview contains an item that needs correction before apply."
+    return PreviewIssue(code=code[:80], severity=severity, message=message)
+
+
+def _date_iso(value: object) -> str:
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, str):
+        return value[:10]
+    return "1970-01-01"
+
+
+def _assignment_decision(transaction_id: str, assignment: object, duplicate_decision: str | None) -> AssignmentDecision | None:
+    if not isinstance(assignment, ClassificationAssignment) or assignment.review_status != "owner-approved":
+        return None
+    return AssignmentDecision(
+        transaction_id=transaction_id,
+        purpose_leaf_id=assignment.purpose_leaf_id,
+        flow_id=assignment.flow_id,
+        tag_ids=list(assignment.tag_ids),
+        merchant_id=assignment.merchant_id,
+        owner_approved=True,
+        duplicate_decision=duplicate_decision,
+    )
+
+
+def _row_decision_index(preview: ChangePreview) -> dict[str, int]:
+    result: dict[str, int] = {}
+    for index, proposal in enumerate(preview.row_proposals):
+        tx_id = proposal.after.get("Transaction ID")
+        if isinstance(tx_id, str) and tx_id and tx_id not in result:
+            result[tx_id] = index
+    return result
+
+
+class FinanceApiService:
+    def __init__(self, workbook_path: Path | str, sqlite_path: Path | str = DEFAULT_SQLITE_PATH):
+        self.workbook_path = Path(workbook_path).expanduser().resolve(strict=False)
+        self.sqlite_path = Path(sqlite_path).expanduser().resolve(strict=False)
+        self.previews = PreviewRegistry()
+        self._rebuild_required = False
+
+    def snapshot(self):
+        snapshot = read_snapshot(self.workbook_path)
+        if not snapshot.fingerprint_sha256:
+            raise ApiServiceError(409, "workbook_unavailable", "The configured workbook is unavailable or invalid.")
+        return snapshot
+
+    def _snapshot_taxonomy_fingerprint(self, snapshot) -> str:
+        return taxonomy_fingerprint(snapshot.taxonomy_nodes, snapshot.merchant_aliases)
+
+    def status(self) -> WorkbookStatus:
+        try:
+            snapshot = self.snapshot()
+        except ApiServiceError:
+            return WorkbookStatus(
+                ready=False,
+                fingerprint=None,
+                taxonomy_fingerprint=None,
+                transaction_count=0,
+                cache_status="missing",
+            )
+        taxonomy_fp = self._snapshot_taxonomy_fingerprint(snapshot)
+        status = cache_status(self.sqlite_path, snapshot.fingerprint_sha256, taxonomy_fp)
+        if self._rebuild_required:
+            status = "rebuild_required"
+        return WorkbookStatus(
+            ready=not any(issue.severity == "error" for issue in snapshot.issues),
+            fingerprint=snapshot.fingerprint_sha256,
+            taxonomy_fingerprint=taxonomy_fp,
+            transaction_count=len(snapshot.transactions),
+            cache_status=status,
+        )
+
+    def refresh(self) -> dict[str, object]:
+        snapshot = self.snapshot()
+        if any(issue.severity == "error" for issue in snapshot.issues):
+            raise ApiServiceError(409, "workbook_invalid", "The workbook failed validation; the local index was not changed.")
+        taxonomy_fp = self._snapshot_taxonomy_fingerprint(snapshot)
+        try:
+            result = refresh_from_snapshot(self.sqlite_path, snapshot, taxonomy_fp)
+        except Exception as exc:
+            raise ApiServiceError(503, "cache_refresh_failed", "Workbook is unchanged; the local index could not be refreshed.") from exc
+        self._rebuild_required = False
+        return {
+            "cache_status": "current",
+            "fingerprint": result.fingerprint,
+            "taxonomy_fingerprint": result.taxonomy_fingerprint,
+            "transaction_count": result.transaction_count,
+        }
+
+    def _require_current_cache(self, snapshot) -> None:
+        taxonomy_fp = self._snapshot_taxonomy_fingerprint(snapshot)
+        status = cache_status(self.sqlite_path, snapshot.fingerprint_sha256, taxonomy_fp)
+        if self._rebuild_required or status != "current":
+            raise ApiServiceError(409, "cache_stale", "Refresh the local index before querying ledger data.")
+
+    def transactions(self, *, page: int, page_size: int, period: str | None, review_status: str | None, q: str | None) -> TransactionPage:
+        snapshot = self.snapshot()
+        self._require_current_cache(snapshot)
+        result = query_transactions(
+            self.sqlite_path,
+            TransactionFilters(page=page, page_size=page_size, period=period, review_status=review_status, q=q),
+        )
+        return TransactionPage(**{
+            "items": [dict(item) for item in result.items],
+            "page": result.page,
+            "page_size": result.page_size,
+            "total": result.total,
+        })
+
+    def taxonomy(self) -> TaxonomyResponse:
+        snapshot = self.snapshot()
+        active = [node for node in snapshot.taxonomy_nodes if node.active]
+        purpose = [node for node in active if node.dimension == "purpose"]
+        by_parent: dict[str | None, list] = {}
+        for node in purpose:
+            by_parent.setdefault(node.parent_id, []).append(node)
+
+        def build(node, ancestors: frozenset[str]) -> TaxonomyNodeResponse:
+            if node.label_id in ancestors:
+                return TaxonomyNodeResponse(
+                    label_id=node.label_id, display_name=node.display_name,
+                    parent_id=node.parent_id, active=node.active, children=[],
+                )
+            next_ancestors = ancestors | {node.label_id}
+            children = [
+                build(child, next_ancestors)
+                for child in sorted(by_parent.get(node.label_id, []), key=lambda item: (item.display_name.casefold(), item.label_id))
+            ]
+            return TaxonomyNodeResponse(
+                label_id=node.label_id, display_name=node.display_name,
+                parent_id=node.parent_id, active=node.active, children=children,
+            )
+
+        roots = [
+            build(node, frozenset())
+            for node in sorted(by_parent.get(None, []), key=lambda item: (item.display_name.casefold(), item.label_id))
+        ]
+        return TaxonomyResponse(
+            purpose_tree=roots,
+            flow_choices=[Choice(id=node.label_id, display_name=node.display_name) for node in sorted(active, key=lambda item: item.display_name.casefold()) if node.dimension == "flow"],
+            tag_choices=[Choice(id=node.label_id, display_name=node.display_name) for node in sorted(active, key=lambda item: item.display_name.casefold()) if node.dimension == "tag"],
+            merchant_choices=[Choice(id=item.merchant_id, display_name=item.display_name) for item in sorted(snapshot.merchants, key=lambda item: item.display_name.casefold()) if item.active],
+            taxonomy_fingerprint=self._snapshot_taxonomy_fingerprint(snapshot),
+        )
+
+    def create_preview(self, upload: BinaryIO) -> ImportPreview:
+        snapshot = self.snapshot()
+        digest = hashlib.sha256()
+        total = 0
+        temp_path: Path | None = None
+        try:
+            fd, raw_path = tempfile.mkstemp(prefix="finance-review-", suffix=".pdf")
+            temp_path = Path(raw_path)
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as target:
+                while True:
+                    chunk = upload.read(UPLOAD_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_PDF_BYTES:
+                        raise ApiServiceError(413, "upload_too_large", "PDF uploads must not exceed 25 MiB.")
+                    digest.update(chunk)
+                    target.write(chunk)
+                target.flush()
+            with temp_path.open("rb") as source:
+                pdf_signature = source.read(5)
+            if total < 5 or pdf_signature != b"%PDF-":
+                raise ApiServiceError(422, "invalid_pdf", "The selected file is not a readable PDF statement.")
+            preview = preview_import(temp_path, self.workbook_path)
+        except ApiServiceError:
+            raise
+        except Exception as exc:
+            raise ApiServiceError(422, "preview_failed", "The statement could not be parsed into a review preview.") from exc
+        finally:
+            if temp_path is not None:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+        try:
+            session = self.previews.create(preview, digest.hexdigest())
+        except PreviewBusy as exc:
+            raise ApiServiceError(503, "preview_capacity_reached", "Too many active previews; close or wait for an existing preview.") from exc
+        return self.preview_response(session)
+
+    def get_preview(self, preview_id) -> ImportPreview:
+        try:
+            return self.preview_response(self.previews.get(preview_id))
+        except PreviewUnavailable as exc:
+            raise ApiServiceError(404, "preview_not_found", "This preview is unavailable or has expired.") from exc
+
+    def _current_preview_session(self, preview_id, source_fingerprint: str, taxonomy_fp: str) -> tuple[PreviewSession, object]:
+        try:
+            session = self.previews.get(preview_id)
+        except PreviewUnavailable as exc:
+            raise ApiServiceError(404, "preview_not_found", "This preview is unavailable or has expired.") from exc
+        if session.preview.source_fingerprint != source_fingerprint or session.preview.taxonomy_fingerprint != taxonomy_fp:
+            raise ApiServiceError(409, "stale_preview", "The reviewed source or taxonomy fingerprint does not match this preview.")
+        snapshot = self.snapshot()
+        if (
+            snapshot.fingerprint_sha256 != session.preview.source_fingerprint
+            or self._snapshot_taxonomy_fingerprint(snapshot) != session.preview.taxonomy_fingerprint
+        ):
+            raise ApiServiceError(409, "stale_preview", "The workbook or taxonomy changed; create a new preview.")
+        return session, snapshot
+
+    def resolve(self, preview_id, request) -> ImportPreview:
+        session, snapshot = self._current_preview_session(
+            preview_id, request.source_fingerprint, request.taxonomy_fingerprint,
+        )
+        if session.consumed:
+            raise ApiServiceError(409, "preview_consumed", "This preview can no longer be changed.")
+        tx_to_index = _row_decision_index(session.preview)
+        duplicate_indexes = {item.proposal_index for item in session.preview.duplicate_candidates}
+        seen: set[str] = set()
+        domain_decisions: list[ImportDecision] = []
+        for decision in request.decisions:
+            if decision.transaction_id in seen or decision.transaction_id not in tx_to_index:
+                raise ApiServiceError(422, "invalid_decision", "A decision refers to an unknown or repeated preview row.")
+            seen.add(decision.transaction_id)
+            index = tx_to_index[decision.transaction_id]
+            if decision.duplicate_decision is not None and index not in duplicate_indexes:
+                raise ApiServiceError(422, "invalid_decision", "A duplicate choice was provided for a row without duplicate evidence.")
+            if decision.duplicate_decision == "skip" and decision.owner_approved:
+                raise ApiServiceError(422, "invalid_decision", "A skipped row cannot also receive an approved assignment.")
+            if decision.owner_approved:
+                assignment = ClassificationAssignment(
+                    transaction_id=decision.transaction_id,
+                    flow_id=decision.flow_id,
+                    purpose_leaf_id=decision.purpose_leaf_id,
+                    tag_ids=tuple(decision.tag_ids),
+                    merchant_id=decision.merchant_id,
+                    assignment_method="manual",
+                    confidence=1.0,
+                    rationale="Explicit owner decision",
+                    review_status="owner-approved",
+                )
+                if validate_import_assignment(assignment, snapshot.taxonomy_nodes, snapshot.merchants):
+                    raise ApiServiceError(422, "invalid_decision", "The selected Purpose, Flow, Tag, or Merchant is not active and valid.")
+            domain_decisions.append(ImportDecision(
+                transaction_id=decision.transaction_id,
+                proposal_index=index,
+                flow_id=decision.flow_id,
+                purpose_leaf_id=decision.purpose_leaf_id,
+                tag_ids=tuple(decision.tag_ids),
+                merchant_id=decision.merchant_id,
+                owner_approved=decision.owner_approved,
+                duplicate_decision=decision.duplicate_decision,
+            ))
+        updated = resolve_import_decisions(session.preview, domain_decisions)
+        try:
+            session = self.previews.resolve(preview_id, updated)
+        except PreviewUnavailable as exc:
+            raise ApiServiceError(409, "preview_consumed", "This preview can no longer be changed.") from exc
+        return self.preview_response(session)
+
+    def _is_can_apply(self, preview: ChangePreview) -> bool:
+        if not preview.row_proposals:
+            return False
+        decisions_by_index = {item.proposal_index: item.decision for item in preview.duplicate_candidates}
+        skipped = {index for index, decision in decisions_by_index.items() if decision == "skip"}
+        if any(index not in decisions_by_index for index, item in enumerate(preview.row_proposals) if item.duplicate_candidate):
+            return False
+        applicable = [item for index, item in enumerate(preview.row_proposals) if index not in skipped]
+        if not applicable:
+            return False
+        for item in applicable:
+            assignment = item.classification
+            if not isinstance(assignment, ClassificationAssignment) or assignment.review_status != "owner-approved" or not assignment.purpose_leaf_id:
+                return False
+        return not any(issue.severity == "error" and issue.code != "duplicate_review_required" for issue in preview.issues)
+
+    def preview_response(self, session: PreviewSession) -> ImportPreview:
+        preview = session.preview
+        duplicate_by_index = {item.proposal_index: item for item in preview.duplicate_candidates}
+        rows: list[ImportRow] = []
+        for index, proposal in enumerate(preview.row_proposals):
+            values = proposal.after
+            tx_id = str(values.get("Transaction ID") or "")
+            assignment = proposal.classification
+            duplicate = duplicate_by_index.get(index)
+            suggestion = None
+            if isinstance(assignment, ClassificationAssignment) and assignment.assignment_method in {"approved_rule", "model"}:
+                suggestion = Suggestion(
+                    purpose_leaf_id=assignment.purpose_leaf_id,
+                    flow_id=assignment.flow_id,
+                    tag_ids=list(assignment.tag_ids),
+                    merchant_id=assignment.merchant_id,
+                    assignment_method=assignment.assignment_method,
+                    confidence=assignment.confidence,
+                    rationale=assignment.rationale[:300],
+                    support_by_facet={},
+                    evaluation_by_facet={},
+                    pending=True,
+                )
+            rows.append(ImportRow(
+                transaction_id=tx_id,
+                date_iso=_date_iso(values.get("Date")),
+                description=str(values.get("Description") or "")[:1000],
+                income_minor=to_minor_units(values.get("Income")),
+                expense_minor=to_minor_units(values.get("Expenses")),
+                destination_sheet=proposal.destination_sheet[:80],
+                suggestion=suggestion,
+                decision=_assignment_decision(tx_id, assignment, duplicate.decision if duplicate else None),
+                duplicate_candidate=bool(proposal.duplicate_candidate),
+                duplicate_evidence=[part.strip()[:80] for part in duplicate.evidence.split(",") if part.strip()] if duplicate else [],
+                duplicate_decision=duplicate.decision if duplicate else None,
+            ))
+        return ImportPreview(
+            preview_id=session.preview_id,
+            expires_at=session.expires_at.isoformat(),
+            rows=rows,
+            issues=[_safe_issue(issue) for issue in preview.issues],
+            source_fingerprint=preview.source_fingerprint,
+            taxonomy_fingerprint=preview.taxonomy_fingerprint,
+            can_apply=self._is_can_apply(preview),
+        )
+
+    def apply(self, preview_id, request) -> ApplyResponse:
+        session, snapshot = self._current_preview_session(
+            preview_id, request.source_fingerprint, request.taxonomy_fingerprint,
+        )
+        if not self._is_can_apply(session.preview):
+            raise ApiServiceError(409, "preview_incomplete", "Resolve every required row and duplicate decision before applying.")
+        if self._rebuild_required:
+            raise ApiServiceError(409, "cache_rebuild_required", "Refresh the local index before applying another import.")
+
+        def apply_once(current: PreviewSession) -> ApplyResponse:
+            result = apply_preview(self.workbook_path, current.preview, confirmed=True)
+            if not result.success:
+                codes = {issue.code for issue in result.issues}
+                code = "stale_preview" if "stale_fingerprint" in codes or "stale_taxonomy_fingerprint" in codes else "apply_rejected"
+                message = "The workbook or taxonomy changed; create a new preview." if code == "stale_preview" else "The preview failed final validation and was not applied."
+                raise ApiServiceError(409, code, message)
+            duplicate_decisions = {item.proposal_index: item.decision for item in current.preview.duplicate_candidates}
+            skipped_count = sum(value == "skip" for value in duplicate_decisions.values())
+            included_count = len(current.preview.row_proposals) - skipped_count
+            try:
+                updated_snapshot = self.snapshot()
+                refresh_from_snapshot(
+                    self.sqlite_path,
+                    updated_snapshot,
+                    self._snapshot_taxonomy_fingerprint(updated_snapshot),
+                )
+                self._rebuild_required = False
+                return ApplyResponse(
+                    workbook_applied=True, cache_status="current", included_count=included_count,
+                    skipped_count=skipped_count, refresh_required=False,
+                )
+            except Exception:
+                self._rebuild_required = True
+                return ApplyResponse(
+                    workbook_applied=True, cache_status="rebuild_required", included_count=included_count,
+                    skipped_count=skipped_count, refresh_required=True,
+                )
+
+        try:
+            return self.previews.apply(preview_id, apply_once)
+        except PreviewUnavailable as exc:
+            raise ApiServiceError(409, "preview_consumed", "This preview has expired or has already had an apply attempt.") from exc
+
+    def monthly_analytics(self, period: str) -> MonthlyAnalytics:
+        snapshot = self.snapshot()
+        self._require_current_cache(snapshot)
+        sql = query_monthly_sql(self.sqlite_path, period)
+        semantic_flow: dict[str, str] = {}
+        flow_nodes = [node for node in snapshot.taxonomy_nodes if node.active and node.dimension == "flow"]
+        for semantic in ("expense", "income", "transfer", "refund"):
+            matches = [node for node in flow_nodes if node.display_name.strip().casefold() == semantic]
+            if len(matches) == 1:
+                semantic_flow[semantic] = matches[0].label_id
+        food_ids = frozenset(
+            node.label_id for node in snapshot.taxonomy_nodes
+            if node.active and node.dimension == "purpose" and node.display_name.strip().casefold() == "food"
+            and not any(child.active and child.dimension == "purpose" and child.parent_id == node.label_id for child in snapshot.taxonomy_nodes)
+        )
+        try:
+            food = build_food_share(snapshot, period=period, food_purpose_ids=food_ids, flow_mapping=semantic_flow)
+        except Exception:
+            food = None
+        try:
+            clusters = discover_clusters(snapshot, period=period, n_clusters=2)
+            cluster_summary = ClusterSummary(
+                provisional=True,
+                cluster_count=clusters.chosen_cluster_count if not clusters.suppressed_reason else 0,
+                suppressed_reason=clusters.suppressed_reason,
+            )
+        except Exception:
+            cluster_summary = ClusterSummary(provisional=True, cluster_count=0, suppressed_reason="Cluster analysis is unavailable for this period.")
+        return MonthlyAnalytics(
+            period=period,
+            income_minor=sql.income_minor,
+            expense_minor=sql.expense_minor,
+            transaction_count=sql.transaction_count,
+            classified_count=sql.classified_count,
+            unclassified_count=sql.unclassified_count,
+            food_share=FoodShareResponse(
+                gross_amount_share=food.gross_amount_share,
+                gross_count_share=food.gross_count_share,
+                classified_only_amount_share=food.classified_only_amount_share,
+                purpose_coverage_count=food.purpose_coverage_count,
+                purpose_coverage_amount=food.purpose_coverage_amount,
+                suppressed_reason=food.suppressed_reason,
+            ) if food is not None else None,
+            clusters=cluster_summary,
+        )

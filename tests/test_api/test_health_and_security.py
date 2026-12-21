@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from finance_workflow.api.app import create_app
+from finance_workflow.api.__main__ import validate_host
+from tests.fixtures.workbooks import create_supported_workbook
+
+
+def test_health_and_status_do_not_expose_workbook_path(tmp_path: Path) -> None:
+    workbook = create_supported_workbook(tmp_path / "private-ledger.xlsx")
+    client = TestClient(create_app(workbook, tmp_path / "cache.sqlite3"), base_url="http://127.0.0.1")
+
+    health = client.get("/api/v1/health")
+    status = client.get("/api/v1/workbook/status")
+
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok", "api_version": "0.1.0", "workbook_loaded": True}
+    assert status.status_code == 200
+    assert str(tmp_path) not in health.text + status.text
+
+
+def test_api_rejects_invalid_mutation_and_origin(tmp_path: Path) -> None:
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    client = TestClient(create_app(workbook, tmp_path / "cache.sqlite3"), base_url="http://127.0.0.1")
+
+    bad_origin = client.post("/api/v1/workbook/refresh", headers={"Origin": "https://attacker.example"})
+    invalid_period = client.get("/api/v1/transactions", params={"period": "2026-99"})
+
+    assert bad_origin.status_code == 403
+    assert bad_origin.json() == {"code": "origin_not_allowed", "message": "Request origin is not allowed."}
+    assert invalid_period.status_code == 422
+    assert invalid_period.json() == {"code": "invalid_request", "message": "Request parameters are invalid."}
+
+
+def test_cli_rejects_non_loopback_host() -> None:
+    try:
+        validate_host("0.0.0.0")
+    except ValueError as exc:
+        assert str(exc) == "The API may bind only to a loopback address."
+    else:
+        raise AssertionError("non-loopback bind host was accepted")
