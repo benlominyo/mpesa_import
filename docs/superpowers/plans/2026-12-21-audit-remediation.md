@@ -467,6 +467,7 @@ git commit -m "fix(sqlite): allow prefix aliases (schema v3), fix pending filter
 ### Task 7: Labels and Excel checks — one leaf rule, real messages, coverage (#12, #16, Excel bullets)
 
 **Files:**
+
 - Modify: `finance_workflow/labels.py` (`_issue` L19-20, leaf check L62)
 - Modify: `finance_workflow/taxonomy.py` (`validate_purpose_assignment` leaf check L180)
 - Modify: `finance_workflow/excel.py` (`_issue` L18-19, delete the copied label block L22-67 but keep alias checks, coverage L105-108, fingerprint L122)
@@ -474,9 +475,10 @@ git commit -m "fix(sqlite): allow prefix aliases (schema v3), fix pending filter
 - Test: `tests/test_labels.py`, `tests/test_taxonomy.py`, `tests/test_excel_classification.py`
 
 **Interfaces:**
+
 - Produces: one rule for "leaf": no **active** purpose child, used by `labels.validate_transaction_labels`, `labels.validate_import_assignment` and `taxonomy.validate_purpose_assignment`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_inactive_child_does_not_make_parent_non_leaf():
@@ -499,24 +501,24 @@ def test_unknown_label_reported_once(tmp_path):
     assert [i.code for i in preview.issues].count("unknown_transaction") == 1
 ```
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_labels.py tests/test_taxonomy.py tests/test_excel_classification.py -q -p no:cacheprovider`
 Expected: 4 failures.
 
-- [ ] **Step 3: Implement the changes**
+- [x] **Step 3: Implement the changes**
 - Add `and child.active` to the two leaf checks.
 - Pass `message=message` in both `_issue` helpers.
 - Coverage is `1.0` only when unknown is `0`.
 - Use `snapshot.fingerprint_sha256` at `excel.py:122`.
 - Delete the copied label checks in `excel.py`. `read_snapshot` already adds them.
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: the Python test command.
 Expected: all pass. Some existing tests may assert the old fixed text "Label validation failed."; update them to the specific message.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/labels.py finance_workflow/taxonomy.py finance_workflow/excel.py README.md tests/test_labels.py tests/test_taxonomy.py tests/test_excel_classification.py
