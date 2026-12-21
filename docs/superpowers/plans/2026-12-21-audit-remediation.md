@@ -530,6 +530,7 @@ git commit -m "fix(labels): one active-leaf rule, specific messages, honest Exce
 ### Task 8: Money in cents and analytics correctness (#15, Smaller/Money, Smaller/SQLite analytics items)
 
 **Files:**
+
 - Modify: `finance_workflow/report.py` (sums L70-86)
 - Modify: `finance_workflow/analytics.py`:
   - sums L182, L202; non-finite guard in `build_food_share`
@@ -541,6 +542,7 @@ git commit -m "fix(labels): one active-leaf rule, specific messages, honest Exce
 - Test: `tests/test_money_pulse.py`, `tests/test_classification_analytics.py`, `tests/test_classification.py`, `tests/test_api/test_transactions_and_taxonomy.py`
 
 **Interfaces:**
+
 - Consumes: `to_minor_units(amount) -> int | None` (`finance_workflow/sqlite_store.py:69`).
 - Produces:
   - Report and analytics totals are `minor_total / 100` rounded to 2 decimals.
@@ -548,7 +550,7 @@ git commit -m "fix(labels): one active-leaf rule, specific messages, honest Exce
   - `random_state` must be an `int`, else `ValueError`.
   - `recommend_classification` always returns `review_status="pending"`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_money_pulse_sums_exactly():          # ten 0.10 expenses in one month
@@ -573,12 +575,12 @@ def test_api_cluster_count_is_clusters_found(tmp_path):   # six identical rows, 
     assert body["clusters"]["cluster_count"] == 1
 ```
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_money_pulse.py tests/test_classification_analytics.py tests/test_classification.py tests/test_api -q -p no:cacheprovider`
 Expected: 6 failures.
 
-- [ ] **Step 3: Implement the changes**
+- [x] **Step 3: Implement the changes**
 - Sum in cents with `to_minor_units` in `report.py` and `analytics.py`.
 - Suppress the food share when any amount is non-finite, and when the period has no rows (exact reason text: `"No ledger rows for this period"`).
 - Filter cluster members to expense rows and use expenses only. Put the remaining limit in the code: `# shortcut: transfers paid out look like expenses without a flow mapping; pass the API's semantic flow map when clusters drive decisions`.
@@ -586,12 +588,12 @@ Expected: 6 failures.
 - Make `recommend_classification` return `"pending"` and put the gate outcome in `rationale`.
 - In `services.py`: `cluster_count=len(clusters.aggregate_descriptors)`. Log analytics exceptions with `logging.getLogger(__name__).exception(...)`, without the payload, instead of a bare swallow.
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: the Python test command.
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/report.py finance_workflow/analytics.py finance_workflow/classification.py finance_workflow/api/services.py tests/test_money_pulse.py tests/test_classification_analytics.py tests/test_classification.py tests/test_api/test_transactions_and_taxonomy.py
