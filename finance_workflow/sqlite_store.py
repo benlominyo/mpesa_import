@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -78,7 +79,15 @@ def to_minor_units(amount: float | int | None) -> int | None:
 def _connect(db_path: Path | str) -> sqlite3.Connection:
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(path.parent, 0o700)
+    except OSError:
+        pass
     conn = sqlite3.connect(str(path))
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -135,7 +144,8 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
                 dimension TEXT NOT NULL CHECK (dimension IN ('purpose', 'flow', 'tag')),
                 parent_id TEXT,
                 display_name TEXT NOT NULL,
-                active INTEGER NOT NULL CHECK (active IN (0, 1))
+                active INTEGER NOT NULL CHECK (active IN (0, 1)),
+                UNIQUE (label_id, dimension)
             )
             """
         )
@@ -164,14 +174,15 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
             CREATE TABLE IF NOT EXISTS transaction_labels (
                 transaction_id TEXT NOT NULL REFERENCES transactions(transaction_id) ON DELETE CASCADE,
                 dimension TEXT NOT NULL CHECK (dimension IN ('purpose', 'flow', 'tag')),
-                label_id TEXT NOT NULL REFERENCES taxonomy_nodes(label_id) ON DELETE CASCADE,
+                label_id TEXT NOT NULL,
                 assignment_method TEXT NOT NULL CHECK (
-                    assignment_method IN ('manual', 'rule', 'model', 'legacy', 'migration')
+                    assignment_method IN ('manual', 'approved_rule', 'model', 'legacy', 'migration')
                 ),
                 review_status TEXT NOT NULL CHECK (
                     review_status IN ('pending', 'owner-approved', 'rejected')
                 ),
-                PRIMARY KEY (transaction_id, dimension, label_id)
+                PRIMARY KEY (transaction_id, dimension, label_id),
+                FOREIGN KEY (label_id, dimension) REFERENCES taxonomy_nodes(label_id, dimension) ON DELETE CASCADE
             )
             """
         )
@@ -485,7 +496,7 @@ def query_transactions(
                 "tag_names": tag_names,
                 "review_status": review_status,
                 "assignment_method": assignment_method,
-                "exception_reason": None,
+                "exception_reason": "",
             }
         )
 

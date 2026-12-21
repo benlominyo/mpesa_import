@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+import os
 import sqlite3
+import stat
 from datetime import date
 
 import pytest
@@ -149,7 +151,7 @@ def _synthetic_snapshot(
                 transaction_id="tx-2",
                 dimension="purpose",
                 label_id="purpose:food",
-                assignment_method="rule",
+                assignment_method="approved_rule",
                 review_status="pending",
             ),
         )
@@ -231,6 +233,35 @@ def test_schema_enforces_foreign_keys_and_checks(tmp_path) -> None:
                 VALUES ('a-missing', 'no-such-merchant', 'abc', 'exact', 1)
                 """
             )
+        # Cross-dimension label must be rejected by composite FK
+        conn.execute(
+            """
+            INSERT INTO transactions (transaction_id, period, date_iso, description, source_sheet, source_row)
+            VALUES ('tx-x', '2026-01', '2026-01-01', 'Test', '2026-01', 1)
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO taxonomy_nodes (label_id, dimension, parent_id, display_name, active)
+            VALUES ('flow:expense', 'flow', NULL, 'Expense', 1)
+            """
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                """
+                INSERT INTO transaction_labels (transaction_id, dimension, label_id, assignment_method, review_status)
+                VALUES ('tx-x', 'purpose', 'flow:expense', 'manual', 'owner-approved')
+                """
+            )
+
+
+def test_restrictive_permissions_on_posix(tmp_path) -> None:
+    db_dir = tmp_path / "restricted"
+    db_path = db_dir / "finance.sqlite3"
+    initialize_database(db_path)
+    if os.name != "nt":
+        assert stat.S_IMODE(db_dir.stat().st_mode) == 0o700
+        assert stat.S_IMODE(db_path.stat().st_mode) == 0o600
 
 
 def test_refresh_and_cache_status_lifecycle(tmp_path) -> None:
@@ -265,6 +296,7 @@ def test_query_transactions_filters_pagination_and_parameterization(tmp_path) ->
     assert page.items[0]["expense_minor"] == 12345
     assert page.items[0]["income_minor"] is None
     assert sorted(page.items[0]["tag_names"]) == ["Essential", "Weekly"]
+    assert page.items[0]["exception_reason"] == ""
 
     # Quote-like search text must be safely parameterized
     quote_page = query_transactions(
