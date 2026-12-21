@@ -15,7 +15,7 @@ from .models import LedgerTransaction, WorkbookSnapshot
 from .taxonomy import TaxonomyNode
 
 DEFAULT_SQLITE_PATH = Path("local-data") / "finance.sqlite3"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 CacheStatus = Literal["current", "stale", "missing"]
 
@@ -78,11 +78,25 @@ def to_minor_units(amount: float | int | None) -> int | None:
 
 def _connect(db_path: Path | str) -> sqlite3.Connection:
     path = Path(db_path)
+    parent_existed = path.parent.exists()
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        os.chmod(path.parent, 0o700)
-    except OSError:
-        pass
+        default_data_dir = DEFAULT_SQLITE_PATH.parent.resolve(strict=False)
+        requested_data_dir = path.parent.resolve(strict=False)
+        is_existing_app_data_dir = (
+            parent_existed
+            and requested_data_dir == default_data_dir
+            and not path.parent.is_symlink()
+        )
+    except (OSError, RuntimeError):
+        # If symlink resolution fails, do not change permissions on an
+        # existing directory whose ownership cannot be established safely.
+        is_existing_app_data_dir = False
+    if not parent_existed or is_existing_app_data_dir:
+        try:
+            os.chmod(path.parent, 0o700)
+        except OSError:
+            pass
     conn = sqlite3.connect(str(path))
     try:
         os.chmod(path, 0o600)
@@ -91,6 +105,72 @@ def _connect(db_path: Path | str) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
+
+
+def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
+    """Upgrade a v1 SQLite index to v2 (composite FK and OpenAPI-aligned enums)."""
+    conn.execute(
+        """
+        CREATE TABLE taxonomy_nodes_v2 (
+            label_id TEXT PRIMARY KEY,
+            dimension TEXT NOT NULL CHECK (dimension IN ('purpose', 'flow', 'tag')),
+            parent_id TEXT,
+            display_name TEXT NOT NULL,
+            active INTEGER NOT NULL CHECK (active IN (0, 1)),
+            UNIQUE (label_id, dimension)
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO taxonomy_nodes_v2 (label_id, dimension, parent_id, display_name, active)
+        SELECT label_id, dimension, parent_id, display_name, active
+        FROM taxonomy_nodes
+        """
+    )
+    conn.execute("DROP TABLE taxonomy_nodes")
+    conn.execute("ALTER TABLE taxonomy_nodes_v2 RENAME TO taxonomy_nodes")
+
+    conn.execute(
+        """
+        CREATE TABLE transaction_labels_v2 (
+            transaction_id TEXT NOT NULL REFERENCES transactions(transaction_id) ON DELETE CASCADE,
+            dimension TEXT NOT NULL CHECK (dimension IN ('purpose', 'flow', 'tag')),
+            label_id TEXT NOT NULL,
+            assignment_method TEXT NOT NULL CHECK (
+                assignment_method IN ('manual', 'approved_rule', 'model', 'legacy')
+            ),
+            review_status TEXT NOT NULL CHECK (
+                review_status IN ('pending', 'owner-approved')
+            ),
+            PRIMARY KEY (transaction_id, dimension, label_id),
+            FOREIGN KEY (label_id, dimension) REFERENCES taxonomy_nodes(label_id, dimension) ON DELETE CASCADE
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO transaction_labels_v2 (
+            transaction_id, dimension, label_id, assignment_method, review_status
+        )
+        SELECT
+            tl.transaction_id,
+            tl.dimension,
+            tl.label_id,
+            CASE WHEN tl.assignment_method = 'rule' THEN 'approved_rule' ELSE tl.assignment_method END,
+            tl.review_status
+        FROM transaction_labels tl
+        JOIN taxonomy_nodes tn
+          ON tn.label_id = tl.label_id AND tn.dimension = tl.dimension
+        WHERE tl.assignment_method IN ('manual', 'rule', 'approved_rule', 'model', 'legacy')
+          AND tl.review_status IN ('pending', 'owner-approved')
+        """
+    )
+    conn.execute("DROP TABLE transaction_labels")
+    conn.execute("ALTER TABLE transaction_labels_v2 RENAME TO transaction_labels")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_tx_labels_tx_dim ON transaction_labels(transaction_id, dimension)"
+    )
 
 
 def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
@@ -105,10 +185,30 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
             """
         )
         row = conn.execute(
-            "SELECT version FROM schema_migrations WHERE version = ?",
-            (SCHEMA_VERSION,),
+            "SELECT MAX(version) AS max_version FROM schema_migrations"
         ).fetchone()
-        if row is not None:
+        current_version = int(row["max_version"]) if row and row["max_version"] is not None else 0
+        if current_version >= SCHEMA_VERSION:
+            return
+        if current_version == 1:
+            # SQLite DDL is transactional, but only after an explicit BEGIN.
+            # Disable FK enforcement before the transaction because the table
+            # rebuild temporarily drops and recreates referenced tables.
+            conn.execute("PRAGMA foreign_keys = OFF")
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                _migrate_v1_to_v2(conn)
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    (SCHEMA_VERSION, datetime.now(timezone.utc).isoformat()),
+                )
+                conn.commit()
+            except BaseException:
+                if conn.in_transaction:
+                    conn.rollback()
+                raise
+            finally:
+                conn.execute("PRAGMA foreign_keys = ON")
             return
 
         conn.execute(
@@ -176,10 +276,10 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
                 dimension TEXT NOT NULL CHECK (dimension IN ('purpose', 'flow', 'tag')),
                 label_id TEXT NOT NULL,
                 assignment_method TEXT NOT NULL CHECK (
-                    assignment_method IN ('manual', 'approved_rule', 'model', 'legacy', 'migration')
+                    assignment_method IN ('manual', 'approved_rule', 'model', 'legacy')
                 ),
                 review_status TEXT NOT NULL CHECK (
-                    review_status IN ('pending', 'owner-approved', 'rejected')
+                    review_status IN ('pending', 'owner-approved')
                 ),
                 PRIMARY KEY (transaction_id, dimension, label_id),
                 FOREIGN KEY (label_id, dimension) REFERENCES taxonomy_nodes(label_id, dimension) ON DELETE CASCADE

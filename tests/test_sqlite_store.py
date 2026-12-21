@@ -10,6 +10,7 @@ from datetime import date
 
 import pytest
 
+from finance_workflow import sqlite_store
 from finance_workflow.models import LedgerTransaction, WorkbookSnapshot
 from finance_workflow.sqlite_store import (
     CacheRefreshResult,
@@ -194,7 +195,7 @@ def test_initialize_database_creates_schema_and_migrations(tmp_path) -> None:
 
     with sqlite3.connect(db_path) as conn:
         versions = conn.execute("SELECT version FROM schema_migrations").fetchall()
-        assert versions == [(1,)]
+        assert versions == [(2,)]
 
         tables = {
             row[0]
@@ -262,6 +263,45 @@ def test_restrictive_permissions_on_posix(tmp_path) -> None:
     if os.name != "nt":
         assert stat.S_IMODE(db_dir.stat().st_mode) == 0o700
         assert stat.S_IMODE(db_path.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes are not available")
+def test_existing_default_data_directory_is_restricted_on_posix(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    db_dir = tmp_path / "local-data"
+    db_dir.mkdir()
+    os.chmod(db_dir, 0o755)
+
+    initialize_database()
+
+    assert stat.S_IMODE(db_dir.stat().st_mode) == 0o700
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes are not available")
+def test_existing_caller_directory_is_not_restricted_on_posix(tmp_path) -> None:
+    db_dir = tmp_path / "shared-data"
+    db_dir.mkdir()
+    os.chmod(db_dir, 0o750)
+
+    initialize_database(db_dir / "finance.sqlite3")
+
+    assert stat.S_IMODE(db_dir.stat().st_mode) == 0o750
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes are not available")
+def test_symlink_dotdot_path_does_not_restrict_unrelated_directory(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    redirected_parent = tmp_path / "outside" / "child"
+    redirected_parent.mkdir(parents=True)
+    caller_data_dir = tmp_path / "outside" / "local-data"
+    caller_data_dir.mkdir()
+    os.chmod(caller_data_dir, 0o750)
+    (tmp_path / "link").symlink_to(redirected_parent, target_is_directory=True)
+    db_path = tmp_path / "link" / ".." / "local-data" / "finance.sqlite3"
+
+    initialize_database(db_path)
+
+    assert stat.S_IMODE(caller_data_dir.stat().st_mode) == 0o750
 
 
 def test_refresh_and_cache_status_lifecycle(tmp_path) -> None:
@@ -338,3 +378,159 @@ def test_query_monthly_sql_matches_python_aggregates(tmp_path) -> None:
     assert empty_summary.transaction_count == 0
     assert empty_summary.income_minor == 0
     assert empty_summary.expense_minor == 0
+
+
+def _create_v1_database(db_path) -> None:
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (1, '2026-12-20T00:00:00+00:00')"
+        )
+        conn.execute(
+            """
+            CREATE TABLE workbook_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                fingerprint TEXT NOT NULL,
+                taxonomy_fingerprint TEXT NOT NULL,
+                refreshed_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE transactions (
+                transaction_id TEXT PRIMARY KEY,
+                period TEXT,
+                date_iso TEXT,
+                description TEXT NOT NULL,
+                legacy_category TEXT,
+                income_minor INTEGER,
+                expense_minor INTEGER,
+                balance_minor INTEGER,
+                source_sheet TEXT NOT NULL,
+                source_row INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE taxonomy_nodes (
+                label_id TEXT PRIMARY KEY,
+                dimension TEXT NOT NULL CHECK (dimension IN ('purpose', 'flow', 'tag')),
+                parent_id TEXT,
+                display_name TEXT NOT NULL,
+                active INTEGER NOT NULL CHECK (active IN (0, 1))
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE merchants (
+                merchant_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                active INTEGER NOT NULL CHECK (active IN (0, 1))
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE merchant_aliases (
+                alias_id TEXT PRIMARY KEY,
+                merchant_id TEXT NOT NULL REFERENCES merchants(merchant_id) ON DELETE CASCADE,
+                normalized_pattern TEXT NOT NULL,
+                match_type TEXT NOT NULL CHECK (match_type IN ('exact', 'contains', 'regex')),
+                active INTEGER NOT NULL CHECK (active IN (0, 1))
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE transaction_labels (
+                transaction_id TEXT NOT NULL REFERENCES transactions(transaction_id) ON DELETE CASCADE,
+                dimension TEXT NOT NULL CHECK (dimension IN ('purpose', 'flow', 'tag')),
+                label_id TEXT NOT NULL REFERENCES taxonomy_nodes(label_id) ON DELETE CASCADE,
+                assignment_method TEXT NOT NULL CHECK (
+                    assignment_method IN ('manual', 'rule', 'model', 'legacy', 'migration')
+                ),
+                review_status TEXT NOT NULL CHECK (
+                    review_status IN ('pending', 'owner-approved', 'rejected')
+                ),
+                PRIMARY KEY (transaction_id, dimension, label_id)
+            )
+            """
+        )
+        conn.commit()
+
+
+def test_v1_to_v2_migration_upgrades_existing_db(tmp_path) -> None:
+    db_path = tmp_path / "legacy_v1.sqlite3"
+    _create_v1_database(db_path)
+
+    snapshot = _synthetic_snapshot(fingerprint="fp-v2")
+    result = refresh_from_snapshot(db_path, snapshot, taxonomy_fingerprint="tax-v2")
+    assert result.label_count == 5
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
+        assert versions == [1, 2]
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                """
+                INSERT INTO transaction_labels (transaction_id, dimension, label_id, assignment_method, review_status)
+                VALUES ('tx-3', 'purpose', 'flow:expense', 'manual', 'owner-approved')
+                """
+            )
+
+
+def test_v1_to_v2_migration_failure_rolls_back_and_can_retry(tmp_path, monkeypatch) -> None:
+    db_path = tmp_path / "legacy_v1.sqlite3"
+    _create_v1_database(db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO transactions (transaction_id, description, source_sheet, source_row) "
+            "VALUES ('tx-existing', 'Synthetic legacy row', '2026-01', 2)"
+        )
+        conn.execute(
+            "INSERT INTO taxonomy_nodes (label_id, dimension, parent_id, display_name, active) "
+            "VALUES ('purpose:food', 'purpose', NULL, 'Food', 1)"
+        )
+        conn.execute(
+            "INSERT INTO transaction_labels "
+            "(transaction_id, dimension, label_id, assignment_method, review_status) "
+            "VALUES ('tx-existing', 'purpose', 'purpose:food', 'rule', 'owner-approved')"
+        )
+
+    migrate = sqlite_store._migrate_v1_to_v2
+
+    def migrate_then_fail(conn) -> None:
+        migrate(conn)
+        raise RuntimeError("injected failure after schema replacement")
+
+    monkeypatch.setattr(sqlite_store, "_migrate_v1_to_v2", migrate_then_fail)
+    with pytest.raises(RuntimeError, match="injected failure"):
+        initialize_database(db_path)
+
+    with sqlite3.connect(db_path) as conn:
+        versions = [row[0] for row in conn.execute("SELECT version FROM schema_migrations")]
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        labels = conn.execute(
+            "SELECT assignment_method FROM transaction_labels WHERE transaction_id = 'tx-existing'"
+        ).fetchall()
+    assert versions == [1]
+    assert "taxonomy_nodes_v2" not in tables
+    assert labels == [("rule",)]
+
+    monkeypatch.setattr(sqlite_store, "_migrate_v1_to_v2", migrate)
+    initialize_database(db_path)
+
+    with sqlite3.connect(db_path) as conn:
+        versions = [row[0] for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
+        labels = conn.execute(
+            "SELECT transaction_id, label_id, assignment_method, review_status "
+            "FROM transaction_labels WHERE transaction_id = 'tx-existing'"
+        ).fetchall()
+    assert versions == [1, 2]
+    assert labels == [("tx-existing", "purpose:food", "approved_rule", "owner-approved")]
