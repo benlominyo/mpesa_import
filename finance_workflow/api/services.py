@@ -226,7 +226,9 @@ class FinanceApiService:
         try:
             fd, raw_path = tempfile.mkstemp(prefix="finance-review-", suffix=".pdf")
             temp_path = Path(raw_path)
-            os.fchmod(fd, 0o600)
+            # mkstemp already creates the file owner-only on POSIX; os.fchmod does not exist on Windows.
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
             with os.fdopen(fd, "wb") as target:
                 while True:
                     chunk = upload.read(UPLOAD_CHUNK_BYTES)

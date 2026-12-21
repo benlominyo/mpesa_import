@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -249,6 +250,16 @@ def test_api_errors_do_not_echo_financial_payload(tmp_path: Path, monkeypatch) -
     assert response.status_code == 404
     assert private_text not in response.text
     assert "987654321" not in response.text
+
+
+def test_preview_upload_works_without_fchmod(tmp_path: Path, monkeypatch) -> None:
+    # Windows has no os.fchmod; spooling the upload must not depend on it.
+    client = _client(tmp_path, monkeypatch)
+    monkeypatch.delattr(os, "fchmod", raising=False)
+
+    body = _create_preview(client)
+
+    assert body["preview_id"]
 
 
 def test_pdf_upload_limit_is_enforced(tmp_path: Path, monkeypatch) -> None:
