@@ -204,7 +204,7 @@ git commit -m "fix(workbook): reject non-finite amounts, hoist header lookup, al
   - `preview_edits` reports `source_row_not_found` for every unmatched edit.
   - `apply_preview` refuses a preview with no `row_proposals` and no `table_proposals` with code `no_changes`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_append_below_header_when_blank_row_above_title(tmp_path):
@@ -241,12 +241,12 @@ def test_unknown_edit_row_is_reported_and_empty_preview_cannot_apply(tmp_path):
 
 `_legacy_append_preview(wb, description)` is a test helper. It builds the ID-less append `ChangePreview` that `/tmp/mpesa_audit/check_findings.py::append_row` builds.
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_workbook_operations.py -q -p no:cacheprovider`
 Expected: 5 failures that match the audit symptoms.
 
-- [ ] **Step 3: Implement the changes**
+- [x] **Step 3: Implement the changes**
 - Header: replace the L662-668 search with `inspect_schema(workbook_path).header_rows[proposal.destination_sheet]`. Compute it once, before the loop, under the writer lock.
 - Delete the second Balance-formula block (L691-694).
 - Backup name: use `%f`.
@@ -254,12 +254,12 @@ Expected: 5 failures that match the audit symptoms.
 - In `preview_edits`, replace the silent `continue` at L61-62 with a `source_row_not_found` issue.
 - At the top of `apply_preview`, after the confirmation check, return `no_changes` when there are no row or table proposals.
 
-- [ ] **Step 4: Run the tests and confirm they pass**
+- [x] **Step 4: Run the tests and confirm they pass**
 
 Run: the Python test command.
 Expected: all pass. The existing `test_formula_and_validation_survive_append` still passes.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/operations.py tests/test_workbook_operations.py
