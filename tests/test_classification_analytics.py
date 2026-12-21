@@ -1,3 +1,4 @@
+import pytest
 import io
 from dataclasses import replace
 
@@ -282,3 +283,68 @@ def test_cluster_members_rejects_stale_source_and_invalid_cluster() -> None:
         assert "cluster" in str(exc).casefold()
     else:
         raise AssertionError("invalid cluster id was accepted")
+
+
+def _food_snapshot(transactions, *, flow_ids=("flow_expense", "flow_income", "flow_transfer", "flow_refund")):
+    from finance_workflow.models import WorkbookSnapshot as _Snap
+    from finance_workflow.taxonomy import TaxonomyNode as _Node
+
+    semantics = ("expense", "income", "transfer", "refund")
+    nodes = tuple(_Node(flow_id, "flow", semantic.title(), None, True) for flow_id, semantic in zip(flow_ids, semantics))
+    return _Snap(path="synthetic", fingerprint_sha256="f", transactions=tuple(transactions), taxonomy_nodes=nodes)
+
+
+def _expense(index: int, expenses: float, *, period: str = "2026-01"):
+    from finance_workflow.models import LedgerTransaction as _Tx
+
+    return _Tx(month="January", date="2026-01-05", description=f"Synthetic {index}", category=None,
+               income=None, expenses=expenses, balance=None, source_sheet="January", source_row=index + 5,
+               period=period, transaction_id=f"tx-food-{index}")
+
+
+_FLOW_MAP = {"expense": "flow_expense", "income": "flow_income", "transfer": "flow_transfer", "refund": "flow_refund"}
+
+
+def test_food_share_suppresses_non_finite_amounts() -> None:
+    snapshot = _food_snapshot([_expense(1, 10.0), _expense(2, float("inf"))])
+
+    report = build_food_share(snapshot, period="2026-01", food_purpose_ids=frozenset(), flow_mapping=_FLOW_MAP)
+
+    assert report.suppressed_reason is not None
+
+
+def test_food_share_suppresses_empty_period() -> None:
+    snapshot = _food_snapshot([_expense(1, 10.0)])
+
+    report = build_food_share(snapshot, period="2026-03", food_purpose_ids=frozenset(), flow_mapping=_FLOW_MAP)
+
+    assert report.suppressed_reason == "No ledger rows for this period"
+
+
+def test_clusters_ignore_income_rows() -> None:
+    from finance_workflow.models import LedgerTransaction as _Tx
+
+    expenses = [10.0, 12.0, 30.0, 32.0, 500.0, 510.0, 20.0, 22.0]
+    labels = ["grocer", "grocer", "fuel", "fuel", "rent", "rent", "utility", "utility"]
+    transactions = [
+        _Tx(month="January", date="2026-01-05", description=f"synthetic {label}", category=None,
+            income=None, expenses=amount, balance=None, source_sheet="January", source_row=index + 5,
+            period="2026-01", transaction_id=f"tx-cluster-{index}")
+        for index, (amount, label) in enumerate(zip(expenses, labels))
+    ]
+    transactions.append(_Tx(month="January", date="2026-01-05", description="synthetic salary", category=None,
+                            income=50000.0, expenses=None, balance=None, source_sheet="January", source_row=50,
+                            period="2026-01", transaction_id="tx-cluster-income"))
+    snapshot = _food_snapshot(transactions)
+
+    report = discover_clusters(snapshot, period="2026-01", n_clusters=2)
+
+    assert sum(item["member_count"] for item in report.aggregate_descriptors) == 8
+    assert all(item["aggregate_mean"] < 50000 for item in report.aggregate_descriptors)
+
+
+def test_cluster_random_state_must_be_an_integer() -> None:
+    snapshot = _food_snapshot([_expense(index, 10.0 + index) for index in range(8)])
+
+    with pytest.raises(ValueError):
+        discover_clusters(snapshot, period="2026-01", n_clusters=2, random_state=None)

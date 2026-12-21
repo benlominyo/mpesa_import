@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import tempfile
 from dataclasses import dataclass
@@ -44,6 +45,7 @@ from .schemas import (
 )
 
 MAX_PDF_BYTES = 25 * 1024 * 1024
+logger = logging.getLogger(__name__)
 UPLOAD_CHUNK_BYTES = 64 * 1024
 
 
@@ -459,16 +461,19 @@ class FinanceApiService:
         )
         try:
             food = build_food_share(snapshot, period=period, food_purpose_ids=food_ids, flow_mapping=semantic_flow)
-        except Exception:
+        except Exception as exc:
+            # Log the error type only: the message and payload can carry ledger amounts.
+            logger.warning("Food share unavailable: %s", type(exc).__name__)
             food = None
         try:
             clusters = discover_clusters(snapshot, period=period, n_clusters=2)
             cluster_summary = ClusterSummary(
                 provisional=True,
-                cluster_count=clusters.chosen_cluster_count if not clusters.suppressed_reason else 0,
+                cluster_count=len(clusters.aggregate_descriptors) if not clusters.suppressed_reason else 0,
                 suppressed_reason=clusters.suppressed_reason,
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning("Cluster analysis unavailable: %s", type(exc).__name__)
             cluster_summary = ClusterSummary(provisional=True, cluster_count=0, suppressed_reason="Cluster analysis is unavailable for this period.")
         return MonthlyAnalytics(
             period=period,

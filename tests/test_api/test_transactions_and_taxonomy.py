@@ -73,3 +73,21 @@ def test_huge_page_number_is_rejected_not_500(tmp_path: Path) -> None:
     response = client.get("/api/v1/transactions", params={"page": 10**18})
 
     assert response.status_code == 422
+
+
+def test_api_cluster_count_is_clusters_found(tmp_path: Path) -> None:
+    from openpyxl import load_workbook as _load
+
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    book = _load(workbook)
+    sheet = book["January"]
+    sheet.delete_rows(5, 2)
+    for index in range(6):
+        sheet.append(["January", "2026-01-05", "Synthetic Shop", "Food", None, 10.0, None, f"tx-same-{index}"])
+    book.save(workbook)
+    client = TestClient(create_app(workbook, tmp_path / "cache.sqlite3"), base_url="http://127.0.0.1")
+    assert client.post("/api/v1/workbook/refresh", headers={"Origin": "http://127.0.0.1"}).status_code == 200
+
+    body = client.get("/api/v1/analytics/monthly", params={"period": "2026-01"}).json()
+
+    assert body["clusters"]["cluster_count"] == 1
