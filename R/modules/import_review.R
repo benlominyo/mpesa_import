@@ -166,7 +166,6 @@ python_resolve_import_decisions <- function(preview, decisions, python_path = NU
   preview$duplicate_candidates <- lapply(reticulate::py_to_r(resolved$duplicate_candidates), python_duplicate_candidate_to_r)
   preview$source_fingerprint <- as.character(resolved$source_fingerprint)
   preview$taxonomy_fingerprint <- as.character(resolved$taxonomy_fingerprint)
-  preview$decisions_staged <- TRUE
   preview
 }
 

@@ -91,8 +91,14 @@ dashboard_cluster_summary_text <- function(summary) {
   paste(details, collapse = "\n")
 }
 
+analytics_root_node <- function(node) {
+  parent <- node$parent_id
+  is.null(parent) || !length(parent) || is.na(parent[[1]]) || !nzchar(as.character(parent[[1]]))
+}
+
 analytics_active_flow_choices <- function(snapshot) {
-  flows <- Filter(function(node) isTRUE(node$active) && identical(as.character(node$dimension %||% ""), "flow"),
+  flows <- Filter(function(node) isTRUE(node$active) && identical(as.character(node$dimension %||% ""), "flow") &&
+      analytics_root_node(node),
     .analytics_taxonomy_nodes(snapshot))
   if (!length(flows)) return(stats::setNames(character(), character()))
   ids <- vapply(flows, function(node) as.character(node$label_id %||% ""), character(1))
@@ -125,11 +131,13 @@ analytics_period_choices <- function(snapshot) {
     seen <- c(seen, current)
     current_node <- nodes_by_id[[current]]
     if (!isTRUE(current_node$active) || !identical(as.character(current_node$dimension), "purpose")) return("")
-    path <- c(as.character(current_node$display_name %||% ""), path)
+    display <- as.character(current_node$display_name %||% "")
+    if (!nzchar(display)) return("")  # same rule as classification_node_path: a blank segment voids the path
+    path <- c(display, path)
     parent <- current_node$parent_id
     current <- if (is.null(parent) || !length(parent) || is.na(parent[[1]]) || !nzchar(as.character(parent[[1]]))) "" else as.character(parent[[1]])
   }
-  paste(path[nzchar(path)], collapse = " > ")
+  paste(path, collapse = " > ")
 }
 
 analytics_active_purpose_choices <- function(snapshot) {
@@ -174,7 +182,8 @@ analytics_flow_mapping <- function(snapshot, selections) {
   values <- vapply(required, function(key) as.character(selections[[key]] %||% ""), character(1))
   if (any(!nzchar(values))) return(list(valid = FALSE, reason = "Select all four Flow meanings; no semantic ID is inferred."))
   if (anyDuplicated(values)) return(list(valid = FALSE, reason = "Choose four distinct active Flow IDs."))
-  active_flow_ids <- vapply(Filter(function(node) isTRUE(node$active) && identical(as.character(node$dimension %||% ""), "flow"),
+  active_flow_ids <- vapply(Filter(function(node) isTRUE(node$active) && identical(as.character(node$dimension %||% ""), "flow") &&
+      analytics_root_node(node),
     .analytics_taxonomy_nodes(snapshot)), function(node) as.character(node$label_id), character(1))
   if (any(!values %in% active_flow_ids)) return(list(valid = FALSE, reason = "Each selection must be an active Flow ID."))
   list(valid = TRUE, reason = "", mapping = as.list(stats::setNames(values, required)))
@@ -199,13 +208,6 @@ analytics_request_validation <- function(snapshot, period, food_root_id, flow_se
   list(valid = TRUE, reason = "", period = period, food_purpose_ids = purpose_ids,
     flow_mapping = flows$mapping, n_clusters = cluster_count, random_state = 42L,
     feature_mode = as.character(feature_mode))
-}
-
-dashboard_totals <- function(snapshot) {
-  rows <- normalize_ledger_rows(snapshot)
-  income <- sum(rows$income, na.rm = TRUE)
-  expenses <- sum(rows$expenses, na.rm = TRUE)
-  list(income = income, expenses = expenses, net = income - expenses)
 }
 
 dashboard_quality_warnings <- function(snapshot) {

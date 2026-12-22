@@ -155,7 +155,6 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
           preview$classification_choices <- choices
           preview$active_purpose_leaf_ids <- unname(choices$purpose)
           preview$source_file_fingerprint <- statement_hash
-          preview$review_taxonomy_fingerprint <- fresh_snapshot$taxonomy_fingerprint
         }
       }
       if (should_replace_staged(preview)) {
@@ -203,7 +202,6 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       resolved$classification_choices <- preview$classification_choices
       resolved$review_kind <- "import"
       resolved$source_file_fingerprint <- preview$source_file_fingerprint
-      resolved$review_taxonomy_fingerprint <- preview$review_taxonomy_fingerprint
       stagedPreview(resolved)
       reset_apply_confirmation()
       applyStatus(if (classification_review_complete(resolved)) {
@@ -492,7 +490,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       rows <- classification_review_rows(current)
       if (!nrow(rows)) return(data.frame())
       rows$tags <- vapply(rows$tags, function(values) paste(values, collapse = ", "), character(1))
-      rows[c("transaction_id", "source_sheet", "source_row", "purpose_path", "flow", "merchant", "tags", "assignment_method", "review_status", "pending", "exception_reason")]
+      rows[c("transaction_id", "source_sheet", "source_row", "purpose_path", "flow", "suggested_merchant", "tags", "assignment_method", "review_status", "pending", "exception_reason")]
     }, bordered = TRUE, striped = TRUE)
 
     output$changePreview <- shiny::renderText({

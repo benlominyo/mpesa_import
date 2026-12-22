@@ -38,7 +38,3 @@ normalize_ledger_rows <- function(snapshot) {
 `%||%` <- function(left, right) {
   if (is.null(left) || (length(left) == 1 && is.na(left))) right else left
 }
-
-should_refresh_snapshot <- function(last_mtime, current_mtime, user_action = FALSE) {
-  isTRUE(user_action) || !identical(last_mtime, current_mtime)
-}

@@ -1,34 +1,3 @@
-plain_classification_snapshot <- function(snapshot) {
-  stopifnot(is.list(snapshot))
-  taxonomy <- lapply(snapshot$taxonomy_nodes %||% snapshot$taxonomy %||% list(), function(node) list(
-    label_id = as.character(node$label_id %||% ""),
-    dimension = as.character(node$dimension %||% ""),
-    display_name = as.character(node$display_name %||% ""),
-    parent_id = if (is.null(node$parent_id)) NULL else as.character(node$parent_id),
-    active = isTRUE(node$active)
-  ))
-  merchants <- lapply(snapshot$merchants %||% list(), function(merchant) list(
-    merchant_id = as.character(merchant$merchant_id %||% ""),
-    display_name = as.character(merchant$display_name %||% ""),
-    active = isTRUE(merchant$active)
-  ))
-  merchant_aliases <- lapply(snapshot$merchant_aliases %||% list(), function(alias) list(
-    alias_id = as.character(alias$alias_id %||% ""),
-    merchant_id = as.character(alias$merchant_id %||% ""),
-    normalized_pattern = as.character(alias$normalized_pattern %||% ""),
-    match_type = as.character(alias$match_type %||% ""),
-    active = isTRUE(alias$active)
-  ))
-  transaction_labels <- lapply(snapshot$transaction_labels %||% list(), function(label) list(
-    transaction_id = as.character(label$transaction_id %||% ""),
-    dimension = as.character(label$dimension %||% ""),
-    label_id = as.character(label$label_id %||% ""),
-    assignment_method = as.character(label$assignment_method %||% ""),
-    review_status = as.character(label$review_status %||% "pending")
-  ))
-  list(taxonomy = taxonomy, merchants = merchants, merchant_aliases = merchant_aliases, transaction_labels = transaction_labels)
-}
-
 resolve_repo_path <- function(path, repo_root) {
   if (is.null(path) || length(path) != 1L || is.na(path)) return("")
   path <- trimws(path)
