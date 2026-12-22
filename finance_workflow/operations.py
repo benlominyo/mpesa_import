@@ -598,6 +598,15 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
             issue = _issue("stale_taxonomy_fingerprint", "Taxonomy changed after preview")
             return (ApplyResult(False, "Stale taxonomy preview", (issue,)), None)
 
+    # Staged drafts are written whenever present, so validate them even without classification.
+    staged = preview.taxonomy_additions or TaxonomyAdditions()
+    if staged.nodes or staged.merchants:
+        if snapshot is None:
+            snapshot = read_snapshot(workbook_path)
+        addition_issues = validate_additions(staged, snapshot)
+        if addition_issues:
+            return (ApplyResult(False, "New entries are invalid", addition_issues), None)
+
     new_labels: tuple[TransactionLabel, ...] = ()
     aliases_to_write: tuple[MerchantAlias, ...] = ()
     expected_aliases: tuple[MerchantAlias, ...] = ()
@@ -608,10 +617,7 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
         registry_errors = [issue for issue in snapshot.issues if issue.severity == "error"]
         if registry_errors:
             return (ApplyResult(False, "Workbook classification registry is invalid", tuple(registry_errors)), None)
-        additions = preview.taxonomy_additions or TaxonomyAdditions()
-        addition_issues = validate_additions(additions, snapshot)
-        if addition_issues:
-            return (ApplyResult(False, "New entries are invalid", addition_issues), None)
+        additions = staged
         classification_issues, new_labels, aliases_to_write, expected_aliases = _prepare_import_metadata(
             applicable_rows,
             snapshot,

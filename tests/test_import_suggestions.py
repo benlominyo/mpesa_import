@@ -252,3 +252,34 @@ def test_import_apply_rejects_invalid_draft_without_writing(tmp_path: Path) -> N
     assert not result.success
     assert "invalid_name" in {i.code for i in result.issues}
     assert read_snapshot(workbook).fingerprint_sha256 == before
+
+
+def _legacy_append_preview(workbook: Path, purpose_name: str):
+    from finance_workflow.models import ChangePreview, RowProposal
+    from finance_workflow.taxonomy import TaxonomyNode
+    from finance_workflow.taxonomy_additions import TaxonomyAdditions
+
+    return ChangePreview(
+        source_fingerprint=read_snapshot(workbook).fingerprint_sha256,
+        row_proposals=(RowProposal("January", 0, after={
+            "Date": datetime(2026, 1, 20), "Description": "Synthetic legacy row",
+            "Income": None, "Expenses": 7.5,
+        }),),
+        taxonomy_additions=TaxonomyAdditions(
+            nodes=(TaxonomyNode("purpose-" + "f" * 32, "purpose", purpose_name, None, True),),
+        ),
+    )
+
+
+def test_unclassified_apply_still_validates_staged_drafts(tmp_path: Path) -> None:
+    from finance_workflow.operations import apply_preview
+
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    before = read_snapshot(workbook).fingerprint_sha256
+    result = apply_preview(workbook, _legacy_append_preview(workbook, "=1+1"), confirmed=True)
+    assert not result.success
+    assert "invalid_name" in {i.code for i in result.issues}
+    assert read_snapshot(workbook).fingerprint_sha256 == before
+
+    ok = apply_preview(workbook, _legacy_append_preview(workbook, "Transport"), confirmed=True)
+    assert ok.success, ok.issues
