@@ -17,6 +17,7 @@ repository root. The default local ledger is
 | Build the browser review app (Node 22+) | `cd web && npm ci && npm run build && cd ..` | `cd web; npm ci; npm run build; cd ..` |
 | Start the review API and app | `python -m finance_workflow.api --workbook data/workbooks/finance.xlsx`, then open `http://127.0.0.1:8765/` | `python -m finance_workflow.api --workbook .\data\workbooks\finance.xlsx`, then open `http://127.0.0.1:8765/` |
 | Review app dev mode | API as above, then `cd web && npm run dev`, open `http://127.0.0.1:5173/` | API as above, then `cd web; npm run dev`, open `http://127.0.0.1:5173/` |
+| Run browser end-to-end tests with installed Chrome (no bundled Chromium; port 5173 free) | `cd web && PLAYWRIGHT_CHANNEL=chrome npm run test:e2e` | `cd web; $env:PLAYWRIGHT_CHANNEL = "chrome"; npm run test:e2e` |
 | Check the default workbook is ignored | `git check-ignore -v data/workbooks/finance.xlsx` | `git check-ignore -v data/workbooks/finance.xlsx` |
 
 Setup details and first-use workflow are in the
@@ -91,6 +92,18 @@ preview. Do not bypass a blocked or stale preview.
 - Encrypted PDFs: an interactive CLI run asks for the password at a prompt.
   The dashboard does not collect passwords yet. Never put a password in a
   command argument, script, or shell history.
+
+## Review app: ledger labels
+
+- `GET /api/v1/ledger/groups`: ledger rows grouped by identical description,
+  with pending suggestions. Query `status` is `needs_review` or `all`.
+- `POST /api/v1/ledger/changes`: `check` previews label changes and new
+  Purpose, Flow, Merchant or Tag entries; `apply` writes them through the
+  guarded workbook write. A changed workbook gives 409 `stale_change`; reload
+  the groups and check again.
+- In **Organize**, Apply replaces Purpose, Flow and Tags on every row of the
+  selected groups. Rows without a Transaction ID cannot be labelled yet.
+  Rename, retire and move of taxonomy entries are Excel-only.
 
 ## Stop and recover
 

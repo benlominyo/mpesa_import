@@ -235,5 +235,33 @@ It rebuilds from the workbook on the next refresh. If an Apply response is
 lost, do not import the statement again until the ledger shows whether it was
 applied.
 
+### Classify transactions
+
+**While importing.** Type in a Purpose, Flow, Merchant or Tag field to search.
+If the name does not exist, choose `Create "..."` to add it. For Purpose, `>`
+makes a sub-category (`Food > Groceries`); a `/` stays part of the name. New
+entries are saved only when you select **Apply**, together with the import.
+Until then, remove one from the **New entries** list. You cannot add a
+sub-category under a category that already has transactions; the app says so
+next to the field.
+
+**Rows already in the ledger.** Open **Organize**.
+
+1. Groups are rows with the same description, ignoring case and punctuation.
+   Search, or switch between **Needs labels** and **All groups**.
+2. Select one or more groups. Fill the form, or press **Use suggestion**.
+   A suggestion is not an approval until you apply it.
+3. Select **Check** and read the result.
+4. Select **Apply**. It replaces the Purpose, Flow and Tags on every row of
+   the selected groups. A Merchant applies to the description.
+
+Rows without a Transaction ID cannot be labelled here yet. If the workbook
+changed (an Excel save, or an import in another tab), Apply is refused and your
+choices stay on screen: reload the groups and check again.
+
+Excel can still edit the Taxonomy and Merchants tables. Rename, retire and move
+are Excel-only for now. The **Ledger** page is read-only for labels; date,
+description and amount edits stay in the R dashboard.
+
 For fast commands and the recovery checklist, see the
 [cheatsheet](cheatsheet.md).
