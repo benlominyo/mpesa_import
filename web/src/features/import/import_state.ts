@@ -1,7 +1,7 @@
 import { ApiProblem, type ApiClient } from "../../api/client";
 import type { components } from "../../api/types";
 import type { ClassificationValues, DuplicateChoice } from "../review/review_state";
-import { createDraftStore, type DraftStore } from "../../state/taxonomy_drafts";
+import { createDraftStore, purposesHeldByOthers, type DraftStore } from "../../state/taxonomy_drafts";
 import { decisionsFor } from "./bulk_review";
 
 type Preview = components["schemas"]["ImportPreview"];
@@ -102,10 +102,12 @@ export function draftsChanged(state: ImportReviewState): ImportReviewState {
   return state.phase === "staged" ? { ...state, phase: "editing", canApply: false, message: null } : state;
 }
 
-/** Every Purpose chosen on the page; a new level must not be added under one of them. */
-export function purposesInUse(state: ImportReviewState, extra: (string | null)[] = []): Set<string> {
-  const ids = [...[...state.rows.values()].map((r) => r.values.purposeLeafId), ...extra];
-  return new Set(ids.filter((id): id is string => id !== null));
+/**
+ * Every Purpose chosen on the page (rows plus `extra`, the batch form), minus
+ * one copy of the asking form's `own`; a new level must not be added under one of them.
+ */
+export function purposesInUse(state: ImportReviewState, extra: (string | null)[] = [], own: string | null = null): Set<string> {
+  return purposesHeldByOthers([...[...state.rows.values()].map((r) => r.values.purposeLeafId), ...extra], own);
 }
 
 export function selectRows(state: ImportReviewState, ids: Iterable<string>, selected: boolean): ImportReviewState {

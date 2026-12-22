@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { components } from "../src/api/types";
-import { createDraftStore } from "../src/state/taxonomy_drafts";
+import { createDraftStore, purposesHeldByOthers } from "../src/state/taxonomy_drafts";
 import { createClassificationForm } from "../src/features/review/classification_form";
 import { activePurposeLeaves, buildImportDecision } from "../src/features/review/review_state";
 
@@ -83,7 +83,7 @@ describe("classification controls", () => {
   });
 
   test("help text states each field's meaning and every field is labelled", () => {
-    const form = createClassificationForm(() => taxonomy, empty, undefined, { compactHelp: true });
+    const form = createClassificationForm(() => taxonomy, empty);
     const helpFor = (name: string) => form.element.querySelector(`#${input(form.element, name).getAttribute("aria-describedby")}`)!.textContent!;
     expect(helpFor("purpose")).toMatch(/Why the money moved/);
     expect(helpFor("purpose")).toContain("use > for a sub-category");
@@ -194,5 +194,40 @@ describe("classification controls", () => {
     expect(notice.textContent).toBe("Names must be 1–120 characters and cannot start with =, +, - or @.");
     choose(f.element, "flow", "Outflow");
     expect(notice.textContent).toBe("");
+  });
+});
+
+describe("Purpose create rules", () => {
+  const bare: Taxonomy = { ...taxonomy, purpose_tree: [node("food", "Food")] };
+
+  test("a row may add a level under its own Purpose and moves to the new leaf", () => {
+    const drafts = createDraftStore();
+    const held: (string | null)[] = ["food"]; // only this row holds Food
+    const f = createClassificationForm(() => bare, { ...empty, purposeLeafId: "food" }, (v) => { held[0] = v.purposeLeafId; },
+      { drafts, purposeInUse: (own) => purposesHeldByOthers(held, own) });
+    choose(f.element, "purpose", "Food > Groceries");
+    const leaf = f.values().purposeLeafId!;
+    expect(leaf).toMatch(/^purpose-/);
+    expect(drafts.entries()).toEqual([expect.objectContaining({ id: leaf, display_name: "Groceries", parent_id: "food" })]);
+  });
+
+  test("it is still refused when another row also holds that Purpose", () => {
+    const drafts = createDraftStore();
+    const held: (string | null)[] = ["food", "food"];
+    const f = createClassificationForm(() => bare, { ...empty, purposeLeafId: "food" }, undefined,
+      { drafts, purposeInUse: (own) => purposesHeldByOthers(held, own) });
+    choose(f.element, "purpose", "Food > Groceries");
+    expect(f.values().purposeLeafId).toBe("food");
+    expect(drafts.entries()).toHaveLength(0);
+    expect(f.element.querySelector('[data-field="purpose"] [role="status"]')!.textContent).toContain("already chosen");
+  });
+
+  test("typing an existing leaf's own name offers that leaf, not Create; a different path still offers Create", () => {
+    const drafts = createDraftStore();
+    const f = createClassificationForm(() => taxonomy, empty, undefined, { drafts });
+    type(f.element, "purpose", " groceries ");
+    expect(options(f.element, "purpose")).toEqual(["Household › Food › Groceries"]);
+    type(f.element, "purpose", "Snacks > Groceries");
+    expect(options(f.element, "purpose")).toEqual(["Create “Snacks > Groceries”"]);
   });
 });

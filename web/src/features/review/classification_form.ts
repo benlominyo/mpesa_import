@@ -13,6 +13,8 @@ const LEAF_RULE = "Choose a category that has no sub-categories, or add the new 
 const IN_USE_RULE = "That category is already chosen for a transaction. Choose a different category, or add the new one at the top level.";
 const NOTHING_IN_USE: ReadonlySet<string> = new Set();
 const BAD_NAME = "Names must be 1–120 characters and cannot start with =, +, - or @.";
+const fold = (text: string) => text.trim().toLocaleLowerCase("en");
+const lastSegment = (path: string) => path.split(/[>›]/).pop()!;
 
 let formCount = 0;
 
@@ -28,9 +30,8 @@ export function createClassificationForm(
   taxonomy: () => Taxonomy,
   initial: ClassificationValues,
   onChange?: (values: ClassificationValues) => void,
-  // compactHelp is kept for callers: help is always a disclosure now.
-  // purposeInUse: Purpose IDs chosen anywhere on the page; no level may be added under them.
-  options: { compactHelp?: boolean; drafts?: DraftStore; purposeInUse?: () => ReadonlySet<string> } = {},
+  // purposeInUse(own): Purpose IDs chosen by the page's other forms, given this form's own; no level may be added under them.
+  options: { drafts?: DraftStore; purposeInUse?: (own: string | null) => ReadonlySet<string> } = {},
 ) {
   const { drafts, purposeInUse } = options;
   const prefix = `classification-${++formCount}`;
@@ -60,7 +61,7 @@ export function createClassificationForm(
     drafts && validDraftName(text) ? drafts.add(dimension, text, null).id : refuse(dimension === "tag" ? "tags" : dimension, BAD_NAME);
   const createPurpose = (text: string) => {
     if (!drafts) return null;
-    if (drafts.purposePathAddsUnderLeaf(text, taxonomy(), purposeInUse?.() ?? NOTHING_IN_USE)) return refuse("purpose", IN_USE_RULE);
+    if (drafts.purposePathAddsUnderLeaf(text, taxonomy(), purposeInUse?.(purpose.value()) ?? NOTHING_IN_USE)) return refuse("purpose", IN_USE_RULE);
     const id = drafts.resolvePurposePath(text, taxonomy());
     if (id === null) return refuse("purpose", BAD_NAME);
     // A path naming an existing parent resolves to a non-leaf: never commit it.
@@ -71,6 +72,8 @@ export function createClassificationForm(
   const purpose = createCombobox({
     ...common, id: `${prefix}-purpose`, label: "Purpose (required)", help: HELP.purpose, required: true,
     options: purposeOptions, onCreate: createPurpose,
+    // "Groceries" names the existing "Food › Groceries": offer that leaf, not a second Groceries.
+    createBlocked: (text) => purposeOptions().some((o) => fold(lastSegment(o.text)) === fold(text)),
   });
   const flow = createCombobox({
     ...common, id: `${prefix}-flow`, label: "Flow (optional)", help: HELP.flow, options: flowOptions, onCreate: draftCreate("flow"),

@@ -88,4 +88,38 @@ describe("import page", () => {
     createFlow("Transfer");
     expect(apply().disabled).toBe(true);
   });
+
+  test("a row may add a level under its own Purpose, but not while the batch form holds it", async () => {
+    const client = {
+      taxonomy: vi.fn(async () => taxonomy),
+      createPreview: vi.fn(async () => preview([row("a")])),
+    } as unknown as ApiClient;
+    const page = createImportPage(client);
+    document.body.replaceChildren(page.element);
+    const input = page.element.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { value: [new File(["%PDF"], "s.pdf")], configurable: true });
+    page.element.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+
+    const pick = (scope: string, text: string) => {
+      const field = page.element.querySelector<HTMLInputElement>(`${scope} input[id$="-purpose-input"]`)!;
+      field.value = text;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      page.element.querySelector<HTMLElement>(`${scope} ul[id$='-purpose-list'] li`)!
+        .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      return field;
+    };
+    const rowNotice = () => page.element.querySelector<HTMLElement>('.import-table [data-field="purpose"] [role="status"]')!;
+
+    const rowField = pick(".import-table", "Rent");
+    pick(".import-table", "Rent > Deposit");
+    expect(rowField.value).toBe("Rent › Deposit");
+    expect(rowNotice().textContent).toBe("");
+
+    // The batch form now holds Deposit too, so the row may not add a level under it.
+    pick(".batch", "Rent › Deposit");
+    pick(".import-table", "Rent > Deposit > Small");
+    expect(rowNotice().textContent).toContain("already chosen");
+    expect(rowField.value).toBe("Rent › Deposit");
+  });
 });

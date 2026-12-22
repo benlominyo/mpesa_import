@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { ApiProblem } from "../src/api/client";
 import {
-  applyAllowed, createImportState, draftsChanged, markStale, onApplyResult, pruneDrafts, runApply, setRow, stageDecisions,
+  applyAllowed, createImportState, draftsChanged, markStale, onApplyResult, pruneDrafts, purposesInUse, runApply, setRow, stageDecisions,
 } from "../src/features/import/import_state";
 import { preview, row } from "./import_fixtures";
 
@@ -194,5 +194,23 @@ describe("drafts changed after staging", () => {
     expect(draftsChanged(editing)).toBe(editing);
     const applying = { ...editing, phase: "applying" as const };
     expect(draftsChanged(applying)).toBe(applying);
+  });
+});
+
+describe("purposesInUse", () => {
+  const withRows = (a: string | null, b: string | null) => {
+    let s = createImportState(preview([row("a"), row("b")]));
+    s = setRow(s, "a", { ...values, purposeLeafId: a }, false);
+    return setRow(s, "b", { ...values, purposeLeafId: b }, false);
+  };
+
+  test("a form's own Purpose is exempt unless another row or the batch form holds it", () => {
+    expect(purposesInUse(withRows("food", null), [null], "food").has("food")).toBe(false);
+    expect(purposesInUse(withRows("food", "food"), [null], "food").has("food")).toBe(true);
+    expect(purposesInUse(withRows("food", null), ["food"], "food").has("food")).toBe(true);
+    // The batch form asking: a row holds the same Purpose.
+    expect(purposesInUse(withRows(null, "food"), ["food"], "food").has("food")).toBe(true);
+    expect(purposesInUse(withRows(null, null), ["food"], "food").has("food")).toBe(false);
+    expect(purposesInUse(withRows("food", "rent"), [null]).has("food")).toBe(true);
   });
 });

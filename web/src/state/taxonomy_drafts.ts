@@ -14,6 +14,19 @@ export function validDraftName(name: string): boolean {
   return n.length > 0 && n.length <= 120 && !/[\u0000-\u001f\u007f-\u009f]/.test(n) && !/^[=+\-@]/.test(n);
 }
 
+/**
+ * The Purpose IDs that block a new level, as seen by one form: every form's
+ * value on the page minus one copy of that form's own. A row may add a level
+ * under its own Purpose (it then moves to the new leaf) unless another form
+ * holds the same Purpose.
+ */
+export function purposesHeldByOthers(all: readonly (string | null)[], own: string | null): Set<string> {
+  const rest = [...all];
+  const at = own === null ? -1 : rest.indexOf(own);
+  if (at >= 0) rest.splice(at, 1);
+  return new Set(rest.filter((id): id is string => id !== null));
+}
+
 /** Page-level store of entries the owner invented; they travel with the next write. */
 export function createDraftStore() {
   let drafts: NewEntry[] = [];
@@ -85,9 +98,10 @@ export function createDraftStore() {
   }
 
   /**
-   * True when creating this path would add a level under a Purpose that is
-   * chosen on the page right now; that choice would stop being a leaf. A leaf
-   * with labels in the workbook is left to the server (parent_has_labels).
+   * True when creating this path would add a level under a Purpose in `inUse`
+   * (chosen by another form on the page, see purposesHeldByOthers); that
+   * choice would stop being a leaf. A leaf with labels in the workbook is left
+   * to the server (parent_has_labels).
    */
   function purposePathAddsUnderLeaf(text: string, t: Taxonomy, inUse: ReadonlySet<string>): boolean {
     const parts = text.split(/[>›]/).map((p) => p.trim());

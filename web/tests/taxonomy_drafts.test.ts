@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { createDraftStore, validDraftName } from "../src/state/taxonomy_drafts";
+import { createDraftStore, purposesHeldByOthers, validDraftName } from "../src/state/taxonomy_drafts";
 import type { components } from "../src/api/types";
 
 type Taxonomy = components["schemas"]["TaxonomyResponse"];
@@ -145,5 +145,14 @@ describe("purposePathAddsUnderLeaf", () => {
     const groceries = s.resolvePurposePath("Food > Groceries", empty())!;
     expect(s.entries().find((e) => e.id === groceries)!.parent_id).toBe(food);
     expect(s.entries()).toHaveLength(2);
+  });
+});
+
+describe("purposesHeldByOthers", () => {
+  test("drops one copy of the form's own Purpose, so another holder still counts", () => {
+    expect([...purposesHeldByOthers(["food", null, "rent"], "food")]).toEqual(["rent"]);
+    expect([...purposesHeldByOthers(["food", "food"], "food")]).toEqual(["food"]);
+    expect([...purposesHeldByOthers(["food", "rent"], null)].sort()).toEqual(["food", "rent"]);
+    expect([...purposesHeldByOthers([], "food")]).toEqual([]);
   });
 });

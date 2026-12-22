@@ -155,7 +155,7 @@ export function createImportPage(client: ApiClient = apiClient) {
       li.append(text, " ", pick, " ", accept);
       groups.append(li);
     }
-    const inUse = (): ReadonlySet<string> => (state ? purposesInUse(state, [batchForm.values().purposeLeafId]) : new Set());
+    const inUse = (own: string | null): ReadonlySet<string> => (state ? purposesInUse(state, [batchForm.values().purposeLeafId], own) : new Set());
     const batchForm = createClassificationForm(() => tax, { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null }, undefined, { drafts, purposeInUse: inUse });
     const selectedCount = el("p", "selected-count");
     const selectShown = button("Select all shown rows", true);

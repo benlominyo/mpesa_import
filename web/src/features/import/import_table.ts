@@ -39,8 +39,8 @@ export interface RowHandlers {
   onValues(id: string, values: ClassificationValues, approved: boolean): void;
   onDuplicate(id: string, choice: DuplicateChoice): void;
   onUseSuggestion(id: string): void;
-  /** Purpose IDs chosen on the page, so no row form adds a level under one. */
-  purposeInUse?: () => ReadonlySet<string>;
+  /** Purpose IDs chosen by the page's other forms, given the asking form's own, so no row form adds a level under one. */
+  purposeInUse?: (own: string | null) => ReadonlySet<string>;
 }
 
 interface RowView {
@@ -132,7 +132,7 @@ export function createImportTable(preview: components["schemas"]["ImportPreview"
     approve.type = "checkbox";
     approveLabel.append(approve, " I approve this classification");
     const form = createClassificationForm(taxonomy, { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null },
-      (values) => handlers.onValues(id, values, approve.checked), { compactHelp: true, drafts, purposeInUse: handlers.purposeInUse });
+      (values) => handlers.onValues(id, values, approve.checked), { drafts, purposeInUse: handlers.purposeInUse });
     approve.addEventListener("change", () => handlers.onValues(id, form.values(), approve.checked));
     decision.append(state, form.element, approveLabel);
     views.set(id, { tr, select, form, approve, state, duplicates });
