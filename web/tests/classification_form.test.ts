@@ -139,7 +139,7 @@ describe("classification controls", () => {
     expect(v.tagIds).toHaveLength(1);
   });
 
-  test("Create on an existing parent or under a leaf is refused with a message", () => {
+  test("Create on an existing parent is refused with a message", () => {
     const drafts = createDraftStore();
     const f = createClassificationForm(() => taxonomy, empty, undefined, { drafts });
     document.body.replaceChildren(f.element);
@@ -148,12 +148,42 @@ describe("classification controls", () => {
     expect(f.values().purposeLeafId).toBeNull();
     expect(input(f.element, "purpose").value).toBe("");
     expect(notice().textContent).toContain("no sub-categories");
-    choose(f.element, "purpose", "Household > Rent > Deposit");
-    expect(f.values().purposeLeafId).toBeNull();
-    expect(drafts.entries()).toHaveLength(0);
     choose(f.element, "purpose", "Household › Rent");
     expect(f.values().purposeLeafId).toBe("rent");
     expect(notice().textContent).toBe("");
+  });
+
+  test("a level under a leaf is refused only while that leaf is chosen on the page", () => {
+    const drafts = createDraftStore();
+    let inUse = new Set<string>(["rent"]);
+    const f = createClassificationForm(() => taxonomy, empty, undefined, { drafts, purposeInUse: () => inUse });
+    const notice = () => f.element.querySelector<HTMLElement>('[data-field="purpose"] [role="status"]')!;
+    choose(f.element, "purpose", "Household > Rent > Deposit");
+    expect(f.values().purposeLeafId).toBeNull();
+    expect(drafts.entries()).toHaveLength(0);
+    expect(notice().textContent).toBe(
+      "That category is already chosen for a transaction. Choose a different category, or add the new one at the top level.");
+    inUse = new Set();
+    choose(f.element, "purpose", "Household > Rent > Deposit");
+    expect(f.values().purposeLeafId).toMatch(/^purpose-/);
+    expect(drafts.entries()).toHaveLength(1);
+  });
+
+  test("on an empty vocabulary, Food then Food > Groceries works; with Food chosen it is refused", () => {
+    const bare: Taxonomy = { ...taxonomy, purpose_tree: [] };
+    const drafts = createDraftStore();
+    const chosen = new Set<string>();
+    const row = createClassificationForm(() => bare, empty, (v) => { chosen.clear(); if (v.purposeLeafId) chosen.add(v.purposeLeafId); },
+      { drafts, purposeInUse: () => chosen });
+    const other = createClassificationForm(() => bare, empty, undefined, { drafts, purposeInUse: () => chosen });
+    choose(row.element, "purpose", "Food");
+    const food = row.values().purposeLeafId!;
+    expect(food).toMatch(/^purpose-/);
+    choose(other.element, "purpose", "Food > Groceries");
+    expect(other.values().purposeLeafId).toBeNull();
+    chosen.clear();
+    choose(other.element, "purpose", "Food > Groceries");
+    expect(drafts.entries().find((e) => e.id === other.values().purposeLeafId)!.parent_id).toBe(food);
   });
 
   test("an invalid name shows the name message, cleared by the next pick", () => {

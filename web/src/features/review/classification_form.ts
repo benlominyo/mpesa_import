@@ -10,6 +10,8 @@ const HELP = {
 } as const;
 
 const LEAF_RULE = "Choose a category that has no sub-categories, or add the new one at the top level.";
+const IN_USE_RULE = "That category is already chosen for a transaction. Choose a different category, or add the new one at the top level.";
+const NOTHING_IN_USE: ReadonlySet<string> = new Set();
 const BAD_NAME = "Names must be 1–120 characters and cannot start with =, +, - or @.";
 
 let formCount = 0;
@@ -27,9 +29,10 @@ export function createClassificationForm(
   initial: ClassificationValues,
   onChange?: (values: ClassificationValues) => void,
   // compactHelp is kept for callers: help is always a disclosure now.
-  options: { compactHelp?: boolean; drafts?: DraftStore } = {},
+  // purposeInUse: Purpose IDs chosen anywhere on the page; no level may be added under them.
+  options: { compactHelp?: boolean; drafts?: DraftStore; purposeInUse?: () => ReadonlySet<string> } = {},
 ) {
-  const { drafts } = options;
+  const { drafts, purposeInUse } = options;
   const prefix = `classification-${++formCount}`;
   const element = document.createElement("fieldset");
   element.className = "classification-form";
@@ -57,7 +60,7 @@ export function createClassificationForm(
     drafts && validDraftName(text) ? drafts.add(dimension, text, null).id : refuse(dimension === "tag" ? "tags" : dimension, BAD_NAME);
   const createPurpose = (text: string) => {
     if (!drafts) return null;
-    if (drafts.purposePathAddsUnderLeaf(text, taxonomy())) return refuse("purpose", LEAF_RULE);
+    if (drafts.purposePathAddsUnderLeaf(text, taxonomy(), purposeInUse?.() ?? NOTHING_IN_USE)) return refuse("purpose", IN_USE_RULE);
     const id = drafts.resolvePurposePath(text, taxonomy());
     if (id === null) return refuse("purpose", BAD_NAME);
     // A path naming an existing parent resolves to a non-leaf: never commit it.

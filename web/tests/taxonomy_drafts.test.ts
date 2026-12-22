@@ -124,16 +124,26 @@ describe("purposePathAddsUnderLeaf", () => {
       { label_id: "rent", display_name: "Rent", parent_id: "h", active: true, children: [] },
     ] }],
   });
-  test("detects new levels under an existing or draft leaf only", () => {
+  const none = new Set<string>();
+  test("refuses only a level under a leaf that is chosen on the page", () => {
     const s = createDraftStore();
-    expect(s.purposePathAddsUnderLeaf("Household > Rent > Deposit", t())).toBe(true);
-    expect(s.purposePathAddsUnderLeaf("Household > Fares", t())).toBe(false);
-    expect(s.purposePathAddsUnderLeaf("Household", t())).toBe(false);
-    expect(s.purposePathAddsUnderLeaf("Transport", t())).toBe(false);
-    s.resolvePurposePath("Transport", t());
-    expect(s.purposePathAddsUnderLeaf("Transport > Matatu", t())).toBe(true);
-    s.resolvePurposePath("Transport > Matatu", t()); // draft now has a child
-    expect(s.purposePathAddsUnderLeaf("Transport > Bus", t())).toBe(false);
+    expect(s.purposePathAddsUnderLeaf("Household > Rent > Deposit", t(), none)).toBe(false);
+    expect(s.purposePathAddsUnderLeaf("Household > Rent > Deposit", t(), new Set(["rent"]))).toBe(true);
+    expect(s.purposePathAddsUnderLeaf("Household > Fares", t(), new Set(["rent"]))).toBe(false);
+    expect(s.purposePathAddsUnderLeaf("Household", t(), none)).toBe(false);
+    expect(s.purposePathAddsUnderLeaf("Transport", t(), none)).toBe(false);
+    const transport = s.resolvePurposePath("Transport", t())!;
+    expect(s.purposePathAddsUnderLeaf("Transport > Matatu", t(), new Set([transport]))).toBe(true);
+    expect(s.purposePathAddsUnderLeaf("Transport > Matatu", t(), none)).toBe(false);
+  });
+
+  test("on an empty vocabulary, Food then Food > Groceries both succeed when nothing is chosen", () => {
+    const empty = (): Taxonomy => ({ ...tax(), purpose_tree: [] });
+    const s = createDraftStore();
+    const food = s.resolvePurposePath("Food", empty())!;
+    expect(s.purposePathAddsUnderLeaf("Food > Groceries", empty(), none)).toBe(false);
+    const groceries = s.resolvePurposePath("Food > Groceries", empty())!;
+    expect(s.entries().find((e) => e.id === groceries)!.parent_id).toBe(food);
     expect(s.entries()).toHaveLength(2);
   });
 });
