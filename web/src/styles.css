@@ -195,3 +195,11 @@ h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
 
 .organize-controls { border: 0; margin: 0; padding: 0; min-width: 0; }
 .check-summary { font-weight: 600; }
+
+/* Ledger inline edit */
+.ledger-edit-form { border: 1px solid var(--rule); padding: 0.75rem 1rem; margin: 0.75rem 0; }
+.ledger-edit-form fieldset { border: 0; padding: 0; margin: 0; }
+.ledger-edit-form .actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+.form-status { margin: 0.5rem 0 0; color: var(--muted); }
+.form-status[data-tone="ok"] { color: var(--action); }
+.form-status[data-tone="warn"] { color: var(--warn); font-weight: 600; }

@@ -3,7 +3,13 @@ import { formatKes } from "../../format/money";
 
 type Row = components["schemas"]["TransactionRow"];
 
-const COLUMNS = ["Date", "Description", "Purpose", "Flow", "Merchant", "Tags", "Income", "Expense", "Review"] as const;
+const COLUMNS = ["Date", "Description", "Purpose", "Flow", "Merchant", "Tags", "Income", "Expense", "Review", "Actions"] as const;
+const ACTION_COLUMN = 9;
+
+/** The accessible name of a row's Edit button; it never includes the description. */
+export function rowLabel(index: number, row: Row): string {
+  return `row ${index + 1}, ${row.date_iso}`;
+}
 const AMOUNT_COLUMNS = new Set([6, 7]);
 
 function cells(row: Row): string[] {
@@ -22,8 +28,9 @@ function cells(row: Row): string[] {
   ];
 }
 
-/** Read-only table. Rows are updated in place, never rebuilt wholesale. */
-export function createLedgerTable() {
+/** Rows are updated in place, never rebuilt wholesale. Each row has an Edit button when onEdit is given. */
+export function createLedgerTable(onEdit?: (row: Row, index: number) => void) {
+  let current: Row[] = [];
   const table = document.createElement("table");
   table.className = "ledger-table";
   const caption = table.createCaption();
@@ -39,6 +46,7 @@ export function createLedgerTable() {
   const body = table.createTBody();
 
   const update = (rows: Row[], captionText: string) => {
+    current = rows;
     caption.textContent = captionText;
     rows.forEach((row, index) => {
       const tr = body.rows[index] ?? body.insertRow();
@@ -49,6 +57,23 @@ export function createLedgerTable() {
         if (AMOUNT_COLUMNS.has(col)) cell.className = "amount";
         if (cell.textContent !== text) cell.textContent = text;
       });
+      const actionCell = tr.cells[ACTION_COLUMN] ?? tr.insertCell();
+      if (onEdit) {
+        let button = actionCell.querySelector("button");
+        if (!button) {
+          button = document.createElement("button");
+          button.type = "button";
+          button.className = "button secondary";
+          button.textContent = "Edit";
+          // Reads the row at click time, so in-place updates never leave a stale handler.
+          button.addEventListener("click", () => {
+            const target = current[index];
+            if (target) onEdit(target, index);
+          });
+          actionCell.append(button);
+        }
+        button.setAttribute("aria-label", `Edit ${rowLabel(index, row)}`);
+      }
     });
     while (body.rows.length > rows.length) body.deleteRow(-1);
   };
