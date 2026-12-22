@@ -25,9 +25,9 @@ shell that launches the dashboard.
 ## Which interface should I use?
 
 - **Python CLI:** preview one selected PDF and inspect its proposed rows. It
-  prints transaction details and is preview-only by default. It has no
-  per-row Purpose approval or duplicate Import/Skip controls; do not use
-  `--apply` for normal statement imports.
+  prints transaction details, is preview-only, and never writes the workbook.
+  It has no per-row Purpose approval or duplicate Import/Skip controls. Apply
+  imports in the R dashboard.
 - **R dashboard:** review and apply imports with explicit classifications and
   duplicate decisions; view the ledger and local analytics; stage supported
   row edits. Keep the screen private.
@@ -82,9 +82,9 @@ preview. Do not bypass a blocked or stale preview.
   synthetic tests, `python mpesa_import.py --source ...` is not accepted by
   the script entry point. Do not pass `--source` arguments to the import CLI
   or attempt to migrate a real workbook through internal APIs.
-- Encrypted PDFs are unsupported by the current CLI and dashboard. They do
-  not collect passwords; never put a password in command arguments or shell
-  history.
+- Encrypted PDFs: an interactive CLI run asks for the password at a prompt.
+  The dashboard does not collect passwords yet. Never put a password in a
+  command argument, script, or shell history.
 
 ## Stop and recover
 
@@ -92,7 +92,7 @@ preview. Do not bypass a blocked or stale preview.
 |---|---|
 | Workbook is missing | Create a blank template only if no intended ledger exists. Never replace a real ledger to clear an error. |
 | Statement path is invalid | Select one readable `.pdf` file, not a folder or spreadsheet export. |
-| `password_required` | Stop; the current front ends cannot collect the password. |
+| `password_required` | Run the CLI in a terminal and enter the password at the prompt. Never put it in a command or script. |
 | `missing_month_sheet` | Stop; the importer does not create missing month sheets. |
 | Missing Purpose approval | Choose an active Purpose leaf, explicitly approve it, and stage decisions again. |
 | Unresolved duplicate | Select Import or Skip for each duplicate and stage decisions again. |

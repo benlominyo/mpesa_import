@@ -64,17 +64,11 @@ The CLI requires one explicitly selected PDF and one existing local workbook:
 python mpesa_import.py --statement path/to/statement.pdf --workbook data/workbooks/finance.xlsx
 ```
 
-The default is preview-only. It does not create or change the workbook. Review the proposed rows, month sheets, categories, duplicate candidates, and warnings.
+The CLI is preview-only. It never creates or changes the workbook. Review the proposed rows, month sheets, categories, duplicate candidates, and warnings. For an encrypted PDF, an interactive run asks for the password at a prompt.
 
-To request a write, run interactively:
+Apply approved imports in the local R dashboard, not the CLI. An apply requires a rendered preview, explicit confirmation, a closed spreadsheet application, a matching workbook fingerprint, and an available writer lock. The CLI has no row-level taxonomy or duplicate-decision controls; use the local R dashboard to review those decisions. In its selected-statement import panel, choose an active Purpose leaf and explicitly approve it for every row; Flow, Tags, and Merchant are optional. Resolve each duplicate candidate as Import or Skip, stage the decisions, inspect the resulting preview, then confirm Apply. The app rechecks the workbook, taxonomy, and statement fingerprints and refuses incomplete or stale decisions.
 
-```sh
-python mpesa_import.py --statement path/to/statement.pdf --workbook data/workbooks/finance.xlsx --apply
-```
-
-A write requires a rendered preview, an interactive terminal, explicit confirmation, a closed spreadsheet application, a matching workbook fingerprint, and an available writer lock. The CLI has no row-level taxonomy or duplicate-decision controls; use the local R dashboard to review those decisions. In its selected-statement import panel, choose an active Purpose leaf and explicitly approve it for every row; Flow, Tags, and Merchant are optional. Resolve each duplicate candidate as Import or Skip, stage the decisions, inspect the resulting preview, then confirm Apply. The app rechecks the workbook, taxonomy, and statement fingerprints and refuses incomplete or stale decisions. CLI `--apply` is refused in non-interactive or CI runs.
-
-The import CLI never creates a workbook. Backups and runtime audit metadata are local and ignored by Git. The current CLI and R import panel do not collect passwords for encrypted PDFs; they return a blocking password issue. Do not pass passwords as command arguments or store them in settings.
+The import CLI never creates a workbook. Backups and runtime audit metadata are local and ignored by Git. For an encrypted PDF, an interactive CLI run asks for the password at a prompt; a non-interactive run reports a `password_required` issue and does not prompt. The R import panel does not collect passwords yet and returns a blocking password issue. Never pass a password as a command argument or store it in settings.
 
 Create a blank canonical workbook only when needed:
 
@@ -131,13 +125,13 @@ The `Monthly Analysis` summary refresh is not yet exposed as a user command. The
 
 ## Repository map
 
-- `mpesa_import.py` — command-line entry point using the shared Python operations
+- `mpesa_import.py` — preview-only command-line entry point; apply happens in the R dashboard
 - `finance_workflow/models.py` — shared transaction, issue, preview, and result types
 - `finance_workflow/schema.py` — workbook structure inspection
 - `finance_workflow/statement.py` — parsing of one explicitly selected statement
 - `finance_workflow/categories.py` — suggestions from owner-approved rules and workbook categories
 - `finance_workflow/workbook.py` — snapshots, feature checks, backups, locking, and guarded workbook replacement
-- `finance_workflow/operations.py` — shared preview and apply operations used by the CLI and R bridge
+- `finance_workflow/operations.py` — shared preview and apply operations used by the R bridge
 - `R/app.R` and `R/modules/` — local analysis dashboard, import review, and staged transaction editor
 - `tests/` and `tests/fixtures/` — Python tests and synthetic-only input/workbook fixtures
 - `R/tests/testthat/` — R-side bridge, dashboard, and reviewed-edit tests
