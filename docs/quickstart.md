@@ -238,12 +238,13 @@ applied.
 ### Classify transactions
 
 **While importing.** Type in a Purpose, Flow, Merchant or Tag field to search.
-If the name does not exist, choose `Create "..."` to add it. For Purpose, `>`
+If the name does not exist, choose `Create "<your text>"` to add it. For Purpose, `>`
 makes a sub-category (`Food > Groceries`); a `/` stays part of the name. New
 entries are saved only when you select **Apply**, together with the import.
-Until then, remove one from the **New entries** list. You cannot add a
-sub-category under a category that already has transactions; the app says so
-next to the field.
+Until then, remove one from the **New entries** list; each entry there has its
+own **Remove** button. You can't add a sub-category under an existing Purpose
+that has no sub-categories yet. Add the new one at the top level instead; the
+app explains this next to the field.
 
 **Rows already in the ledger.** Open **Organize**.
 
