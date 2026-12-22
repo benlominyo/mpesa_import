@@ -59,21 +59,21 @@ export function createLedgerPage(client: ApiClient = apiClient) {
   const closeEdit = () => { editRegion.replaceChildren(); };
 
   const openEdit = async (row: Row, index: number) => {
-    let status = appStore.get().status;
-    if (!status?.fingerprint) {
-      try {
-        status = await client.status();
-        appStore.set({ status, statusError: null });
-      } catch {
-        state.textContent = "The local API could not be reached. Check that it is running.";
-        state.dataset.tone = "warn";
-        return;
-      }
+    // Always fresh: a cached status can predate the last write and start the form stale.
+    let status;
+    try {
+      status = await client.status();
+      appStore.set({ status, statusError: null });
+    } catch {
+      state.textContent = "The local API could not be reached. Check that it is running.";
+      state.dataset.tone = "warn";
+      return;
     }
     const form = createLedgerEditForm({
       row, rowLabel: rowLabel(index, row), status, client,
       onApplied: (message) => {
-        closeEdit();
+        // Close only this form: the owner may have opened another row while the apply ran.
+        if (editRegion.firstChild === form.element) closeEdit();
         client.status().then((next) => appStore.set({ status: next, statusError: null }), () => undefined);
         void load(message);
       },
@@ -146,7 +146,8 @@ export function createLedgerPage(client: ApiClient = apiClient) {
   search.addEventListener("submit", () => closeEdit());
   prev.addEventListener("click", () => { closeEdit(); page -= 1; void load(); });
   next.addEventListener("click", () => { closeEdit(); page += 1; void load(); });
-  window.addEventListener("finance:refreshed", () => void load());
+  // The workbook may have changed: an open form would hold a stale fingerprint and row.
+  window.addEventListener("finance:refreshed", () => { closeEdit(); void load(); });
 
   return { element, load };
 }

@@ -136,10 +136,10 @@ migration workflow needs a dedicated, verified entry point before use.
 - `finance_workflow/statement.py` — parsing of one explicitly selected statement
 - `finance_workflow/categories.py` — suggestions from owner-approved rules and workbook categories
 - `finance_workflow/workbook.py` — snapshots, feature checks, backups, locking, and guarded workbook replacement
-- `finance_workflow/operations.py` — shared preview and apply operations used by the R bridge
-- `R/app.R` and `R/modules/` — local analysis dashboard, import review, and staged transaction editor
+- `finance_workflow/operations.py` — shared preview and apply operations used by the CLI and the local API
+- `R/app.R` and `R/modules/` — read-only local analytics dashboard, including Trends
 - `tests/` and `tests/fixtures/` — Python tests and synthetic-only input/workbook fixtures
-- `R/tests/testthat/` — R-side bridge, dashboard, and reviewed-edit tests
+- `R/tests/testthat/` — R-side bridge, dashboard, trends, and read-only guard tests
 - `data/samples/` — synthetic sample input
 - `data/statements/` — local statement exports; keep private and untracked
 - `data/workbooks/finance.xlsx` — the sole canonical runtime ledger; keep private and untracked

@@ -163,3 +163,11 @@ def test_check_writes_nothing(tmp_path):
     fingerprint = workbook_fingerprint(path)
     assert check_label_changes(path, _set(path, edits=[_edit(description="Synthetic market")])) == ()
     assert workbook_fingerprint(path) == fingerprint
+
+
+def test_date_edit_shows_a_date_not_a_time_in_excel(tmp_path):
+    path = _workbook(tmp_path)
+    assert apply_label_changes(path, _set(path, edits=[_edit(date=date(2026, 1, 20))]), confirmed=True).success
+    cell = load_workbook(path)["January"].cell(5, 2)
+    assert cell.is_date
+    assert "h" not in cell.number_format.lower()

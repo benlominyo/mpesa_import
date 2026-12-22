@@ -171,8 +171,9 @@ then select **Check**. When it says the edit is ready, select **Apply**.
   expense.
 - Category is not editable here (Purpose replaced it); Excel can still change
   it. Balance stays a formula. Rows cannot be added or deleted by hand.
-- Close the workbook in Excel before Apply. If the workbook changed since the
-  page loaded, Apply is refused and your typed values stay: check again.
+- Close the workbook in Excel before Apply. If the workbook changed since you
+  opened the form, Check and Apply say so. Select **Refresh from workbook**
+  (this closes the form), then select **Edit** again.
 
 ## 7. Keep data local and recover safely
 

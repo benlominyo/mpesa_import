@@ -216,7 +216,7 @@ def _evaluate_field_edits(
         new_date = edit.date.date() if isinstance(edit.date, datetime) else edit.date
         after: dict[str, object] = {}
         if parse_ledger_date(row.date) != new_date:
-            after["Date"] = datetime(new_date.year, new_date.month, new_date.day)
+            after["Date"] = new_date  # a date, not a datetime: openpyxl then formats it yyyy-mm-dd, with no time
         if row.description != description:
             after["Description"] = description
         if to_minor_units(row.income) != edit.income_minor:
@@ -376,7 +376,7 @@ def _row_edits_round_trip(plan: _Plan, post: WorkbookSnapshot) -> bool:
         after = edits.get(key)
         if after is not None:
             expected = (
-                after["Date"].date() if "Date" in after else expected[0],
+                after["Date"] if "Date" in after else expected[0],
                 after.get("Description", expected[1]),
                 to_minor_units(after["Income"]) if "Income" in after else expected[2],
                 to_minor_units(after["Expenses"]) if "Expenses" in after else expected[3],

@@ -81,10 +81,10 @@ If anything changes after saving decisions, create a fresh preview. Do not bypas
 
 ## Supported edits and migration limits
 
-- The row editor can change Date, Description, Category, Income, and Expenses;
-  it does not delete rows or edit formula-managed Balance cells.
-- The current editor targets the **January** sheet only; there is no month
-  selector.
+- **Ledger → Edit** in the browser app changes one row's Date, Description,
+  Income or Expenses, on any month sheet. The date must stay in that sheet's
+  month. Category is not editable here, Balance stays a formula, and rows
+  cannot be added or deleted.
 - Legacy workbook migration is **not currently exposed as a supported user
   command or dashboard flow**. Although an internal migration handler has
   synthetic tests, `python mpesa_import.py --source ...` is not accepted by
