@@ -10,7 +10,7 @@ from typing import Mapping, Sequence
 from openpyxl import load_workbook
 from openpyxl.utils.cell import get_column_letter, range_boundaries
 
-from .guarded_write import append_table_rows, guarded_workbook_write
+from .guarded_write import WORKBOOK_LOCKED_MESSAGE, append_table_rows, guarded_workbook_write
 from .labels import approve_classification, validate_import_assignment
 from .models import ApplyResult, ValidationIssue, WorkbookSnapshot
 from .operations import _alias_matches_description, _normalized_alias_pattern
@@ -36,7 +36,7 @@ _MESSAGES = {
     "no_changes": "There are no changes to apply.",
     "invalid_merchant_alias": "The transaction has no usable description for a Merchant.",
     "confirmation_required": "The owner must confirm before the workbook is changed.",
-    "workbook_locked": "Workbook is open or held by another writer.",
+    "workbook_locked": WORKBOOK_LOCKED_MESSAGE,
     "unsupported_feature": "Macro-enabled workbooks are not supported.",
     "label_round_trip_failed": "Label changes did not survive temporary workbook validation.",
     "alias_round_trip_failed": "Merchant aliases did not survive temporary workbook validation.",

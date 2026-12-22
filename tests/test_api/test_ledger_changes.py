@@ -5,8 +5,10 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
+from finance_workflow import label_changes as label_changes_module
 from finance_workflow.api.app import create_app
-from finance_workflow.guarded_write import append_table_rows
+from finance_workflow.guarded_write import WORKBOOK_LOCKED_MESSAGE, append_table_rows
+from finance_workflow.label_groups import LabelGroup
 from tests.fixtures.workbooks import create_supported_workbook
 
 TAX = ("Label ID", "Dimension", "Display Name", "Parent ID", "Active")
@@ -110,11 +112,11 @@ def test_check_reports_locked_workbook_and_apply_returns_409_without_writing(tmp
     check = client.post("/api/v1/ledger/changes", json=body)
     assert check.status_code == 200 and check.json()["can_apply"] is False
     assert [(i["code"], i["severity"], i["message"]) for i in check.json()["issues"]] == [
-        ("workbook_locked", "error", "Close the workbook in Excel, then check again.")]
+        ("workbook_locked", "error", WORKBOOK_LOCKED_MESSAGE)]
     before = path.read_bytes()
     r = client.post("/api/v1/ledger/changes", json=body | {"mode": "apply"})
     assert r.status_code == 409
-    assert r.json() == {"code": "workbook_locked", "message": "Close the workbook in Excel, then check again."}
+    assert r.json() == {"code": "workbook_locked", "message": WORKBOOK_LOCKED_MESSAGE}
     assert path.read_bytes() == before
 
 

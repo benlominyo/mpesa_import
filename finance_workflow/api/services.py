@@ -12,10 +12,11 @@ from pathlib import Path
 from typing import BinaryIO, Iterable, Mapping
 
 from ..analytics import _suppressed_food_report, active_purpose_leaves_under, build_food_share, discover_clusters
+from ..guarded_write import WORKBOOK_LOCKED_MESSAGE
 from ..label_changes import LabelChange, LabelChangeSet, apply_label_changes, check_label_changes
 from ..label_groups import build_label_groups
 from ..labels import validate_import_assignment
-from ..models import ChangePreview, ValidationIssue, ClassificationSuggestion, ImportDecision
+from ..models import ChangePreview, ClassificationSuggestion, ImportDecision
 from ..operations import apply_preview, preview_import, resolve_import_decisions
 from ..sqlite_store import (
     DEFAULT_SQLITE_PATH,
@@ -85,7 +86,7 @@ _LEDGER_MESSAGES = {
     "no_changes": "There are no changes to apply.",
     "merchant_alias_conflict": "The chosen Merchant conflicts with an existing description match.",
     "invalid_merchant_alias": "The transaction has no usable description for a Merchant.",
-    "workbook_locked": "Close the workbook in Excel, then check again.",
+    "workbook_locked": WORKBOOK_LOCKED_MESSAGE,
     "unsupported_feature": "Macro-enabled workbooks (.xlsm) are not supported.",
     "invalid_name": "A new entry has a name that is not allowed.",
     "duplicate_name": "A new entry has the same name as an existing one.",
@@ -513,12 +514,11 @@ class FinanceApiService:
         affected = len({c.transaction_id for c in request.label_changes})
         applying = request.mode == "apply"
         if applying:
+            # No _rebuild_required gate (unlike import apply): the full refresh after the write repairs the index.
             result = apply_label_changes(self.workbook_path, change_set, confirmed=True)
             issues, cache, applied = result.issues, "not_applicable", result.success
             if applied:
                 cache, _ = self._refresh_after_write()
-            elif not issues:
-                issues = (ValidationIssue("change_rejected", ""),)
         else:
             issues, cache, applied = check_label_changes(self.workbook_path, change_set), "not_applicable", False
         out = [
@@ -554,6 +554,8 @@ class FinanceApiService:
             result = apply_preview(self.workbook_path, current.preview, confirmed=True)
             if not result.success:
                 codes = {issue.code for issue in result.issues}
+                if "workbook_locked" in codes:
+                    raise PreviewRejected("workbook_locked", WORKBOOK_LOCKED_MESSAGE)
                 code = "stale_preview" if "stale_fingerprint" in codes or "stale_taxonomy_fingerprint" in codes else "apply_rejected"
                 message = "The workbook or taxonomy changed; create a new preview." if code == "stale_preview" else "The preview failed final validation and was not applied."
                 raise PreviewRejected(code, message)

@@ -34,7 +34,7 @@ from .taxonomy import (
     TransactionLabel,
     taxonomy_fingerprint,
 )
-from .guarded_write import append_table_rows, guarded_workbook_write
+from .guarded_write import WORKBOOK_LOCKED_MESSAGE, append_table_rows, guarded_workbook_write
 from .taxonomy_additions import (
     TaxonomyAdditions,
     additions_round_trip_issues,
@@ -635,7 +635,7 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
         return (ApplyResult(False, "Stale workbook preview", (issue,)), None)
 
     if is_workbook_locked(workbook_path):
-        issue = _issue("workbook_locked", "Workbook is open or held by another writer")
+        issue = _issue("workbook_locked", WORKBOOK_LOCKED_MESSAGE)
         return (ApplyResult(False, "Workbook is locked", (issue,)), None)
 
     if workbook_path.suffix.lower() == ".xlsm":

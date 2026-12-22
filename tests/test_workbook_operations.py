@@ -294,7 +294,8 @@ def test_excel_lock_file_blocks_apply(tmp_path: Path) -> None:
     result = apply_preview(workbook, preview, confirmed=True)
 
     assert not result.success
-    assert any(issue.code == "workbook_locked" for issue in result.issues)
+    from finance_workflow.guarded_write import WORKBOOK_LOCKED_MESSAGE
+    assert ("workbook_locked", WORKBOOK_LOCKED_MESSAGE) in [(i.code, i.message) for i in result.issues]
     assert workbook.read_bytes() == before
 
 

@@ -15,6 +15,15 @@ from openpyxl.utils.cell import get_column_letter, range_boundaries
 from .models import ApplyResult, ValidationIssue, WorkbookSnapshot
 from .workbook import read_snapshot, workbook_fingerprint, writer_lock
 
+WORKBOOK_LOCKED_MESSAGE = (
+    "The workbook is open in Excel or another program. Close it, then try again. "
+    "If Excel is closed, delete the leftover ~$ lock file next to the workbook."
+)
+
+
+def _locked_result() -> ApplyResult:
+    return ApplyResult(False, "Workbook is locked", (ValidationIssue("workbook_locked", WORKBOOK_LOCKED_MESSAGE),))
+
 
 def append_table_rows(
     workbook,
@@ -70,6 +79,9 @@ def guarded_workbook_write(
 
     try:
         with writer_lock(workbook_path):
+            # Excel may have opened the workbook after the caller's pre-check.
+            if workbook_path.with_name(f"~${workbook_path.name}").exists():
+                return _locked_result()
             if workbook_fingerprint(workbook_path) != source_fingerprint:
                 return ApplyResult(False, "Workbook changed during apply", (
                     ValidationIssue("stale_fingerprint", "Workbook changed after preview"),
@@ -122,6 +134,8 @@ def guarded_workbook_write(
                 ),)
             return ApplyResult(True, "Workbook updated successfully", issues=log_issues, backup_path=str(backup_path))
     except Exception as exc:
+        if isinstance(exc, BlockingIOError) and temp_path is None:
+            return _locked_result()  # writer_lock: another writer holds the workbook
         if temp_path is not None:
             try:
                 temp_path.unlink(missing_ok=True)
