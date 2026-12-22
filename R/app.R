@@ -19,6 +19,7 @@ source(file.path(dirname(.finance_app_file), "modules", "python_bridge.R"))
 .finance_repo_root <- finance_repo_root(.finance_app_file)
 source(file.path(.finance_repo_root, "R", "modules", "dashboard.R"))
 source(file.path(.finance_repo_root, "R", "modules", "transactions.R"))
+source(file.path(.finance_repo_root, "R", "modules", "trends.R"))
 
 run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "127.0.0.1", port = 7878) {
   repo_root <- .finance_repo_root
@@ -56,6 +57,12 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
           shiny::column(4, shiny::h3("Expenses"), shiny::textOutput("expenses")),
           shiny::column(4, shiny::h3("Net"), shiny::textOutput("net"))
         ),
+        shiny::h3("Trends"),
+        shiny::helpText("Monthly totals with a trailing 3-month expense average. Follows the Month and Category filters."),
+        shiny::tableOutput("trendTotals"),
+        shiny::h4("Unusual expenses"),
+        shiny::helpText("Unusual = far above the month's typical expense (robust z-score over 3.5). Months with fewer than 5 expenses are skipped."),
+        shiny::tableOutput("trendUnusual"),
         shiny::tableOutput("ledgerTable")
       )
     )
@@ -261,6 +268,18 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       shiny::tagList(lapply(warnings, function(issue) shiny::div(class = "alert alert-warning",
         paste(issue$code %||% "issue", ":", issue$message %||% "Review required"))))
     })
+
+    output$trendTotals <- shiny::renderTable({
+      totals <- trend_monthly_totals(filtered_rows())
+      if (!nrow(totals)) return(data.frame())
+      totals
+    }, bordered = TRUE, striped = TRUE, na = "")
+
+    output$trendUnusual <- shiny::renderTable({
+      unusual <- trend_unusual_expenses(filtered_rows())
+      if (!nrow(unusual)) return(data.frame(note = "No unusual expenses in the selected rows."))
+      unusual
+    }, bordered = TRUE, striped = TRUE)
 
     output$ledgerTable <- shiny::renderTable({
       current <- filtered_rows()
