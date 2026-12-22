@@ -118,10 +118,17 @@ def _is_loopback_host(host: str | None) -> bool:
         return False
 
 
+DEFAULT_WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
+
+
 def create_app(
     workbook_path: Path | str,
     sqlite_path: Path | str = DEFAULT_SQLITE_PATH,
+    *,
+    web_dist: Path | None = None,
 ) -> FastAPI:
+    """Build the app. ``web_dist=None`` means the repo's ``web/dist``; the UI is
+    served from ``/`` only when that folder has an ``index.html``."""
     service = FinanceApiService(workbook_path, sqlite_path)
     app = FastAPI(
         title="Local Finance Review API",
@@ -247,8 +254,9 @@ def create_app(
         }
         return service.monthly_analytics(period, food_root_id, flow_mapping)
 
-    dist = Path(__file__).resolve().parents[2] / "web" / "dist"
-    if dist.is_dir():
+    dist = DEFAULT_WEB_DIST if web_dist is None else Path(web_dist)
+    if (dist / "index.html").is_file():
+        # Mounted last so every /api route above, and its Host/Origin checks, wins.
         app.mount("/", StaticFiles(directory=dist, html=True), name="web")
 
     return app
