@@ -1,451 +1,20 @@
 #!/usr/bin/env python3
-"""Import M-Pesa statement rows into a personal finance workbook.
+"""Preview an M-Pesa PDF statement against a local finance workbook.
 
-Supports:
-- PDF statements (.pdf, including password-protected statements)
-- XLSX statements (.xlsx, preferred for spreadsheets)
-- CSV/TSV statements (.csv, .tsv, .txt)
-
-The script looks for a header row containing fields like:
-Receipt No, Completion Time, Details, Transaction Status, Paid In, Withdrawn, Balance
-
-It appends rows into a ledger workbook with columns:
-Month | Date (MM,DD,YY) | Description | Category | Income | Expenses | Balance
+This command never writes the workbook. Approve and apply imports in the local
+R dashboard, which uses the shared finance_workflow operations.
 """
 
 from __future__ import annotations
 
 import argparse
-import csv
-import datetime as dt
 import getpass
-import re
 import sys
-from copy import copy
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Optional, TypeAlias
+from typing import Callable
 
-from openpyxl import Workbook, load_workbook
-
-from finance_workflow.models import ApplyResult, ChangePreview, ValidationIssue
-from finance_workflow.operations import apply_preview, preview_import
-
-StatementRow: TypeAlias = Iterable[object | None]
-
-
-HEADER_ALIASES = {
-    "receipt no": "receipt_no",
-    "receipt no.": "receipt_no",
-    "receipt number": "receipt_no",
-    "completion time": "completion_time",
-    "details": "details",
-    "transaction details": "details",
-    "transaction status": "status",
-    "status": "status",
-    "paid in": "paid_in",
-    "income": "paid_in",
-    "withdrawn": "withdrawn",
-    "expense": "withdrawn",
-    "balance": "balance",
-}
-
-CATEGORY_RULES: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"\b(data bundles?|bundles?|safaricom data)\b", re.I), "Data"),
-    (re.compile(r"\b(uber|bolt|matatu|boda|taxi|transport)\b", re.I), "Transport"),
-    (re.compile(r"\b(kiosk|food|grocery|groceries|market)\b", re.I), "Food"),
-    (re.compile(r"\b(water|electric|kplc|rent|insurance|bill)\b", re.I), "Utilities"),
-    (re.compile(r"\b(airtime)\b", re.I), "Phone"),
-    (re.compile(r"\b(friend|family|mum|mom|dad|brother|sister|transfer to|customer transfer)\b", re.I), "Personal"),
-    (re.compile(r"\b(deposit of funds|cash deposit|agent till|income)\b", re.I), "Income"),
-]
-
-
-@dataclass
-class Txn:
-    completion_time: dt.datetime
-    details: str
-    status: str
-    paid_in: Optional[float]
-    withdrawn: Optional[float]
-    balance: Optional[float]
-
-
-def norm_header(value: str) -> str:
-    cleaned = re.sub(r"[^\w\s]", " ", value.strip().lower())
-    return re.sub(r"\s+", " ", cleaned).strip()
-
-
-def parse_number(value) -> Optional[float]:
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    text = str(value).strip()
-    if not text:
-        return None
-    if text.startswith("(") and text.endswith(")"):
-        text = "-" + text[1:-1]
-    text = text.replace(",", "")
-    text = re.sub(r"^[^\d-]+", "", text)
-    try:
-        return float(text)
-    except ValueError:
-        return None
-
-
-def parse_dt(value) -> dt.datetime:
-    if isinstance(value, dt.datetime):
-        return value
-    if isinstance(value, dt.date):
-        return dt.datetime.combine(value, dt.time())
-    text = str(value).strip()
-    if not text:
-        raise ValueError("empty datetime")
-
-    fmts = [
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%d %H:%M",
-        "%Y-%m-%d",
-        "%d/%m/%Y %H:%M:%S",
-        "%d/%m/%Y %H:%M",
-        "%d/%m/%Y",
-        "%m/%d/%Y %H:%M:%S",
-        "%m/%d/%Y %H:%M",
-        "%m/%d/%Y",
-    ]
-    for fmt in fmts:
-        try:
-            return dt.datetime.strptime(text, fmt)
-        except ValueError:
-            pass
-    # Try ISO-like strings with timezone suffixes removed.
-    cleaned = re.sub(r"\s+[A-Z]{2,5}$", "", text)
-    try:
-        return dt.datetime.fromisoformat(cleaned)
-    except ValueError as e:
-        raise ValueError(f"Could not parse datetime: {value!r}") from e
-
-
-def categorize(details: str) -> str:
-    for pattern, category in CATEGORY_RULES:
-        if pattern.search(details or ""):
-            return category
-    return "Uncategorized"
-
-
-def find_header_row_and_map(rows: Iterable[StatementRow]) -> tuple[int, dict[str, int]]:
-    for idx, row in enumerate(rows, start=1):
-        mapped: dict[str, int] = {}
-        for col_idx, value in enumerate(row):
-            if value is None:
-                continue
-            key = HEADER_ALIASES.get(norm_header(str(value)))
-            if key:
-                mapped[key] = col_idx
-        if {"completion_time", "details", "status"}.issubset(mapped):
-            return idx, mapped
-    raise ValueError("Could not find M-Pesa statement header row")
-
-
-def extract_from_xlsx(path: Path) -> list[Txn]:
-    wb = load_workbook(path, data_only=True)
-    ws = wb[wb.sheetnames[0]]
-    rows = list(ws.iter_rows(values_only=True))
-    header_row_idx, cols = find_header_row_and_map(rows)
-
-    txns: list[Txn] = []
-    for row in rows[header_row_idx:]:
-        if not any(cell is not None and str(cell).strip() for cell in row):
-            continue
-        status = str(row[cols["status"]]).strip() if row[cols["status"]] is not None else ""
-        details = str(row[cols["details"]]).strip() if row[cols["details"]] is not None else ""
-        if not details:
-            continue
-        details = " ".join(details.split())
-        completion_raw = row[cols["completion_time"]]
-        try:
-            completion_time = parse_dt(completion_raw)
-        except Exception:
-            continue
-
-        txns.append(
-            Txn(
-                completion_time=completion_time,
-                details=details,
-                status=status,
-                paid_in=parse_number(row[cols.get("paid_in", -1)]) if "paid_in" in cols else None,
-                withdrawn=parse_number(row[cols.get("withdrawn", -1)]) if "withdrawn" in cols else None,
-                balance=parse_number(row[cols.get("balance", -1)]) if "balance" in cols else None,
-            )
-        )
-    return txns
-
-
-def extract_from_csv(path: Path) -> list[Txn]:
-    with path.open(newline="", encoding="utf-8-sig") as f:
-        sample = f.read(4096)
-        f.seek(0)
-        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
-        reader = csv.reader(f, dialect)
-        rows = list(reader)
-
-    header_row_idx, cols = find_header_row_and_map(rows)
-    txns: list[Txn] = []
-    for row in rows[header_row_idx:]:
-        if not any(cell.strip() for cell in row if cell is not None):
-            continue
-        status = row[cols["status"]].strip() if row[cols["status"]] else ""
-        details = row[cols["details"]].strip() if row[cols["details"]] else ""
-        if not details:
-            continue
-        details = " ".join(details.split())
-        try:
-            completion_time = parse_dt(row[cols["completion_time"]])
-        except Exception:
-            continue
-
-        txns.append(
-            Txn(
-                completion_time=completion_time,
-                details=details,
-                status=status,
-                paid_in=parse_number(row[cols["paid_in"]]) if "paid_in" in cols else None,
-                withdrawn=parse_number(row[cols["withdrawn"]]) if "withdrawn" in cols else None,
-                balance=parse_number(row[cols["balance"]]) if "balance" in cols else None,
-            )
-        )
-    return txns
-
-
-def extract_from_pdf(path: Path, password: Optional[str] = None) -> list[Txn]:
-    try:
-        import pdfplumber
-        from pdfminer.pdfdocument import PDFPasswordIncorrect
-    except ImportError as exc:
-        raise SystemExit(
-            "PDF support requires 'pdfplumber' and its 'pdfminer.six' dependency. "
-            "Install project dependencies with:\n"
-            "    python -m pip install -r requirements.txt"
-        ) from exc
-
-    pdf = None
-    try:
-        try:
-            pdf = pdfplumber.open(path, password=password)
-        except PDFPasswordIncorrect:
-            if password is None and sys.stdin.isatty():
-                prompt_pw = getpass.getpass("Enter PDF password (e.g. ID number): ")
-                try:
-                    pdf = pdfplumber.open(path, password=prompt_pw)
-                except PDFPasswordIncorrect:
-                    raise SystemExit("Incorrect password for encrypted PDF.")
-            elif password is None:
-                raise SystemExit(
-                    "PDF is password-protected. Please provide the password using --password <password>."
-                )
-            else:
-                raise SystemExit("Incorrect password for encrypted PDF.")
-        except Exception as e:
-            if "password" in str(e).lower() or "encrypted" in str(e).lower():
-                raise SystemExit(
-                    f"Failed to open encrypted PDF: {e}. Provide the password with --password <password>."
-                )
-            raise
-
-        txns: list[Txn] = []
-        last_cols: Optional[dict[str, int]] = None
-
-        for page in pdf.pages:
-            tables = page.extract_tables()
-            has_statement_header = any(
-                {HEADER_ALIASES.get(norm_header(str(value))) for value in row if value is not None}
-                >= {"completion_time", "details", "status"}
-                for table in tables
-                for row in table
-            )
-            if not tables or (last_cols is None and not has_statement_header):
-                tables = page.extract_tables(
-                    table_settings={"vertical_strategy": "text", "horizontal_strategy": "text"}
-                )
-
-            for table in tables:
-                if not table:
-                    continue
-
-                header_idx: Optional[int] = None
-                cols: Optional[dict[str, int]] = None
-                for idx, row in enumerate(table):
-                    mapped: dict[str, int] = {}
-                    for col_idx, val in enumerate(row):
-                        if val is None:
-                            continue
-                        k = HEADER_ALIASES.get(norm_header(str(val)))
-                        if k:
-                            mapped[k] = col_idx
-                    if {"completion_time", "details", "status"}.issubset(mapped):
-                        header_idx = idx
-                        cols = mapped
-                        last_cols = cols
-                        break
-
-                if cols is None:
-                    if last_cols is not None:
-                        first_row = table[0]
-                        if "completion_time" in last_cols and last_cols["completion_time"] < len(first_row):
-                            try:
-                                parse_dt(first_row[last_cols["completion_time"]])
-                                cols = last_cols
-                                header_idx = -1
-                            except Exception:
-                                continue
-                        else:
-                            continue
-                    else:
-                        continue
-
-                assert header_idx is not None
-                for row in table[header_idx + 1:]:
-                    if not any(cell is not None and str(cell).strip() for cell in row):
-                        continue
-
-                    status_raw = row[cols["status"]] if cols["status"] < len(row) else None
-                    status = str(status_raw).strip() if status_raw is not None else ""
-
-                    details_raw = row[cols["details"]] if cols["details"] < len(row) else None
-                    details = str(details_raw).strip() if details_raw is not None else ""
-                    if not details:
-                        continue
-                    details = " ".join(details.split())
-
-                    comp_raw = row[cols["completion_time"]] if cols["completion_time"] < len(row) else None
-                    if comp_raw is None:
-                        continue
-                    try:
-                        completion_time = parse_dt(comp_raw)
-                    except Exception:
-                        continue
-
-                    paid_in = (
-                        parse_number(row[cols["paid_in"]])
-                        if "paid_in" in cols and cols["paid_in"] < len(row)
-                        else None
-                    )
-                    withdrawn = (
-                        parse_number(row[cols["withdrawn"]])
-                        if "withdrawn" in cols and cols["withdrawn"] < len(row)
-                        else None
-                    )
-                    balance = (
-                        parse_number(row[cols["balance"]])
-                        if "balance" in cols and cols["balance"] < len(row)
-                        else None
-                    )
-
-                    txns.append(
-                        Txn(
-                            completion_time=completion_time,
-                            details=details,
-                            status=status,
-                            paid_in=paid_in,
-                            withdrawn=withdrawn,
-                            balance=balance,
-                        )
-                    )
-        return txns
-    finally:
-        if pdf is not None:
-            pdf.close()
-
-
-def load_transactions(path: Path, password: Optional[str] = None) -> list[Txn]:
-    suffix = path.suffix.lower()
-    if suffix == ".xlsx":
-        return extract_from_xlsx(path)
-    if suffix in {".csv", ".tsv", ".txt"}:
-        return extract_from_csv(path)
-    if suffix == ".pdf":
-        return extract_from_pdf(path, password=password)
-    raise SystemExit(f"Unsupported source format: {path.suffix}")
-
-
-def find_last_data_row(ws) -> int:
-    last = 1
-    for r in range(1, ws.max_row + 1):
-        if any(ws.cell(r, c).value is not None for c in range(1, 8)):
-            last = r
-    return last
-
-
-def append_transactions(target: Path, txns: list[Txn], dry_run: bool = False) -> int:
-    if not target.exists() or target.stat().st_size == 0:
-        wb = Workbook()
-        ws = wb.active
-        if ws is None:
-            raise RuntimeError("Could not create the ledger worksheet")
-        ws.title = "Ledger"
-        ws.append(["Month", "Date (MM,DD,YY)", "Description", "Category", "Income", "Expenses", "Balance"])
-        if not dry_run:
-            wb.save(target)
-    else:
-        wb = load_workbook(target)
-        ws = wb.active
-        if ws is None:
-            raise ValueError(f"Workbook has no active worksheet: {target}")
-    last_row = find_last_data_row(ws)
-    row = last_row + 1
-
-    count = 0
-    for txn in txns:
-        if txn.status and txn.status.lower() != "completed":
-            continue
-
-        month = txn.completion_time.month
-        income = abs(txn.paid_in) if txn.paid_in is not None else None
-        expenses = abs(txn.withdrawn) if txn.withdrawn is not None else None
-        category = categorize(txn.details)
-
-        if dry_run:
-            print(
-                f"{row}: month={month} date={txn.completion_time:%Y-%m-%d} details={txn.details!r} "
-                f"category={category} income={income} expenses={expenses} balance={txn.balance}"
-            )
-            row += 1
-        else:
-            style_row = row - 1 if row - 1 > 1 else None
-            if style_row is not None:
-                for col in range(1, 8):
-                    source = ws.cell(style_row, col)
-                    target_cell = ws.cell(row, col)
-                    if source.has_style:
-                        target_cell._style = copy(source._style)
-
-            values = (month, txn.completion_time, txn.details, category, income, expenses, txn.balance)
-            for col, value in enumerate(values, start=1):
-                cell = ws.cell(row, col)
-                cell.value = value  # type: ignore[assignment]
-            row += 1
-        count += 1
-
-    if not dry_run:
-        wb.save(target)
-    return count
-
-
-def preview_fixture() -> ChangePreview:
-    """Test fixture preview; real commands are produced by preview_import."""
-    return ChangePreview(source_fingerprint="fixture")
-
-
-def preview_fixture_missing() -> ChangePreview:
-    return ChangePreview(
-        source_fingerprint="",
-        issues=(ValidationIssue(code="missing_workbook", message="Workbook not found"),),
-    )
-
-
-def apply_fixture(success: bool) -> ApplyResult:
-    return ApplyResult(success=success, message="Fixture result")
+from finance_workflow.models import ChangePreview
+from finance_workflow.operations import preview_import
 
 
 def _render_preview(preview: ChangePreview) -> None:
@@ -472,11 +41,15 @@ def _render_preview(preview: ChangePreview) -> None:
         print(f"! [{issue.severity}] {issue.code}: {issue.message}")
 
 
-def run_cli(argv: list[str] | None = None, *, interactive: bool | None = None, confirm=None) -> int:
-    parser = argparse.ArgumentParser(description="Preview and approve M-Pesa ledger imports")
+def run_cli(
+    argv: list[str] | None = None,
+    *,
+    interactive: bool | None = None,
+    password_prompt: Callable[[str], str] = getpass.getpass,
+) -> int:
+    parser = argparse.ArgumentParser(description="Preview M-Pesa statement rows. Apply them in the local R dashboard.")
     parser.add_argument("--statement", type=Path, required=True, help="One explicit M-Pesa PDF statement")
     parser.add_argument("--workbook", type=Path, required=True, help="Existing local finance workbook")
-    parser.add_argument("--apply", action="store_true", help="Request interactive approval for the rendered preview")
     args = parser.parse_args(argv)
 
     statement: Path = args.statement
@@ -489,41 +62,18 @@ def run_cli(argv: list[str] | None = None, *, interactive: bool | None = None, c
         print(f"Workbook is missing or is not a file: {workbook}", file=sys.stderr)
         return 2
 
-    preview = preview_import(statement, workbook)
-    _render_preview(preview)
-
-    if not args.apply:
-        print("Preview only; no workbook changes were made.")
-        return 0
-
     is_interactive = sys.stdin.isatty() if interactive is None else interactive
-    if not is_interactive:
-        print("Refusing --apply in non-interactive mode.", file=sys.stderr)
-        return 2
+    preview = preview_import(statement, workbook)
+    # The password is typed at a prompt only. It is never a command-line argument or a setting.
+    if is_interactive and any(issue.code == "password_required" for issue in preview.issues):
+        preview = preview_import(
+            statement,
+            workbook,
+            password_provider=lambda: password_prompt("PDF password: "),
+        )
 
-    blocking = [issue for issue in preview.issues if issue.severity == "error"]
-    if blocking:
-        print("Preview is blocked; no workbook changes were made.", file=sys.stderr)
-        return 2
-
-    if confirm is None:
-        answer = input("The spreadsheet must be closed. Apply this preview? [y/N]: ").strip().casefold()
-        confirmed = answer in {"y", "yes"}
-    else:
-        confirmed = bool(confirm())
-
-    if not confirmed:
-        print("Apply cancelled; no workbook changes were made.")
-        return 2
-
-    result = apply_preview(workbook, preview, confirmed=True)
-    if not result.success:
-        print(f"Apply failed: {result.message}", file=sys.stderr)
-        for issue in result.issues:
-            print(f"! [{issue.code}] {issue.message}", file=sys.stderr)
-        return 2
-
-    print(f"Apply succeeded: {result.message}")
+    _render_preview(preview)
+    print("Preview only; no workbook changes were made. Apply approved imports in the R dashboard.")
     return 0
 
 
