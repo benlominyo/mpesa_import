@@ -1,3 +1,16 @@
+month_key <- function(date) {
+  if (!length(date)) return(character())
+  parse_one <- function(text) {
+    if (is.na(text) || !nzchar(text)) return(as.Date(NA))
+    tryCatch(as.Date(text, tryFormats = c("%Y-%m-%d", "%Y-%m-%d %H:%M:%S")),
+      error = function(error) as.Date(NA))
+  }
+  parsed <- if (inherits(date, "Date")) date else do.call(c, lapply(as.character(date), parse_one))
+  out <- format(parsed, "%Y-%m")
+  out[is.na(parsed)] <- ""
+  out
+}
+
 normalize_ledger_rows <- function(snapshot) {
   transactions <- snapshot$transactions %||% list()
   if (length(transactions) == 0) {
@@ -11,11 +24,7 @@ normalize_ledger_rows <- function(snapshot) {
       source_sheet = as.character(transaction$source_sheet %||% ""),
       source_row = suppressWarnings(as.integer(transaction$source_row %||% NA_integer_)),
       date = as.character(transaction$date %||% ""),
-      month = tryCatch({
-        date_text <- as.character(transaction$date %||% "")
-        parsed <- as.Date(date_text, tryFormats = c("%Y-%m-%d", "%Y-%m-%d %H:%M:%S"))
-        if (is.na(parsed)) "" else format(parsed, "%B")
-      }, error = function(error) ""),
+      month = tryCatch(month_key(as.character(transaction$date %||% "")), error = function(error) ""),
       description = as.character(transaction$description %||% ""),
       category = as.character(transaction$category %||% ""),
       income = suppressWarnings(as.numeric(transaction$income %||% NA_real_)),
@@ -28,8 +37,4 @@ normalize_ledger_rows <- function(snapshot) {
 
 `%||%` <- function(left, right) {
   if (is.null(left) || (length(left) == 1 && is.na(left))) right else left
-}
-
-should_refresh_snapshot <- function(last_mtime, current_mtime, user_action = FALSE) {
-  isTRUE(user_action) || !identical(last_mtime, current_mtime)
 }

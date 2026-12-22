@@ -2,7 +2,7 @@ source("../../modules/dashboard.R")
 source("../../modules/classification.R")
 source("../../modules/transactions.R")
 
-test_that("dashboard totals use ledger values and report quality warnings", {
+test_that("dashboard reports quality warnings for malformed ledger rows", {
   snapshot <- list(
     transactions = list(
       list(source_sheet = "January", source_row = 4, date = "2026-01-05", description = "Salary", category = "Income", income = 1000, expenses = NULL),
@@ -15,10 +15,6 @@ test_that("dashboard totals use ledger values and report quality warnings", {
     )
   )
 
-  totals <- dashboard_totals(snapshot)
-  expect_equal(totals$income, 1000)
-  expect_equal(totals$expenses, 625)
-  expect_equal(totals$net, 375)
   expect_equal(length(dashboard_quality_warnings(snapshot)), 2)
 })
 
@@ -31,13 +27,6 @@ test_that("dashboard rows retain sheet and row traceability", {
   rows <- normalize_ledger_rows(snapshot)
   expect_equal(rows$source_sheet[[1]], "January")
   expect_equal(rows$source_row[[1]], 7)
-})
-
-
-test_that("refresh policy reloads only on action or file change", {
-  expect_true(should_refresh_snapshot(last_mtime = 10, current_mtime = 11))
-  expect_false(should_refresh_snapshot(last_mtime = 10, current_mtime = 10))
-  expect_true(should_refresh_snapshot(last_mtime = 10, current_mtime = 10, user_action = TRUE))
 })
 
 
@@ -80,4 +69,40 @@ test_that("analytics request validation requires explicit semantic mappings", {
   expect_identical(valid$flow_mapping, flows)
   expect_equal(valid$n_clusters, 2L)
   expect_equal(valid$feature_mode, "text_merchant")
+})
+
+test_that("month key separates years and sorts by period", {
+  expect_false(month_key(as.Date("2025-01-05")) == month_key(as.Date("2026-01-05")))
+  expect_equal(month_key(as.Date("2026-01-05")), "2026-01")
+  expect_equal(month_key("2026-02-03"), "2026-02")
+  expect_equal(month_key("not a date"), "")
+})
+
+test_that("ledger rows key months by year and month, not month name", {
+  snapshot <- list(transactions = list(
+    list(source_sheet = "January", source_row = 5, date = "2025-01-05", description = "a",
+      category = "Food", income = NA, expenses = 1),
+    list(source_sheet = "January", source_row = 6, date = "2026-01-05", description = "b",
+      category = "Food", income = NA, expenses = 2)
+  ))
+  expect_equal(normalize_ledger_rows(snapshot)$month, c("2025-01", "2026-01"))
+})
+
+test_that("nested flows are not offered for analytics", {
+  snapshot <- list(taxonomy_nodes = list(
+    list(label_id = "flow_expense", dimension = "flow", display_name = "Expense", parent_id = NULL, active = TRUE),
+    list(label_id = "flow_child", dimension = "flow", display_name = "Child", parent_id = "flow_expense", active = TRUE)
+  ))
+  ids <- unname(analytics_active_flow_choices(snapshot))
+  expect_true("flow_expense" %in% ids)
+  expect_false("flow_child" %in% ids)
+})
+
+test_that("blank purpose segment renders the same in both modules", {
+  nodes <- classification_nodes_by_id(list(
+    list(label_id = "purpose_root", dimension = "purpose", display_name = "Household", parent_id = NULL, active = TRUE),
+    list(label_id = "purpose_blank", dimension = "purpose", display_name = "", parent_id = "purpose_root", active = TRUE)
+  ))
+  expect_equal(classification_node_path("purpose_blank", nodes), "")
+  expect_equal(.analytics_purpose_path(nodes[["purpose_blank"]], nodes), "")
 })

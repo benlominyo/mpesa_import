@@ -662,3 +662,15 @@ def test_same_date_plus_description_or_amount_is_a_duplicate(tmp_path: Path, mon
     preview = preview_import(tmp_path / "statement.pdf", wb)
 
     assert len(preview.duplicate_candidates) == 1
+
+
+def test_write_step_can_be_tested_alone(tmp_path: Path) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    preview = _legacy_append_preview(wb, "Split probe")
+
+    blocked, plan = operations_module._validate_apply_request(wb, preview)
+    assert blocked is None
+    operations_module._write_temporary_workbook(wb, preview, plan, tmp_path / "t.xlsx")
+
+    assert "Split probe" in [t.description for t in read_snapshot(tmp_path / "t.xlsx").transactions]
+    assert read_snapshot(wb).transactions != read_snapshot(tmp_path / "t.xlsx").transactions

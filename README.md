@@ -29,6 +29,13 @@ python -m pip install -r requirements.txt
 export RETICULATE_PYTHON="$(pwd)/.venv/bin/python"
 ```
 
+To run the tests, install the development file instead. It adds pytest and the
+API test client:
+
+```sh
+python -m pip install -r requirements-dev.txt
+```
+
 On Windows, use PowerShell:
 
 ```powershell
@@ -267,10 +274,11 @@ packaging files are excluded from Git. Runtime audit records contain metadata
 only, never transaction descriptions or amounts.
 
 The `.github/workflows/tests.yml` workflow runs on macOS and Windows in two
-isolated jobs. The `tests` job installs `requirements.txt` (the API environment,
-pinned to Pydantic v1) and runs the Python suite except the MCP tests, then the
-R suite. The `mcp-tests` job installs `requirements-openclaw.txt` (Pydantic 2
-with `mcp`) in its own environment and runs `tests/test_finance_mcp.py`, failing
+isolated jobs. The `tests` job installs `requirements-dev.txt` (the API
+environment, pinned to Pydantic v1, plus pytest and the API test client) and
+runs the Python suite except the MCP tests, then the R suite. The `mcp-tests`
+job installs `requirements-openclaw.txt` (Pydantic 2 with `mcp`) plus pytest in
+its own environment and runs `tests/test_finance_mcp.py`, failing
 if `mcp` is missing rather than skipping. Both jobs run only the synthetic
 fixtures. A pre-test guard
 rejects tracked files in the local statement, workbook, log, and preview

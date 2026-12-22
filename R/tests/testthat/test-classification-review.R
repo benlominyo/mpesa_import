@@ -34,7 +34,7 @@ test_that("review rows join approved classifications and expose missing labels",
   rows <- classification_review_rows(classification_snapshot())
   expect_equal(nrow(rows), 2)
   expect_equal(rows$purpose_path[[1]], "Household > Food")
-  expect_equal(rows$merchant[[1]], "Market")
+  expect_equal(rows$suggested_merchant[[1]], "Market")
   expect_equal(rows$flow[[1]], "Expense")
   expect_equal(rows$tags[[1]], "Essential")
   expect_equal(rows$source_sheet[[1]], "January")
@@ -78,25 +78,8 @@ test_that("ambiguous merchant aliases remain visibly unassigned", {
       normalized_pattern = "synthetic", match_type = "prefix", active = TRUE)
   ))
   rows <- classification_review_rows(snapshot)
-  expect_equal(rows$merchant[[1]], "Unassigned")
+  expect_equal(rows$suggested_merchant[[1]], "Unassigned")
   expect_match(rows$exception_reason[[1]], "Ambiguous merchant")
-})
-
-
-test_that("tree filter keeps parent context", {
-  filtered <- filter_classification_tree(classification_snapshot()$taxonomy, "purpose_food")
-  expect_true(any(filtered$label_id == "purpose_house"))
-  expect_true(any(filtered$label_id == "purpose_food"))
-})
-
-
-test_that("group acceptance refuses mixed legacy evidence", {
-  labels <- list(
-    list(normalized_key = "synthetic_shop", legacy_label_counts = list(Food = 1, Transport = 1), needs_row_review = TRUE)
-  )
-  decision <- resolve_group_acceptance(labels, accepted = TRUE)
-  expect_false(decision$accepted)
-  expect_equal(decision$reason, "Mixed legacy evidence requires row review")
 })
 
 
@@ -134,13 +117,32 @@ test_that("every import row needs an active owner-approved Purpose and explicit 
 })
 
 
-test_that("R bridge returns plain values not Python objects", {
-  snapshot <- plain_python_snapshot(list(
-    taxonomy = list(list(label_id = "purpose_food", display_name = "Food", parent_id = NULL, active = TRUE)),
-    merchant_aliases = list(),
-    transaction_labels = list()
-  ))
-  expect_true(is.list(snapshot))
-  expect_true(is.character(snapshot$taxonomy[[1]]$label_id))
-  expect_true(is.logical(snapshot$taxonomy[[1]]$active))
+synthetic_review_snapshot <- function(rows, aliases) {
+  taxonomy <- list(list(label_id = "purpose_food", dimension = "purpose", display_name = "Food",
+    parent_id = NULL, active = TRUE))
+  transactions <- lapply(seq_len(rows), function(index) list(
+    transaction_id = paste0("tx-", index), source_sheet = "January", source_row = index + 4L,
+    date = "2026-01-05", description = paste("synthetic shop", index), period = "2026-01",
+    category = "Food", income = NA_real_, expenses = 10, balance = NA_real_))
+  merchants <- lapply(seq_len(aliases), function(index) list(
+    merchant_id = paste0("m", index), display_name = paste("Merchant", index), active = TRUE))
+  merchant_aliases <- lapply(seq_len(aliases), function(index) list(
+    alias_id = paste0("a", index), merchant_id = paste0("m", index),
+    normalized_pattern = paste("synthetic shop", index + 1000L), match_type = "exact", active = TRUE))
+  list(transactions = transactions, taxonomy_nodes = taxonomy, merchants = merchants,
+    merchant_aliases = merchant_aliases, transaction_labels = list())
+}
+
+test_that("400 rows with 200 aliases build in under 3 seconds", {
+  snapshot <- synthetic_review_snapshot(400, 200)
+  elapsed <- system.time(rows <- classification_review_rows(snapshot))[["elapsed"]]
+  expect_equal(nrow(rows), 400)
+  expect_lt(elapsed, 3)
+})
+
+test_that("merchant column is labelled as a suggestion and drops always-empty columns", {
+  rows <- classification_review_rows(synthetic_review_snapshot(3, 2))
+  expect_true("suggested_merchant" %in% names(rows))
+  expect_false("merchant" %in% names(rows))
+  expect_false(any(c("confidence", "rationale") %in% names(rows)))
 })

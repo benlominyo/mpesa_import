@@ -7,6 +7,7 @@ import re
 import shutil
 import tempfile
 import uuid
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
@@ -486,18 +487,25 @@ def _append_table_rows(
     )
 
 
-def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: bool) -> ApplyResult:
-    """The only workbook-writing entry point for CLI and R workflows."""
-    workbook_path = Path(workbook_path)
+@dataclass(frozen=True)
+class _ApplyPlan:
+    """Decisions made before any file is touched; the write and swap steps only carry them out."""
 
-    if not confirmed:
-        return ApplyResult(False, "Preview requires explicit confirmation", (
-            _issue("confirmation_required", "The user must confirm the preview before apply"),
-        ))
+    applicable_rows: tuple[RowProposal, ...]
+    new_labels: tuple[TransactionLabel, ...]
+    aliases_to_write: tuple[MerchantAlias, ...]
+    expected_aliases: tuple[MerchantAlias, ...]
+    header_rows: Mapping[str, int]
 
+
+def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tuple[ApplyResult | None, _ApplyPlan | None]:
+    """Run every check that needs no lock and changes no file.
+
+    Returns (blocking_result, None) or (None, plan). The plan is everything the write step needs.
+    """
     if workbook_path.exists() and workbook_fingerprint(workbook_path) != preview.source_fingerprint:
         issue = _issue("stale_fingerprint", "Workbook changed after preview")
-        return ApplyResult(False, "Stale workbook preview", (issue,))
+        return (ApplyResult(False, "Stale workbook preview", (issue,)), None)
 
 
     snapshot = None
@@ -531,7 +539,7 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
     applicable_rows = [proposal for index, proposal in enumerate(preview.row_proposals) if index not in skipped_indexes]
     if preview.row_proposals and not applicable_rows:
         issue = _issue("no_apply_rows", "Every proposed row was skipped")
-        return ApplyResult(False, "No rows to apply", (issue,))
+        return (ApplyResult(False, "No rows to apply", (issue,)), None)
 
     unresolved_duplicates = [
         candidate for candidate in preview.duplicate_candidates
@@ -539,7 +547,7 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
     ]
     if invalid_duplicate_decision or unreviewed_duplicate_rows or unresolved_duplicates:
         issue = _issue("duplicate_review_required", "Every duplicate candidate requires an import or skip decision")
-        return ApplyResult(False, "Duplicate decisions are required", (issue,))
+        return (ApplyResult(False, "Duplicate decisions are required", (issue,)), None)
 
     # Current import previews carry stable transaction IDs. Treat a new append
     # with one as classification-enabled even if a malformed caller omitted
@@ -558,7 +566,7 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
     )
     if malformed_transaction_id:
         issue = _issue("malformed_transaction_id", "An appended transaction ID must be a non-empty, trimmed string")
-        return ApplyResult(False, "Import preview is invalid", (issue,))
+        return (ApplyResult(False, "Import preview is invalid", (issue,)), None)
 
     has_identified_import_rows = any(
         proposal.destination_row == 0
@@ -573,14 +581,14 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
     )
     if classification_enabled and not preview.taxonomy_fingerprint:
         issue = _issue("stale_taxonomy_fingerprint", "Classification preview has no taxonomy fingerprint")
-        return ApplyResult(False, "Classification preview is invalid", (issue,))
+        return (ApplyResult(False, "Classification preview is invalid", (issue,)), None)
 
     if preview.taxonomy_fingerprint or classification_enabled:
         snapshot = read_snapshot(workbook_path)
         current_taxonomy = taxonomy_fingerprint(snapshot.taxonomy_nodes, snapshot.merchant_aliases)
         if preview.taxonomy_fingerprint and current_taxonomy != preview.taxonomy_fingerprint:
             issue = _issue("stale_taxonomy_fingerprint", "Taxonomy changed after preview")
-            return ApplyResult(False, "Stale taxonomy preview", (issue,))
+            return (ApplyResult(False, "Stale taxonomy preview", (issue,)), None)
 
     new_labels: tuple[TransactionLabel, ...] = ()
     aliases_to_write: tuple[MerchantAlias, ...] = ()
@@ -588,10 +596,10 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
     if classification_enabled:
         if snapshot is None:
             issue = _issue("classification_validation_failed", "Current classification registries are unavailable")
-            return ApplyResult(False, "Classification review is invalid", (issue,))
+            return (ApplyResult(False, "Classification review is invalid", (issue,)), None)
         registry_errors = [issue for issue in snapshot.issues if issue.severity == "error"]
         if registry_errors:
-            return ApplyResult(False, "Workbook classification registry is invalid", tuple(registry_errors))
+            return (ApplyResult(False, "Workbook classification registry is invalid", tuple(registry_errors)), None)
         classification_issues, new_labels, aliases_to_write, expected_aliases = _prepare_import_metadata(
             applicable_rows,
             snapshot,
@@ -603,12 +611,12 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
                     "purpose_review_required",
                     "Every non-skipped import row requires a valid owner-approved classification including Purpose",
                 ))
-            return ApplyResult(False, "Classification review is invalid", tuple(result_issues))
+            return (ApplyResult(False, "Classification review is invalid", tuple(result_issues)), None)
 
     if not preview.row_proposals and not preview.table_proposals:
-        return ApplyResult(False, "No changes to apply", (
+        return (ApplyResult(False, "No changes to apply", (
             _issue("no_changes", "The preview contains no ledger changes"),
-        ))
+        )), None)
 
     blocking_codes = {
         "missing_workbook", "unreadable_workbook", "unknown_ledger_schema",
@@ -625,23 +633,205 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
         and not (issue.code == "duplicate_review_required" and duplicate_review_complete)
     ]
     if blocking:
-        return ApplyResult(False, "Preview is blocked by unresolved issues", tuple(blocking))
+        return (ApplyResult(False, "Preview is blocked by unresolved issues", tuple(blocking)), None)
 
     if not workbook_path.exists():
         issue = _issue("missing_workbook", f"Workbook not found: {workbook_path}")
-        return ApplyResult(False, "Workbook is missing", (issue,))
+        return (ApplyResult(False, "Workbook is missing", (issue,)), None)
 
     if workbook_fingerprint(workbook_path) != preview.source_fingerprint:
         issue = _issue("stale_fingerprint", "Workbook changed after preview")
-        return ApplyResult(False, "Stale workbook preview", (issue,))
+        return (ApplyResult(False, "Stale workbook preview", (issue,)), None)
 
     if is_workbook_locked(workbook_path):
         issue = _issue("workbook_locked", "Workbook is open or held by another writer")
-        return ApplyResult(False, "Workbook is locked", (issue,))
+        return (ApplyResult(False, "Workbook is locked", (issue,)), None)
 
     if workbook_path.suffix.lower() == ".xlsm":
         issue = _issue("unsupported_feature", "Macro-enabled workbooks are not supported")
-        return ApplyResult(False, "Unsupported workbook feature", (issue,))
+        return (ApplyResult(False, "Unsupported workbook feature", (issue,)), None)
+
+    header_rows = inspect_schema(workbook_path).header_rows
+    return None, _ApplyPlan(
+        applicable_rows=tuple(applicable_rows),
+        new_labels=new_labels,
+        aliases_to_write=aliases_to_write,
+        expected_aliases=expected_aliases,
+        header_rows=header_rows,
+    )
+
+
+def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan: _ApplyPlan, temp_path: Path) -> None:
+    """Write approved rows, labels, aliases and the summary into temp_path. The workbook is not replaced here."""
+    applicable_rows = plan.applicable_rows
+    new_labels = plan.new_labels
+    aliases_to_write = plan.aliases_to_write
+    header_rows = plan.header_rows
+    workbook = load_workbook(workbook_path, data_only=False)
+    try:
+        for proposal in applicable_rows:
+            sheet = workbook[proposal.destination_sheet]
+            if proposal.destination_row:
+                target_row = proposal.destination_row
+            else:
+                header_row = header_rows[proposal.destination_sheet]
+                target_row = header_row + 1
+                for candidate_row in range(header_row + 1, sheet.max_row + 1):
+                    if not any(sheet.cell(candidate_row, column).value is not None for column in range(1, 9)):
+                        target_row = candidate_row
+                        break
+                else:
+                    target_row = sheet.max_row + 1
+
+            for column, name in enumerate(("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID"), start=1):
+                if name in proposal.after:
+                    value = proposal.after[name]
+                    cell = sheet.cell(target_row, column)
+                    if not isinstance(cell, MergedCell) and (value is None or isinstance(value, (bool, int, float, str, date, datetime))):
+                        cell.value = value
+            fact_headers = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID")
+            balance_cell = sheet.cell(target_row, 7)
+            if not isinstance(balance_cell, MergedCell):
+                balance_cell.value = f"=SUM($E$4:E{target_row})-SUM($F$4:F{target_row})"
+
+            if proposal.destination_row == 0 and not proposal.after.get("Transaction ID"):
+                sheet.cell(target_row, 8).value = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{preview.source_fingerprint}|{target_row}|{proposal.after.get('Description', '')}"))
+
+            if not proposal.destination_row:
+                for table in sheet.tables.values():
+                    ref = table.ref
+                    if ":" in ref:
+                        start, end = ref.split(":", 1)
+                        end_row = int("".join(filter(str.isdigit, end)))
+                        if target_row > end_row:
+                            table.ref = f"{start}:{end[0]}{target_row}" if end[0].isalpha() else f"{start}:G{target_row}"
+
+        label_rows = tuple(
+            {
+                "Transaction ID": label.transaction_id,
+                "Dimension": label.dimension,
+                "Label ID": label.label_id,
+                "Assignment Method": label.assignment_method,
+                "Review Status": label.review_status,
+            }
+            for label in new_labels
+        )
+        alias_rows = tuple(
+            {
+                "Alias ID": alias.alias_id,
+                "Merchant ID": alias.merchant_id,
+                "Normalized Pattern": alias.normalized_pattern,
+                "Match Type": alias.match_type,
+                "Active": alias.active,
+            }
+            for alias in aliases_to_write
+        )
+        _append_table_rows(
+            workbook,
+            "Transaction Labels",
+            "TransactionLabelsTable",
+            ("Transaction ID", "Dimension", "Label ID", "Assignment Method", "Review Status"),
+            label_rows,
+        )
+        _append_table_rows(
+            workbook,
+            "Merchant Aliases",
+            "MerchantAliasesTable",
+            ("Alias ID", "Merchant ID", "Normalized Pattern", "Match Type", "Active"),
+            alias_rows,
+        )
+
+        for table_proposal in preview.table_proposals:
+            if table_proposal.sheet_name != "Monthly Analysis" or table_proposal.table_name != "MonthlyAnalysisTable":
+                continue
+            sheet = workbook[table_proposal.sheet_name]
+            headers = ("Period", "Income", "Expenses", "Net", "Unknown Purpose Expense", "Purpose Coverage", "Notes", "Generated At", "Taxonomy Version")
+            for column, header in enumerate(headers, start=1):
+                sheet.cell(1, column).value = header
+            for row in range(2, sheet.max_row + 1):
+                for column in range(1, 10):
+                    sheet.cell(row, column).value = None
+            for row_index, row in enumerate(table_proposal.rows, start=2):
+                for column, header in enumerate(headers, start=1):
+                    sheet.cell(row_index, column).value = row.get(header)
+            if table_proposal.rows:
+                sheet.tables[table_proposal.table_name].ref = f"A1:I{len(table_proposal.rows) + 1}"
+
+        workbook.save(temp_path)
+    finally:
+        workbook.close()
+
+
+
+def _validate_swap_and_log(workbook_path: Path, preview: ChangePreview, temp_path: Path,
+                          plan: _ApplyPlan, backup_path: Path) -> ApplyResult:
+    """Validate the temporary workbook, swap it in, and append the audit record."""
+    applicable_rows = plan.applicable_rows
+    new_labels = plan.new_labels
+    expected_aliases = plan.expected_aliases
+    post_schema = read_snapshot(temp_path)
+    post_write_issues = list(post_schema.issues)
+    from .excel import validate_excel_classification
+    post_write_issues.extend(
+        issue for issue in validate_excel_classification(post_schema)
+        if issue.severity == "error"
+    )
+    written_label_set = set(post_schema.transaction_labels)
+    if any(label not in written_label_set for label in new_labels):
+        post_write_issues.append(_issue(
+            "label_round_trip_failed",
+            "Approved classification links did not survive temporary workbook validation",
+        ))
+    written_alias_set = set(post_schema.merchant_aliases)
+    if any(alias not in written_alias_set for alias in expected_aliases):
+        post_write_issues.append(_issue(
+            "alias_round_trip_failed",
+            "Approved merchant aliases did not survive temporary workbook validation",
+        ))
+    if post_write_issues:
+        temp_path.unlink(missing_ok=True)
+        return ApplyResult(False, "Temporary workbook failed validation", tuple(post_write_issues), str(backup_path))
+
+    os_replace = getattr(__import__("os"), "replace")
+    os_replace(temp_path, workbook_path)
+
+    log_issues: tuple[ValidationIssue, ...] = ()
+    try:
+        log_dir = workbook_path.parent.parent / "local-data"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / "import-log.jsonl"
+        record = {
+            "timestamp": datetime.now().isoformat(timespec="seconds"),
+            "source_basename": source_pdf_name(preview),
+            "row_count": len(applicable_rows),
+            "duplicate_count": len(preview.duplicate_candidates),
+            "result": "success",
+        }
+        with log_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
+    except OSError:
+        log_issues = (ValidationIssue(
+            code="audit_log_failed",
+            message="The workbook was updated, but the audit log could not be written.",
+            severity="warning",
+        ),)
+
+    return ApplyResult(True, "Workbook updated successfully", issues=log_issues, backup_path=str(backup_path))
+
+
+def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: bool) -> ApplyResult:
+    """The only workbook-writing entry point for CLI and R workflows."""
+    workbook_path = Path(workbook_path)
+
+    if not confirmed:
+        return ApplyResult(False, "Preview requires explicit confirmation", (
+            _issue("confirmation_required", "The user must confirm the preview before apply"),
+        ))
+
+    blocked, plan = _validate_apply_request(workbook_path, preview)
+    if blocked is not None:
+        return blocked
+    assert plan is not None
 
     backup_dir = workbook_path.parent / "backups" / workbook_path.stem
     backup_dir.mkdir(parents=True, exist_ok=True)
@@ -666,150 +856,8 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
             )
             temp_path = Path(temp_handle.name)
             temp_handle.close()
-
-            workbook = load_workbook(workbook_path, data_only=False)
-            try:
-                header_rows = inspect_schema(workbook_path).header_rows
-                for proposal in applicable_rows:
-                    sheet = workbook[proposal.destination_sheet]
-                    if proposal.destination_row:
-                        target_row = proposal.destination_row
-                    else:
-                        header_row = header_rows[proposal.destination_sheet]
-                        target_row = header_row + 1
-                        for candidate_row in range(header_row + 1, sheet.max_row + 1):
-                            if not any(sheet.cell(candidate_row, column).value is not None for column in range(1, 9)):
-                                target_row = candidate_row
-                                break
-                        else:
-                            target_row = sheet.max_row + 1
-
-                    for column, name in enumerate(("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID"), start=1):
-                        if name in proposal.after:
-                            value = proposal.after[name]
-                            cell = sheet.cell(target_row, column)
-                            if not isinstance(cell, MergedCell) and (value is None or isinstance(value, (bool, int, float, str, date, datetime))):
-                                cell.value = value
-                    fact_headers = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID")
-                    balance_cell = sheet.cell(target_row, 7)
-                    if not isinstance(balance_cell, MergedCell):
-                        balance_cell.value = f"=SUM($E$4:E{target_row})-SUM($F$4:F{target_row})"
-
-                    if proposal.destination_row == 0 and not proposal.after.get("Transaction ID"):
-                        sheet.cell(target_row, 8).value = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{preview.source_fingerprint}|{target_row}|{proposal.after.get('Description', '')}"))
-
-                    if not proposal.destination_row:
-                        for table in sheet.tables.values():
-                            ref = table.ref
-                            if ":" in ref:
-                                start, end = ref.split(":", 1)
-                                end_row = int("".join(filter(str.isdigit, end)))
-                                if target_row > end_row:
-                                    table.ref = f"{start}:{end[0]}{target_row}" if end[0].isalpha() else f"{start}:G{target_row}"
-
-                label_rows = tuple(
-                    {
-                        "Transaction ID": label.transaction_id,
-                        "Dimension": label.dimension,
-                        "Label ID": label.label_id,
-                        "Assignment Method": label.assignment_method,
-                        "Review Status": label.review_status,
-                    }
-                    for label in new_labels
-                )
-                alias_rows = tuple(
-                    {
-                        "Alias ID": alias.alias_id,
-                        "Merchant ID": alias.merchant_id,
-                        "Normalized Pattern": alias.normalized_pattern,
-                        "Match Type": alias.match_type,
-                        "Active": alias.active,
-                    }
-                    for alias in aliases_to_write
-                )
-                _append_table_rows(
-                    workbook,
-                    "Transaction Labels",
-                    "TransactionLabelsTable",
-                    ("Transaction ID", "Dimension", "Label ID", "Assignment Method", "Review Status"),
-                    label_rows,
-                )
-                _append_table_rows(
-                    workbook,
-                    "Merchant Aliases",
-                    "MerchantAliasesTable",
-                    ("Alias ID", "Merchant ID", "Normalized Pattern", "Match Type", "Active"),
-                    alias_rows,
-                )
-
-                for table_proposal in preview.table_proposals:
-                    if table_proposal.sheet_name != "Monthly Analysis" or table_proposal.table_name != "MonthlyAnalysisTable":
-                        continue
-                    sheet = workbook[table_proposal.sheet_name]
-                    headers = ("Period", "Income", "Expenses", "Net", "Unknown Purpose Expense", "Purpose Coverage", "Notes", "Generated At", "Taxonomy Version")
-                    for column, header in enumerate(headers, start=1):
-                        sheet.cell(1, column).value = header
-                    for row in range(2, sheet.max_row + 1):
-                        for column in range(1, 10):
-                            sheet.cell(row, column).value = None
-                    for row_index, row in enumerate(table_proposal.rows, start=2):
-                        for column, header in enumerate(headers, start=1):
-                            sheet.cell(row_index, column).value = row.get(header)
-                    if table_proposal.rows:
-                        sheet.tables[table_proposal.table_name].ref = f"A1:I{len(table_proposal.rows) + 1}"
-
-                workbook.save(temp_path)
-            finally:
-                workbook.close()
-
-            post_schema = read_snapshot(temp_path)
-            post_write_issues = list(post_schema.issues)
-            from .excel import validate_excel_classification
-            post_write_issues.extend(
-                issue for issue in validate_excel_classification(post_schema)
-                if issue.severity == "error"
-            )
-            written_label_set = set(post_schema.transaction_labels)
-            if any(label not in written_label_set for label in new_labels):
-                post_write_issues.append(_issue(
-                    "label_round_trip_failed",
-                    "Approved classification links did not survive temporary workbook validation",
-                ))
-            written_alias_set = set(post_schema.merchant_aliases)
-            if any(alias not in written_alias_set for alias in expected_aliases):
-                post_write_issues.append(_issue(
-                    "alias_round_trip_failed",
-                    "Approved merchant aliases did not survive temporary workbook validation",
-                ))
-            if post_write_issues:
-                temp_path.unlink(missing_ok=True)
-                return ApplyResult(False, "Temporary workbook failed validation", tuple(post_write_issues), str(backup_path))
-
-            os_replace = getattr(__import__("os"), "replace")
-            os_replace(temp_path, workbook_path)
-
-            log_issues: tuple[ValidationIssue, ...] = ()
-            try:
-                log_dir = workbook_path.parent.parent / "local-data"
-                log_dir.mkdir(parents=True, exist_ok=True)
-                log_path = log_dir / "import-log.jsonl"
-                record = {
-                    "timestamp": datetime.now().isoformat(timespec="seconds"),
-                    "source_basename": source_pdf_name(preview),
-                    "row_count": len(applicable_rows),
-                    "duplicate_count": len(preview.duplicate_candidates),
-                    "result": "success",
-                }
-                with log_path.open("a", encoding="utf-8") as handle:
-                    handle.write(json.dumps(record, sort_keys=True) + "\n")
-            except OSError:
-                log_issues = (ValidationIssue(
-                    code="audit_log_failed",
-                    message="The workbook was updated, but the audit log could not be written.",
-                    severity="warning",
-                ),)
-
-            return ApplyResult(True, "Workbook updated successfully", issues=log_issues, backup_path=str(backup_path))
+            _write_temporary_workbook(workbook_path, preview, plan, temp_path)
+            return _validate_swap_and_log(workbook_path, preview, temp_path, plan, backup_path)
     except Exception as exc:
         if temp_path is not None:
             try:

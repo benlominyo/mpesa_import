@@ -86,7 +86,43 @@ test_that("app routes all writes through Python apply", {
     list(success = TRUE, message = "Python apply")
   }
 
-  result <- apply_reviewed_change("synthetic.xlsx", list(preview_ready = TRUE, issues = list()), TRUE, apply_bridge)
+  preview <- list(preview_ready = TRUE, issues = list(),
+    row_proposals = list(list(destination_sheet = "January")))
+  result <- apply_reviewed_change("synthetic.xlsx", preview, TRUE, apply_bridge)
   expect_true(result$success)
   expect_equal(python_calls, 1)
+})
+
+test_that("edit targets the chosen sheet and rejects blank or invalid rows", {
+  expect_null(edit_target("February", NA))
+  expect_null(edit_target("February", 0L))
+  expect_null(edit_target("", 4L))
+  expect_equal(edit_target("February", 4L)$source_sheet, "February")
+  expect_equal(edit_target("February", 4L)$source_row, 4L)
+})
+
+test_that("failed preview does not replace staged work", {
+  expect_false(should_replace_staged(list(preview_ready = FALSE)))
+  expect_false(should_replace_staged(NULL))
+  expect_true(should_replace_staged(list(preview_ready = TRUE)))
+})
+
+test_that("error issues are shown even when diff rows exist", {
+  preview <- list(
+    row_proposals = list(list(destination_sheet = "January")),
+    issues = list(list(code = "formula_managed_edit", severity = "error", message = "Balance is formula-managed"))
+  )
+  expect_match(paste(preview_error_lines(preview), collapse = "\n"), "formula_managed_edit")
+})
+
+test_that("warnings are not reported as blocking error lines", {
+  preview <- list(issues = list(list(code = "pending_label", severity = "warning", message = "Pending")))
+  expect_length(preview_error_lines(preview), 0)
+})
+
+test_that("apply refuses a preview with no rows to write", {
+  result <- apply_reviewed_change("synthetic.xlsx",
+    list(preview_ready = TRUE, row_proposals = list(), issues = list()), TRUE)
+  expect_false(result$success)
+  expect_match(result$message, "no rows")
 })

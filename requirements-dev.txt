@@ -1,0 +1,4 @@
+# Local development and test environment: the default app stack plus pytest and the API test client.
+-r requirements.txt
+pytest>=9.0.0
+httpx>=0.24,<1

@@ -97,8 +97,8 @@ classification_review_rows <- function(snapshot) {
   transactions <- snapshot$transactions %||% list()
   empty <- data.frame(transaction_id = character(), source_sheet = character(), source_row = integer(),
     date = character(), description = character(), purpose_path = character(), flow = character(),
-    merchant = character(), assignment_method = character(), review_status = character(),
-    confidence = numeric(), rationale = character(), exception_reason = character(), pending = logical(),
+    suggested_merchant = character(), assignment_method = character(), review_status = character(),
+    exception_reason = character(), pending = logical(),
     stringsAsFactors = FALSE)
   empty$tags <- I(list())
   if (!length(transactions)) return(empty)
@@ -120,8 +120,18 @@ classification_review_rows <- function(snapshot) {
     TRUE
   }
   labels <- snapshot$transaction_labels %||% list()
-  aliases <- snapshot$merchant_aliases %||% list()
   merchants <- snapshot$merchants %||% list()
+  normalize_text <- function(text) {
+    normalized <- gsub("[^a-z0-9]+", " ", tolower(as.character(text %||% "")), perl = TRUE)
+    trimws(gsub(" +", " ", normalized))
+  }
+  # Normalize alias patterns once per call, not once per transaction row.
+  alias_index <- lapply(snapshot$merchant_aliases %||% list(), function(alias) list(
+    active = isTRUE(alias$active),
+    pattern = normalize_text(alias$normalized_pattern),
+    match_type = as.character(alias$match_type %||% "exact"),
+    merchant_id = as.character(alias$merchant_id %||% "")
+  ))
 
   label_value <- function(transaction_id, dimension) {
     found <- Filter(function(label) {
@@ -148,20 +158,15 @@ classification_review_rows <- function(snapshot) {
     if (!nzchar(path)) "Unassigned" else path
   }
   resolve_merchant <- function(description) {
-    normalized <- gsub("[^a-z0-9]+", " ", tolower(as.character(description %||% "")), perl = TRUE)
-    normalized <- trimws(gsub(" +", " ", normalized))
+    normalized <- normalize_text(description)
     if (!nzchar(normalized)) return(list(value = "Unassigned", issue = ""))
     matches <- Filter(function(alias) {
-      if (!isTRUE(alias$active)) return(FALSE)
-      pattern <- gsub("[^a-z0-9]+", " ", tolower(as.character(alias$normalized_pattern %||% "")), perl = TRUE)
-      pattern <- trimws(gsub(" +", " ", pattern))
-      if (!nzchar(pattern)) return(FALSE)
-      match_type <- as.character(alias$match_type %||% "exact")
-      if (identical(match_type, "exact")) identical(normalized, pattern) else
-        if (identical(match_type, "prefix")) startsWith(normalized, pattern) else FALSE
-    }, aliases)
+      if (!alias$active || !nzchar(alias$pattern)) return(FALSE)
+      if (identical(alias$match_type, "exact")) identical(normalized, alias$pattern) else
+        if (identical(alias$match_type, "prefix")) startsWith(normalized, alias$pattern) else FALSE
+    }, alias_index)
     if (length(matches) > 1L) return(list(value = "Unassigned", issue = "Ambiguous merchant aliases"))
-    merchant_ids <- vapply(matches, function(alias) as.character(alias$merchant_id %||% ""), character(1))
+    merchant_ids <- vapply(matches, function(alias) alias$merchant_id, character(1))
     merchant_ids <- merchant_ids[nzchar(merchant_ids)]
     if (!length(merchant_ids)) return(list(value = "Unassigned", issue = ""))
     if (length(merchant_ids) != 1L) return(list(value = "Unassigned", issue = "Ambiguous merchant alias"))
@@ -202,56 +207,13 @@ classification_review_rows <- function(snapshot) {
       source_sheet = as.character(transaction$source_sheet %||% ""),
       source_row = suppressWarnings(as.integer(transaction$source_row %||% NA_integer_)),
       date = as.character(transaction$date %||% ""), description = as.character(transaction$description %||% ""),
-      purpose_path = purpose_path_for(purpose), flow = flow$value, merchant = merchant$value,
+      purpose_path = purpose_path_for(purpose), flow = flow$value, suggested_merchant = merchant$value,
       assignment_method = paste(methods, collapse = ", "),
       review_status = if (pending) "pending" else "owner-approved",
-      confidence = suppressWarnings(as.numeric(transaction$confidence %||% NA_real_)),
-      rationale = as.character(transaction$rationale %||% ""),
       exception_reason = paste(unique(exceptions), collapse = "; "), pending = pending,
       stringsAsFactors = FALSE, tags = I(list(unname(tag_values))))
   })
   do.call(rbind, rows)
-}
-
-filter_classification_tree <- function(taxonomy, selected_label_id) {
-  nodes <- taxonomy %||% list()
-  if (!length(nodes)) return(list())
-
-  by_id <- classification_nodes_by_id(nodes)
-  keep <- character()
-  current <- as.character(selected_label_id %||% "")
-  while (nzchar(current) && !(current %in% keep)) {
-    keep <- c(keep, current)
-    node <- by_id[[current]]
-    if (is.null(node)) break
-    parent <- node$parent_id
-    current <- if (is.null(parent) || is.na(parent)) "" else as.character(parent)
-  }
-
-  kept <- lapply(nodes, function(node) {
-    node$label_id <- as.character(node$label_id)
-    node$display_name <- as.character(node$display_name %||% "")
-    node$parent_id <- if (is.null(node$parent_id)) "" else as.character(node$parent_id)
-    node$active <- isTRUE(node$active)
-    node
-  })
-  kept <- kept[vapply(kept, function(node) as.character(node$label_id) %in% keep, logical(1))]
-  if (!length(kept)) return(data.frame(label_id = character(), display_name = character(), parent_id = character(), active = logical(), stringsAsFactors = FALSE))
-  do.call(rbind, lapply(kept, function(node) data.frame(
-    label_id = node$label_id, display_name = node$display_name,
-    parent_id = node$parent_id, active = node$active, stringsAsFactors = FALSE
-  )))
-}
-
-resolve_group_acceptance <- function(groups, accepted = FALSE) {
-  if (!isTRUE(accepted)) return(list(accepted = FALSE, reason = "Group acceptance is not confirmed"))
-  for (group in groups %||% list()) {
-    counts <- group$legacy_label_counts %||% list()
-    if (isTRUE(group$needs_row_review) || length(counts) > 1) {
-      return(list(accepted = FALSE, reason = "Mixed legacy evidence requires row review"))
-    }
-  }
-  list(accepted = TRUE, reason = "Consistent approved evidence")
 }
 
 classification_review_complete <- function(preview) {
@@ -281,27 +243,4 @@ classification_review_complete <- function(preview) {
         !nzchar(purpose_id) || !(purpose_id %in% active_purpose_ids)) return(FALSE)
   }
   TRUE
-}
-
-plain_python_snapshot <- function(value) {
-  stopifnot(is.list(value))
-  list(
-    taxonomy = lapply(value$taxonomy %||% list(), function(node) list(
-      label_id = as.character(node$label_id %||% ""), dimension = as.character(node$dimension %||% ""),
-      display_name = as.character(node$display_name %||% ""),
-      parent_id = if (is.null(node$parent_id)) NULL else as.character(node$parent_id), active = isTRUE(node$active)
-    )),
-    merchants = lapply(value$merchants %||% list(), function(item) list(
-      merchant_id = as.character(item$merchant_id %||% ""), display_name = as.character(item$display_name %||% ""), active = isTRUE(item$active)
-    )),
-    merchant_aliases = lapply(value$merchant_aliases %||% list(), function(alias) list(
-      alias_id = as.character(alias$alias_id %||% ""), merchant_id = as.character(alias$merchant_id %||% ""),
-      normalized_pattern = as.character(alias$normalized_pattern %||% ""), match_type = as.character(alias$match_type %||% ""), active = isTRUE(alias$active)
-    )),
-    transaction_labels = lapply(value$transaction_labels %||% list(), function(label) list(
-      transaction_id = as.character(label$transaction_id %||% ""), dimension = as.character(label$dimension %||% ""),
-      label_id = as.character(label$label_id %||% ""), assignment_method = as.character(label$assignment_method %||% ""),
-      review_status = as.character(label$review_status %||% "pending")
-    ))
-  )
 }

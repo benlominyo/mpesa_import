@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-import io
 import math
 import re
 from collections.abc import Mapping
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 from scipy.sparse import csr_matrix, hstack
 
@@ -392,22 +388,3 @@ def cluster_members(
         member for member, assigned in zip(members, assignments)
         if int(assigned) == numeric_cluster_id
     )
-
-
-def render_cluster_diagnostic(report: ClusterReport) -> bytes:
-    fig, axis = plt.subplots(figsize=(5, 3))
-    descriptors = report.aggregate_descriptors
-    if descriptors:
-        names = [str(item["provisional_cluster_id"]) for item in descriptors]
-        counts = [int(item["member_count"]) for item in descriptors]
-        axis.bar(names, counts)
-        axis.set_ylabel("Aggregate member count")
-    else:
-        axis.text(0.5, 0.5, report.suppressed_reason or "No cluster data", ha="center", va="center")
-        axis.set_axis_off()
-    axis.set_title("Provisional spending clusters")
-    fig.tight_layout()
-    buffer = io.BytesIO()
-    fig.savefig(buffer, format="png")
-    plt.close(fig)
-    return buffer.getvalue()

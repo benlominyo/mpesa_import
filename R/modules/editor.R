@@ -1,3 +1,23 @@
+edit_target <- function(sheet, row) {
+  row_number <- suppressWarnings(as.integer(row))
+  sheet_name <- as.character(sheet %||% "")
+  if (length(row_number) != 1L || is.na(row_number) || row_number < 1L) return(NULL)
+  if (length(sheet_name) != 1L || !nzchar(sheet_name)) return(NULL)
+  list(source_sheet = sheet_name, source_row = row_number)
+}
+
+should_replace_staged <- function(preview) {
+  is.list(preview) && isTRUE(preview$preview_ready)
+}
+
+preview_error_lines <- function(preview) {
+  issues <- preview$issues %||% list()
+  errors <- Filter(function(issue) identical(as.character(issue$severity %||% "error"), "error"), issues)
+  vapply(errors, function(issue) {
+    paste0(issue$code %||% "issue", ": ", issue$message %||% "")
+  }, character(1))
+}
+
 stage_ledger_edits <- function(workbook_path, edits, preview_bridge = NULL) {
   stopifnot(is.character(workbook_path), length(workbook_path) == 1)
   stopifnot(is.list(edits))
@@ -33,6 +53,9 @@ apply_reviewed_change <- function(workbook_path, preview, user_confirmed, apply_
     if (any(blocking)) {
       return(list(success = FALSE, message = "Blocked preview cannot be applied"))
     }
+  }
+  if (!length(preview$row_proposals %||% list())) {
+    return(list(success = FALSE, message = "Preview has no rows to apply"))
   }
   if (!is.null(apply_bridge)) {
     return(apply_bridge(workbook_path, preview, TRUE))

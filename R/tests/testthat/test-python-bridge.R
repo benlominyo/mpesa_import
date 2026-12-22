@@ -6,6 +6,7 @@
 if (!length(.bridge_file)) stop("python_bridge.R not found")
 source(.bridge_file[[1]])
 source(file.path(dirname(.bridge_file[[1]]), "import_review.R"))
+source(file.path(dirname(.bridge_file[[1]]), "editor.R"))
 
 test_that("python bridge finds the repository from the app path with spaces", {
   repo <- tempfile("finance repo with spaces ")
@@ -79,4 +80,28 @@ test_that("every R decision is converted and passed to the Python resolver", {
   expect_equal(unlist(constructed[[1]]$tag_ids), c("tag-one", "tag-two"))
   expect_true(constructed[[1]]$owner_approved)
   expect_equal(constructed[[2]]$duplicate_decision, "skip")
+})
+
+test_that("typed relative paths resolve from the repo root", {
+  expect_equal(resolve_repo_path("data/workbooks/finance.xlsx", "/repo"), "/repo/data/workbooks/finance.xlsx")
+  expect_equal(resolve_repo_path("/abs/finance.xlsx", "/repo"), "/abs/finance.xlsx")
+  expect_equal(resolve_repo_path("", "/repo"), "")
+})
+
+test_that("python edit bridge previews a February edit on the synthetic fixture", {
+  skip_if_not(nzchar(Sys.getenv("RETICULATE_PYTHON")), "RETICULATE_PYTHON is not set")
+  skip_if_not_installed("reticulate")
+  repo <- normalizePath(file.path("..", "..", ".."), winslash = "/", mustWork = TRUE)
+  finance_initialize_python(repo, NULL)
+  fixtures <- reticulate::import("tests.fixtures.workbooks")
+  workbook <- tempfile(fileext = ".xlsx")
+  pathlib <- reticulate::import("pathlib")
+  fixtures$create_supported_workbook(pathlib$Path(workbook))
+
+  preview <- python_preview_edits(workbook,
+    list(list(source_sheet = "February", source_row = 4L, changes = list(Description = "Synthetic edit"))),
+    NULL, repo)
+
+  expect_true(preview$preview_ready)
+  expect_equal(preview$row_proposals[[1]]$destination_sheet, "February")
 })

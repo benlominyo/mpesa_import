@@ -11,7 +11,7 @@ from typing import Iterable
 from openpyxl import load_workbook
 
 from .models import ValidationIssue, WorkbookSchema
-from .taxonomy import Merchant, MerchantAlias, TaxonomyNode, TransactionLabel, validate_taxonomy
+from .taxonomy import Merchant, MerchantAlias, TaxonomyNode, TransactionLabel
 
 
 REQUIRED_COLUMNS = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance")
@@ -283,66 +283,10 @@ def inspect_schema(path: Path) -> WorkbookSchema:
             )
         )
 
-    taxonomy_issues: list[ValidationIssue] = []
-    merchant_records = ()
-    alias_records = ()
-    transaction_label_records = ()
-    node_records = ()
-
     nodes: list[TaxonomyNode] = []
     merchants: list[Merchant] = []
     aliases: list[MerchantAlias] = []
     transaction_labels: list[TransactionLabel] = []
-
-    for record in merchant_records:
-        if not isinstance(record.get("Name"), str) or not record["Name"].strip():
-            taxonomy_issues.append(ValidationIssue("invalid_merchant", f"Merchant record is missing a valid name: {record}"))
-            continue
-        merchant = Merchant(
-            name=record["Name"].strip(),
-            active=_active(record.get("Active")),
-            notes=record.get("Notes"),
-        )
-        merchants.append(merchant)
-
-    for record in alias_records:
-        if not isinstance(record.get("Alias"), str) or not record["Alias"].strip():
-            taxonomy_issues.append(ValidationIssue("invalid_alias", f"Alias record is missing a valid alias: {record}"))
-            continue
-        alias = MerchantAlias(
-            alias=record["Alias"].strip(),
-            active=_active(record.get("Active")),
-            notes=record.get("Notes"),
-        )
-        aliases.append(alias)
-
-    for record in transaction_label_records:
-        if not isinstance(record.get("Label"), str) or not record["Label"].strip():
-            taxonomy_issues.append(ValidationIssue("invalid_transaction_label", f"Transaction label record is missing a valid label: {record}"))
-            continue
-        transaction_label = TransactionLabel(
-            label=record["Label"].strip(),
-            active=_active(record.get("Active")),
-            notes=record.get("Notes"),
-        )
-        transaction_labels.append(transaction_label)
-
-    for record in node_records:
-        if not isinstance(record.get("Node"), str) or not record["Node"].strip():
-            taxonomy_issues.append(ValidationIssue("invalid_taxonomy_node", f"Taxonomy node record is missing a valid node: {record}"))
-            continue
-        node = TaxonomyNode(
-            node=record["Node"].strip(),
-            parent=record.get("Parent") and record["Parent"].strip(),
-            active=_active(record.get("Active")),
-            notes=record.get("Notes"),
-        )
-        nodes.append(node)
-
-    if taxonomy_issues:
-        issues.extend(taxonomy_issues)
-    else:
-        validate_taxonomy(merchants, aliases, transaction_labels, nodes, issues)
 
     for record in _sheet_records(workbook, "Taxonomy"):
         label_id = str(record.get("label_id") or "").strip()
