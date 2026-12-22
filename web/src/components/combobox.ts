@@ -15,6 +15,8 @@ interface BaseOptions {
   createLabel?: (text: string) => string;
   /** Returns the new option id, or null to refuse. */
   onCreate?: (text: string) => string | null;
+  /** True when the typed text already names an option some other way, so Create is not offered. */
+  createBlocked?: (text: string) => boolean;
   required?: boolean;
 }
 
@@ -61,6 +63,7 @@ function build(opts: BaseOptions, multi: boolean, emit: (selected: string[]) => 
   const chips = document.createElement("ul");
   chips.className = "chips";
   chips.hidden = !multi;
+  chips.setAttribute("aria-label", `Selected ${opts.label}`);
   root.append(label, help.button, help.panel);
   if (multi) root.append(chips);
   root.append(input, list);
@@ -77,7 +80,7 @@ function build(opts: BaseOptions, multi: boolean, emit: (selected: string[]) => 
   function renderChips() {
     chips.replaceChildren(
       ...selected.map((sel) => {
-        const text = textOf(sel) || sel;
+        const text = textOf(sel) || "(removed)";
         const li = document.createElement("li");
         li.className = "chip";
         const span = document.createElement("span");
@@ -90,6 +93,7 @@ function build(opts: BaseOptions, multi: boolean, emit: (selected: string[]) => 
           selected = selected.filter((s) => s !== sel);
           renderChips();
           emit(selected);
+          input.focus();
         });
         li.append(span, button);
         return li;
@@ -107,8 +111,11 @@ function build(opts: BaseOptions, multi: boolean, emit: (selected: string[]) => 
   function setActive(n: number) {
     active = n;
     list.querySelectorAll("li").forEach((li, i) => li.setAttribute("aria-selected", String(i === n)));
-    if (n >= 0) input.setAttribute("aria-activedescendant", `${id}-opt-${n}`);
-    else input.removeAttribute("aria-activedescendant");
+    if (n >= 0) {
+      input.setAttribute("aria-activedescendant", `${id}-opt-${n}`);
+      // jsdom has no scrollIntoView.
+      list.children[n]?.scrollIntoView?.({ block: "nearest" });
+    } else input.removeAttribute("aria-activedescendant");
   }
 
   function open(filter: boolean) {
@@ -116,8 +123,9 @@ function build(opts: BaseOptions, multi: boolean, emit: (selected: string[]) => 
     const q = fold(query);
     const all = opts.options().filter((o) => !(multi && selected.includes(o.id)));
     items = all.filter((o) => fold(o.text).includes(q)).map((option) => ({ kind: "option", option }));
-    const exact = opts.options().some((o) => fold(o.text) === q);
+    const exact = opts.options().some((o) => fold(o.text) === q) || !!opts.createBlocked?.(query);
     if (opts.allowCreate && q !== "" && !exact) items.push({ kind: "create", text: query.trim() });
+    if (items.length === 0) return close();
     list.replaceChildren(
       ...items.map((item, n) => {
         const li = document.createElement("li");
@@ -136,7 +144,9 @@ function build(opts: BaseOptions, multi: boolean, emit: (selected: string[]) => 
     );
     list.hidden = false;
     input.setAttribute("aria-expanded", "true");
-    setActive(-1);
+    // Typing highlights the exact match, else the first item, so Enter picks it.
+    const match = items.findIndex((item) => item.kind === "option" && fold(item.option.text) === q);
+    setActive(q === "" ? -1 : Math.max(match, 0));
   }
 
   function commit(optionId: string) {
@@ -177,7 +187,7 @@ function build(opts: BaseOptions, multi: boolean, emit: (selected: string[]) => 
       e.preventDefault();
       if (list.hidden) open(true);
       const n = items.length;
-      if (n) setActive(e.key === "ArrowDown" ? (active + 1) % n : (active - 1 + n) % n);
+      if (n) setActive(e.key === "ArrowDown" ? (active + 1) % n : active <= 0 ? n - 1 : active - 1);
     } else if (e.key === "Enter") {
       const item = items[active];
       if (!list.hidden && item) {

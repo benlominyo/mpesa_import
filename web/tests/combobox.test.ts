@@ -62,7 +62,6 @@ describe("combobox", () => {
     const onChange = vi.fn();
     const { combo, type, key, input } = mount({ onChange });
     type("ren");
-    key("ArrowDown");
     key("Enter");
     expect(combo.value()).toBe("b");
     expect(input.value).toBe("Rent");
@@ -143,5 +142,117 @@ describe("combobox clearing", () => {
       if (required) expect(input.value).toBe("Groceries");
       else expect(onChange).toHaveBeenCalledWith(null);
     }
+  });
+});
+
+describe("combobox highlighting and keyboard", () => {
+  const active = (input: HTMLInputElement) => input.getAttribute("aria-activedescendant");
+  const selectedTexts = (root: HTMLElement) =>
+    [...root.querySelectorAll("li[role=option]")].filter((li) => li.getAttribute("aria-selected") === "true").map((li) => li.textContent);
+
+  test("typing highlights an exact match, otherwise the first option, and Enter picks it", () => {
+    const { combo, type, key, input } = mount({ options: () => [{ id: "x", text: "Rent deposit" }, { id: "b", text: "Rent" }] });
+    type("rent");
+    expect(selectedTexts(combo.element)).toEqual(["Rent"]);
+    expect(active(input)).toBe("c1-opt-1");
+    type("ren");
+    expect(selectedTexts(combo.element)).toEqual(["Rent deposit"]);
+    key("Enter");
+    expect(combo.value()).toBe("x");
+  });
+
+  test("Escape still restores and Tab still leaves without picking", () => {
+    const { combo, type, key, input } = mount();
+    combo.setValue("a");
+    type("ren");
+    key("Escape");
+    expect(combo.value()).toBe("a");
+    expect(input.value).toBe("Groceries");
+    type("ren");
+    key("Tab");
+    input.dispatchEvent(new Event("blur"));
+    expect(combo.value()).toBe("a");
+  });
+
+  test("ArrowUp wraps to the last option and aria-selected follows", () => {
+    const { combo, type, key, input } = mount({ allowCreate: false });
+    type("");
+    key("ArrowUp");
+    expect(active(input)).toBe("c1-opt-1");
+    expect(selectedTexts(combo.element)).toEqual(["Rent"]);
+    key("ArrowDown");
+    expect(selectedTexts(combo.element)).toEqual(["Groceries"]);
+  });
+
+  test("does not open, or claim to be expanded, with nothing to show", () => {
+    const { combo, type, input } = mount({ allowCreate: false });
+    type("zzz");
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect((combo.element.querySelector("ul[role=listbox]") as HTMLElement).hidden).toBe(true);
+    const none = mount({ options: () => [], allowCreate: false });
+    none.input.dispatchEvent(new Event("focus"));
+    expect(none.input.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  test("scrolls the active option into view when the browser supports it", () => {
+    const { type, key } = mount();
+    type("");
+    expect(() => key("ArrowDown")).not.toThrow(); // jsdom may lack scrollIntoView
+    const scroll = vi.fn();
+    const proto = HTMLElement.prototype as unknown as { scrollIntoView?: unknown };
+    const saved = proto.scrollIntoView;
+    proto.scrollIntoView = scroll;
+    try {
+      key("ArrowDown");
+      expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    } finally {
+      proto.scrollIntoView = saved;
+    }
+  });
+
+  test("option text that looks like HTML is shown as text", () => {
+    const xss = "<img src=x onerror=alert(1)>";
+    const { combo, type, items } = mount({ options: () => [{ id: "x", text: xss }], allowCreate: false });
+    type("img");
+    expect(items()).toEqual([xss]);
+    expect(combo.element.querySelector("img")).toBeNull();
+  });
+
+  test("single onChange receives a string, then null when cleared", () => {
+    const seen: (string | null)[] = [];
+    const { combo, type, key, input } = mount({ onChange: (id: string | null) => seen.push(id) });
+    type("rent");
+    key("Enter");
+    type("");
+    input.dispatchEvent(new Event("blur"));
+    expect(seen).toEqual(["b", null]);
+    expect(combo.value()).toBeNull();
+  });
+});
+
+describe("multi combobox chips", () => {
+  const mountMulti = (options: ComboOption[] = base) => {
+    const multi = createMultiCombobox({ id: "m2", label: "Tags", help: "h", options: () => options, allowCreate: false });
+    document.body.replaceChildren(multi.element);
+    return multi;
+  };
+
+  test("the chip list is labelled and removing a chip returns focus to the input", () => {
+    const multi = mountMulti();
+    multi.setValue(["a", "b"]);
+    const chips = multi.element.querySelector("ul.chips")!;
+    expect(chips.getAttribute("aria-label")).toBe("Selected Tags");
+    (multi.element.querySelector("button[aria-label='Remove Rent']") as HTMLButtonElement).click();
+    expect(document.activeElement).toBe(multi.element.querySelector("input"));
+    expect(multi.value()).toEqual(["a"]);
+  });
+
+  test("a chip whose option is gone shows (removed), not its ID", () => {
+    const multi = mountMulti();
+    multi.setValue(["tag-0123456789abcdef0123456789abcdef"]);
+    const chip = multi.element.querySelector(".chip")!;
+    expect(chip.querySelector("span")!.textContent).toBe("(removed)");
+    expect(chip.textContent).not.toContain("tag-0123");
+    expect(chip.querySelector("button")!.getAttribute("aria-label")).toBe("Remove (removed)");
   });
 });
