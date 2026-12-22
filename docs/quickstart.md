@@ -8,13 +8,14 @@ and its current limits.
 
 ## Important limits before you begin
 
-- The Python CLI can preview an import, but it does not collect per-row
-  Purpose or duplicate decisions. Use the R dashboard for a reviewed import;
-  do not use CLI `--apply` for statement imports.
-- The R dashboard currently stages row edits against the **January** sheet
-  only. Do not use the editor for another month.
-- Encrypted PDFs are not supported by the current front ends. They cannot ask
-  for a password; do not put a password in a command or script.
+- The Python CLI is preview-only. It never writes the workbook and does not
+  collect per-row Purpose or duplicate decisions. Apply imports in the R
+  dashboard.
+- The R dashboard stages row edits against the sheet you choose in **Edit
+  source sheet**.
+- For an encrypted PDF, run the CLI in an interactive terminal; it asks for the
+  password at a prompt. The R dashboard does not collect passwords yet. Never
+  put a password in a command or script.
 - The legacy-workbook migration handler is implemented and tested internally,
   but the public `mpesa_import.py` command and R dashboard do not expose it.
   Migration is therefore not a supported user workflow yet. In particular,
@@ -47,7 +48,7 @@ py -3 -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 $env:RETICULATE_PYTHON = (Resolve-Path .\.venv\Scripts\python.exe).Path
-Rscript -e 'install.packages(c("shiny", "reticulate", "testthat"), repos="https://cloud.r-project.org")'
+Rscript -e "install.packages(c('shiny', 'reticulate', 'testthat'), repos='https://cloud.r-project.org')"
 ```
 
 Set `RETICULATE_PYTHON` in the same shell that starts R. It must point to this
@@ -147,10 +148,9 @@ python .\mpesa_import.py `
   --workbook .\data\workbooks\finance.xlsx
 ```
 
-The CLI prints transaction details and makes no workbook changes without
-`--apply`. It does not provide the row-level classification and duplicate
-controls needed by current identified imports. A normal CLI apply therefore
-cannot complete the required review. Use the R dashboard instead:
+The CLI prints transaction details and never changes the workbook. It does
+not provide the row-level classification and duplicate controls an import
+needs, so apply imports in the R dashboard:
 
 1. In **Selected M-Pesa PDF**, enter the path to the one statement file.
 2. Select **Preview selected statement**. Read the proposed date, description,
@@ -179,14 +179,14 @@ atomically. A validation error means stop and keep the original file.
 
 The editor supports changes to Date, Description, Category, Income, and
 Expenses; it does not delete transactions or allow editing formula-managed
-Balance values. The current screen targets a source row on the **January**
-sheet only.
+Balance values.
 
-Enter a January source-row number and only the fields to change, then select
-**Stage transaction edit**. Read the Before/After preview and warnings. Close
-the workbook in spreadsheet software, confirm the reviewed preview, and
-select **Apply approved change**. Refresh and verify the resulting row. If the
-row is not on January, stop; the UI has no month-sheet selector.
+Choose the sheet in **Edit source sheet**, enter the source-row number and only
+the fields to change, then select **Stage transaction edit**. Read the
+Before/After preview and any blocking issues; a row that does not exist is
+reported and cannot be applied. Close the workbook in spreadsheet software,
+confirm the reviewed preview, and select **Apply approved change**. Refresh and
+verify the resulting row.
 
 ## 7. Keep data local and recover safely
 
