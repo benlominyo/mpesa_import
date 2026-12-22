@@ -114,6 +114,12 @@ def _ledger_date_text(value: object) -> str:
     return parsed.isoformat() if parsed else ""
 
 
+def fit_review_model(snapshot: WorkbookSnapshot) -> ModelBundle | None:
+    """Refit the local model in memory from owner-approved labels; None if there are none."""
+    dataset = build_reviewed_dataset(snapshot)
+    return None if dataset.empty else fit_local_classifiers(dataset, random_state=42)
+
+
 def _row_suggestion(
     recommendation: ClassificationAssignment, model: ModelBundle | None,
 ) -> tuple[ClassificationSuggestion | None, str | None]:
@@ -168,9 +174,7 @@ def preview_import(
 
     model: ModelBundle | None = None
     if include_suggestions and parsed.accepted_transactions:
-        dataset = build_reviewed_dataset(snapshot)
-        if not dataset.empty:
-            model = fit_local_classifiers(dataset, random_state=42)
+        model = fit_review_model(snapshot)
 
     existing_by_date: dict[str, list[LedgerTransaction]] = {}
     for existing in snapshot.transactions:
@@ -347,6 +351,9 @@ def resolve_import_decisions(
         taxonomy_fingerprint=preview.taxonomy_fingerprint,
         taxonomy_additions=preview.taxonomy_additions if additions is None else additions,
     )
+
+
+row_suggestion = _row_suggestion
 
 
 def _normalized_alias_pattern(description: object) -> str:
