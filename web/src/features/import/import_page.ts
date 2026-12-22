@@ -9,7 +9,7 @@ import { confirmAction } from "./apply_confirmation";
 import { batchSummary, groupBySuggestion, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
 import { describeValues, createImportTable, type Labels } from "./import_table";
 import {
-  applyAllowed, applyBatch, createImportState, pruneDrafts, runApply, selectRows, setDuplicate, setRow, stageDecisions,
+  applyAllowed, applyBatch, createImportState, draftsChanged, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setRow, stageDecisions,
   type ImportReviewState,
 } from "./import_state";
 
@@ -155,7 +155,8 @@ export function createImportPage(client: ApiClient = apiClient) {
       li.append(text, " ", pick, " ", accept);
       groups.append(li);
     }
-    const batchForm = createClassificationForm(() => tax, { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null }, undefined, { drafts });
+    const inUse = (): ReadonlySet<string> => (state ? purposesInUse(state, [batchForm.values().purposeLeafId]) : new Set());
+    const batchForm = createClassificationForm(() => tax, { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null }, undefined, { drafts, purposeInUse: inUse });
     const selectedCount = el("p", "selected-count");
     const selectShown = button("Select all shown rows", true);
     const clearSelection = button("Clear selection", true);
@@ -179,16 +180,18 @@ export function createImportPage(client: ApiClient = apiClient) {
         const row = s.preview.rows.find((r) => r.transaction_id === id)!;
         return setRow(s, id, suggestionValues(row.suggestion!), true);
       }),
+      purposeInUse: inUse,
     });
 
     const draftList = createDraftList(drafts, (e) => describeEntry(tax, drafts.entries())(e));
     review.replaceChildren(issues, draftList.element, summary, batch, filterWrap, table.element);
     unsubscribeDrafts?.();
     // A removed draft must leave every form and the saved choices, so its ID is never sent.
+    // Any add or remove also voids the staged copy, so a new Save decisions is required.
     unsubscribeDrafts = drafts.subscribe(() => {
       if (!state || state.drafts !== drafts) return;
       batchForm.setValues(batchForm.values());
-      const next = pruneDrafts(state);
+      const next = draftsChanged(pruneDrafts(state));
       if (next !== state) update(() => next);
     });
 
@@ -213,6 +216,7 @@ export function createImportPage(client: ApiClient = apiClient) {
       setBatch.disabled = locked || state.selected.size === 0;
       selectShown.disabled = clearSelection.disabled = locked;
       batchForm.element.disabled = locked;
+      draftList.setDisabled(locked);
       filterSelect.value = filter;
       table.sync(state, filter);
       if (state.message) say(state.message, state.phase === "applied" || state.phase === "staged" ? "ok" : "warn");

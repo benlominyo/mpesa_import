@@ -4,6 +4,7 @@ import type { DraftStore, NewEntry } from "../state/taxonomy_drafts";
 export function createDraftList(store: DraftStore, describe: (entry: NewEntry) => string) {
   const element = document.createElement("section");
   element.className = "draft-list";
+  let disabled = false;
   const render = () => {
     const entries = store.entries();
     element.hidden = entries.length === 0;
@@ -20,6 +21,7 @@ export function createDraftList(store: DraftStore, describe: (entry: NewEntry) =
       remove.className = "button secondary small";
       remove.setAttribute("aria-label", `Remove ${text}`);
       remove.textContent = "Remove";
+      remove.disabled = disabled;
       remove.addEventListener("click", () => store.remove(entry.id));
       li.append(span, " ", remove);
       list.append(li);
@@ -28,5 +30,10 @@ export function createDraftList(store: DraftStore, describe: (entry: NewEntry) =
   };
   store.subscribe(render);
   render();
-  return { element };
+  /** Locks Remove while a request carrying the drafts is in flight. */
+  const setDisabled = (on: boolean) => {
+    disabled = on;
+    element.querySelectorAll("button").forEach((b) => { b.disabled = on; });
+  };
+  return { element, setDisabled };
 }

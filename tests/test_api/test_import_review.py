@@ -318,3 +318,24 @@ def test_invalid_or_parented_merchant_entry_is_rejected(tmp_path: Path, monkeypa
         response = _put(client, body, [], [entry])
         assert response.status_code == 422
         assert response.json()["code"] == "invalid_new_entry"
+
+
+def test_apply_writes_draft_entry_and_its_label(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    pid = "purpose-" + "f" * 32
+    entry = {"id": pid, "dimension": "purpose", "display_name": "Groceries", "parent_id": "purpose_food"}
+    decisions = [_draft_decision("import-row-1", None, "skip") | {"owner_approved": False},
+                 _draft_decision("import-row-2", pid)]
+    staged = _put(client, body, decisions, [entry])
+    assert staged.status_code == 200 and staged.json()["can_apply"] is True
+    applied = client.post(f"/api/v1/imports/{body['preview_id']}/apply", json={
+        "confirmed": True, "source_fingerprint": body["source_fingerprint"],
+        "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+    })
+    assert applied.status_code == 200 and applied.json()["included_count"] == 1
+    snapshot = read_snapshot(tmp_path / "ledger.xlsx")
+    node = next(n for n in snapshot.taxonomy_nodes if n.label_id == pid)
+    assert (node.dimension, node.display_name, node.parent_id) == ("purpose", "Groceries", "purpose_food")
+    assert ("import-row-2", "purpose", pid) in {
+        (l.transaction_id, l.dimension, l.label_id) for l in snapshot.transaction_labels}

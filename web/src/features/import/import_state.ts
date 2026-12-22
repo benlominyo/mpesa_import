@@ -97,6 +97,17 @@ export function pruneDrafts(state: ImportReviewState): ImportReviewState {
   return changed ? edited(state, rows) : state;
 }
 
+/** Any draft added or removed after a save makes the server's staged entries out of date. */
+export function draftsChanged(state: ImportReviewState): ImportReviewState {
+  return state.phase === "staged" ? { ...state, phase: "editing", canApply: false, message: null } : state;
+}
+
+/** Every Purpose chosen on the page; a new level must not be added under one of them. */
+export function purposesInUse(state: ImportReviewState, extra: (string | null)[] = []): Set<string> {
+  const ids = [...[...state.rows.values()].map((r) => r.values.purposeLeafId), ...extra];
+  return new Set(ids.filter((id): id is string => id !== null));
+}
+
 export function selectRows(state: ImportReviewState, ids: Iterable<string>, selected: boolean): ImportReviewState {
   const next = new Set(state.selected);
   for (const id of ids) {

@@ -42,4 +42,50 @@ describe("import page", () => {
     expect(purpose.closest("fieldset")!.disabled).toBe(false);
     expect(purpose.value).toMatch(/Rent$/);
   });
+
+  test("a draft added or removed after saving turns Apply off until decisions are saved again", async () => {
+    let release!: (value: unknown) => void;
+    const client = {
+      taxonomy: vi.fn(async () => taxonomy),
+      createPreview: vi.fn(async () => preview([row("a")])),
+      saveDecisions: vi.fn(() => new Promise((r) => { release = r; })),
+    } as unknown as ApiClient;
+    const page = createImportPage(client);
+    document.body.replaceChildren(page.element);
+    const input = page.element.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { value: [new File(["%PDF"], "s.pdf")], configurable: true });
+    page.element.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+
+    const createFlow = (text: string) => {
+      const flow = page.element.querySelector<HTMLInputElement>('.batch input[id$="-flow-input"]')!;
+      flow.value = text;
+      flow.dispatchEvent(new Event("input", { bubbles: true }));
+      [...page.element.querySelectorAll<HTMLElement>(".batch ul[id$='-flow-list'] li")].find((l) => l.textContent!.startsWith("Create"))!
+        .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    };
+    const buttons = () => [...page.element.querySelectorAll("button")];
+    const save = buttons().find((b) => b.textContent === "Save decisions")!;
+    const apply = () => buttons().find((b) => b.textContent!.startsWith("Apply"))!;
+    const remove = () => page.element.querySelector<HTMLButtonElement>(".draft-list button")!;
+
+    createFlow("Gift out");
+    save.click();
+    await flush();
+    expect(remove().disabled).toBe(true);
+    release(preview([row("a")], { can_apply: true }));
+    await flush();
+    expect(apply().disabled).toBe(false);
+    expect(remove().disabled).toBe(false);
+
+    remove().click();
+    expect(apply().disabled).toBe(true);
+
+    save.click();
+    release(preview([row("a")], { can_apply: true }));
+    await flush();
+    expect(apply().disabled).toBe(false);
+    createFlow("Transfer");
+    expect(apply().disabled).toBe(true);
+  });
 });

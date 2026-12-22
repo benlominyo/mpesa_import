@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { ApiProblem } from "../src/api/client";
 import {
-  applyAllowed, createImportState, markStale, onApplyResult, pruneDrafts, runApply, setRow, stageDecisions,
+  applyAllowed, createImportState, draftsChanged, markStale, onApplyResult, pruneDrafts, runApply, setRow, stageDecisions,
 } from "../src/features/import/import_state";
 import { preview, row } from "./import_fixtures";
 
@@ -159,5 +159,40 @@ describe("import drafts", () => {
     const body = (client.saveDecisions.mock.calls[0] as unknown[])[1] as { decisions: { flow_id: string | null }[]; new_entries: unknown[] };
     expect(body.decisions[0]!.flow_id).toBeNull();
     expect(body.new_entries).toEqual([]);
+  });
+});
+
+describe("drafts changed after staging", () => {
+  async function staged() {
+    const base = setRow(createImportState(preview([row("a")])), "a", values, true);
+    const unused = base.drafts.add("tag", "Safari", null);
+    const client = fakeClient(async () => applied);
+    const state = await stageDecisions(base, client);
+    expect(applyAllowed(state)).toBe(true);
+    return { state, unused, client };
+  }
+
+  test("removing an unused draft requires a new save, and the next save omits it", async () => {
+    const { state, unused, client } = await staged();
+    state.drafts.remove(unused.id);
+    const next = draftsChanged(pruneDrafts(state));
+    expect(next.phase).toBe("editing");
+    expect(applyAllowed(next)).toBe(false);
+    await stageDecisions(next, client);
+    const body = (client.saveDecisions.mock.calls[1] as unknown[])[1] as { new_entries: unknown[] };
+    expect(body.new_entries).toEqual([]);
+  });
+
+  test("adding a draft after staging requires a new save", async () => {
+    const { state } = await staged();
+    state.drafts.add("flow", "Gift out", null);
+    expect(applyAllowed(draftsChanged(state))).toBe(false);
+  });
+
+  test("leaves an editing or locked state alone", () => {
+    const editing = createImportState(preview([row("a")]));
+    expect(draftsChanged(editing)).toBe(editing);
+    const applying = { ...editing, phase: "applying" as const };
+    expect(draftsChanged(applying)).toBe(applying);
   });
 });

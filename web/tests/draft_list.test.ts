@@ -16,4 +16,15 @@ describe("draft list", () => {
     expect(store.entries()).toHaveLength(0);
     expect(list.element.hidden).toBe(true);
   });
+
+  test("setDisabled locks every Remove button, including ones rendered later", () => {
+    const store = createDraftStore();
+    const list = createDraftList(store, (e) => e.display_name);
+    store.add("tag", "Safari", null);
+    list.setDisabled(true);
+    store.add("tag", "Trip", null);
+    expect([...list.element.querySelectorAll("button")].map((b) => b.disabled)).toEqual([true, true]);
+    list.setDisabled(false);
+    expect(list.element.querySelector("button")!.disabled).toBe(false);
+  });
 });
