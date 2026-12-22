@@ -114,7 +114,10 @@ python_row_proposal_to_r <- function(proposal) {
     category_rationale = as.character(python_plain(python_field(proposal, "category_rationale", "")) %||% ""),
     duplicate_candidate = isTRUE(python_plain(python_field(proposal, "duplicate_candidate", FALSE))),
     approved = python_plain(python_field(proposal, "approved")),
-    classification = python_assignment_to_r(python_field(proposal, "classification"))
+    classification = python_assignment_to_r(python_field(proposal, "classification")),
+    # A pending rule/model hint; never the owner decision held in classification.
+    suggestion = python_assignment_to_r(python_field(proposal, "suggestion")),
+    abstention_reason = python_plain(python_field(proposal, "abstention_reason"))
   )
 }
 

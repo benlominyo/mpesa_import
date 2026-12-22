@@ -436,7 +436,9 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       choices <- preview$classification_choices %||% list(purpose = character(), flow = character(), tag = character(), merchant = character())
       shiny::tagList(lapply(seq_along(proposals), function(index) {
         proposal <- proposals[[index]]
-        assignment <- proposal$classification %||% list()
+        decision <- proposal$classification
+        # Prefill from the staged owner decision, else from the pending suggestion.
+        assignment <- decision %||% proposal$suggestion %||% list()
         after <- proposal$after %||% list()
         duplicate <- Filter(function(candidate) identical(as.integer(candidate$proposal_index %||% -1L), index - 1L),
           preview$duplicate_candidates %||% list())
@@ -447,14 +449,15 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         tag_initial <- intersect(as.character(unlist(assignment$tag_ids %||% character(), use.names = FALSE)), unname(choices$tag))
         merchant_id <- as.character(assignment$merchant_id %||% "")
         merchant_initial <- if (merchant_id %in% unname(choices$merchant)) merchant_id else ""
-        approve_initial <- identical(assignment$review_status %||% "pending", "owner-approved") && nzchar(purpose_initial)
+        approve_initial <- !is.null(decision) && identical(decision$review_status %||% "pending", "owner-approved") && nzchar(purpose_initial)
         description <- as.character(after$Description %||% "Unlabeled transaction")
         proposal_id <- as.character(after[["Transaction ID"]] %||% "")
         proposal_date <- as.character(after$Date %||% "")
         class_evidence <- Filter(nzchar, c(
           if (nzchar(as.character(assignment$assignment_method %||% ""))) paste0("Method: ", assignment$assignment_method) else "",
           if (!is.null(assignment$confidence) && !is.na(assignment$confidence)) paste0("Confidence: ", assignment$confidence) else "",
-          if (nzchar(as.character(assignment$rationale %||% ""))) paste0("Classification evidence: ", assignment$rationale) else ""
+          if (nzchar(as.character(assignment$rationale %||% ""))) paste0("Classification evidence: ", assignment$rationale) else "",
+          if (is.null(decision) && nzchar(as.character(proposal$abstention_reason %||% ""))) paste0("No suggestion: ", proposal$abstention_reason) else ""
         ))
         duplicate_controls <- if (length(duplicate)) {
           duplicate_choice <- as.character(duplicate[[1]]$decision %||% "")

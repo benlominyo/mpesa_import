@@ -357,7 +357,7 @@
       },
       "ImportRow": {
         "type": "object",
-        "required": ["transaction_id", "date_iso", "description", "income_minor", "expense_minor", "destination_sheet", "suggestion", "decision", "duplicate_candidate", "duplicate_evidence", "duplicate_decision"],
+        "required": ["transaction_id", "date_iso", "description", "income_minor", "expense_minor", "destination_sheet", "suggestion", "abstention_reason", "decision", "duplicate_candidate", "duplicate_evidence", "duplicate_decision"],
         "properties": {
           "transaction_id": {"type": "string", "minLength": 1, "maxLength": 128},
           "date_iso": {"type": "string", "format": "date"},
@@ -366,6 +366,7 @@
           "expense_minor": {"type": ["integer", "null"], "description": "Expense in KES minor units (cents)."},
           "destination_sheet": {"type": "string", "maxLength": 80},
           "suggestion": {"anyOf": [{"$ref": "#/components/schemas/Suggestion"}, {"type": "null"}]},
+          "abstention_reason": {"type": ["string", "null"], "maxLength": 300, "description": "Why no rule or model suggestion is offered. Exactly one of suggestion and abstention_reason is set on a new preview."},
           "decision": {"anyOf": [{"$ref": "#/components/schemas/AssignmentDecision"}, {"type": "null"}]},
           "duplicate_candidate": {"type": "boolean"},
           "duplicate_evidence": {"type": "array", "items": {"type": "string", "maxLength": 80}},

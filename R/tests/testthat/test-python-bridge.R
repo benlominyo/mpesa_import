@@ -105,3 +105,27 @@ test_that("python edit bridge previews a February edit on the synthetic fixture"
   expect_true(preview$preview_ready)
   expect_equal(preview$row_proposals[[1]]$destination_sheet, "February")
 })
+
+test_that("bridge maps a row suggestion separately from the decision", {
+  skip_if_not(nzchar(Sys.getenv("RETICULATE_PYTHON")), "RETICULATE_PYTHON is not set")
+  skip_if_not_installed("reticulate")
+  repo <- normalizePath(file.path("..", "..", ".."), winslash = "/", mustWork = TRUE)
+  finance_initialize_python(repo, NULL)
+  models <- reticulate::import("finance_workflow.models")
+  suggestion <- models$ClassificationSuggestion(
+    purpose_leaf_id = "purpose_test", flow_id = NULL, tag_ids = reticulate::tuple(),
+    merchant_id = NULL, assignment_method = "model", confidence = 0.8,
+    rationale = "Synthetic model hint")
+  proposal <- models$RowProposal("January", 0L, suggestion = suggestion, classification = NULL)
+
+  r <- python_row_proposal_to_r(proposal)
+
+  expect_equal(r$suggestion$purpose_leaf_id, "purpose_test")
+  expect_equal(r$suggestion$assignment_method, "model")
+  expect_null(r$classification)
+  expect_null(r$abstention_reason)
+
+  abstained <- python_row_proposal_to_r(models$RowProposal("January", 0L, abstention_reason = "No evidence"))
+  expect_null(abstained$suggestion)
+  expect_equal(abstained$abstention_reason, "No evidence")
+})

@@ -20,6 +20,7 @@ from .categories import CategoryRule, suggest_category
 from .models import (
     ApplyResult,
     ChangePreview,
+    ClassificationSuggestion,
     DuplicateCandidate,
     LedgerEdit,
     LedgerTransaction,
@@ -28,6 +29,7 @@ from .models import (
     ValidationIssue,
     WorkbookSnapshot,
 )
+from .classification import ModelBundle, build_reviewed_dataset, fit_local_classifiers, recommend_classification
 from .statement import parse_statement
 from .taxonomy import (
     ClassificationAssignment,
@@ -108,6 +110,27 @@ def _ledger_date_text(value: object) -> str:
     return parsed.isoformat() if parsed else ""
 
 
+def _row_suggestion(
+    recommendation: ClassificationAssignment, model: ModelBundle | None,
+) -> tuple[ClassificationSuggestion | None, str | None]:
+    """Turn a pending recommendation into exactly one of (suggestion, abstention reason)."""
+    if not recommendation.purpose_leaf_id and not recommendation.merchant_id:
+        return None, (recommendation.rationale or "No suggestion is available for this row.")[:300]
+    support: dict[str, int] = {}
+    if model is not None and recommendation.purpose_leaf_id in model.purpose_support:
+        support["purpose"] = int(model.purpose_support[recommendation.purpose_leaf_id])
+    return ClassificationSuggestion(
+        purpose_leaf_id=recommendation.purpose_leaf_id,
+        flow_id=recommendation.flow_id,
+        tag_ids=tuple(recommendation.tag_ids),
+        merchant_id=recommendation.merchant_id,
+        assignment_method="approved_rule" if recommendation.assignment_method == "approved_rule" else "model",
+        confidence=recommendation.confidence,
+        rationale=recommendation.rationale[:300],
+        support_by_facet=support,
+    ), None
+
+
 def preview_import(
     source_pdf: Path,
     workbook_path: Path,
@@ -115,8 +138,13 @@ def preview_import(
     password_provider: Callable[[], str] | None = None,
     *,
     policy: ClassifierPolicy | None = None,
+    include_suggestions: bool = True,
 ) -> ChangePreview:
-    """Build a review-only import preview for one explicitly selected PDF."""
+    """Build a review-only import preview for one explicitly selected PDF.
+
+    Each row carries either a pending ``suggestion`` or an ``abstention_reason``.
+    ``classification`` stays ``None`` until an owner decision is resolved.
+    """
     source_pdf = Path(source_pdf)
     workbook_path = Path(workbook_path)
     snapshot = read_snapshot(workbook_path)
@@ -133,6 +161,12 @@ def preview_import(
 
     if not snapshot.fingerprint_sha256:
         issues.append(_issue("missing_workbook", f"Workbook not found: {workbook_path}"))
+
+    model: ModelBundle | None = None
+    if include_suggestions and parsed.accepted_transactions:
+        dataset = build_reviewed_dataset(snapshot)
+        if not dataset.empty:
+            model = fit_local_classifiers(dataset, random_state=42)
 
     existing_by_date: dict[str, list[LedgerTransaction]] = {}
     for existing in snapshot.transactions:
@@ -166,12 +200,16 @@ def preview_import(
         income = abs(transaction.paid_in) if transaction.paid_in is not None else None
         expenses = abs(transaction.withdrawn) if transaction.withdrawn is not None else None
 
-        from .labels import classify_with_approved_rules
-        rule_assignment = classify_with_approved_rules(
-            transaction.description,
-            snapshot.merchant_aliases,
-            snapshot.taxonomy_nodes,
-        )
+        hint: ClassificationSuggestion | None = None
+        abstention_reason: str | None = None
+        if include_suggestions:
+            hint, abstention_reason = _row_suggestion(recommend_classification(
+                transaction.description,
+                taxonomy=snapshot.taxonomy_nodes,
+                aliases=snapshot.merchant_aliases,
+                model=model,
+                policy=policy or ClassifierPolicy(),
+            ), model)
         transaction_id = str(uuid.uuid5(
             uuid.NAMESPACE_URL,
             f"{snapshot.fingerprint_sha256}|{timestamp.isoformat()}|{transaction.description}|{income}|{expenses}",
@@ -213,7 +251,8 @@ def preview_import(
                 "Receipt No": transaction.receipt_number,
                 "Transaction ID": transaction_id,
             },
-            classification=rule_assignment,
+            suggestion=hint,
+            abstention_reason=abstention_reason,
             category_rationale=suggestion.reason,
             duplicate_candidate=is_duplicate,
         ))

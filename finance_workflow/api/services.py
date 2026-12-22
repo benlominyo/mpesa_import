@@ -13,7 +13,7 @@ from typing import BinaryIO, Iterable, Mapping
 
 from ..analytics import _suppressed_food_report, active_purpose_leaves_under, build_food_share, discover_clusters
 from ..labels import validate_import_assignment
-from ..models import ChangePreview, ImportDecision
+from ..models import ChangePreview, ClassificationSuggestion, ImportDecision
 from ..operations import apply_preview, preview_import, resolve_import_decisions
 from ..sqlite_store import (
     DEFAULT_SQLITE_PATH,
@@ -363,18 +363,19 @@ class FinanceApiService:
             tx_id = str(values.get("Transaction ID") or "")
             assignment = proposal.classification
             duplicate = duplicate_by_index.get(index)
+            hint = proposal.suggestion
             suggestion = None
-            if isinstance(assignment, ClassificationAssignment) and assignment.assignment_method in {"approved_rule", "model"}:
+            if isinstance(hint, ClassificationSuggestion):
                 suggestion = Suggestion(
-                    purpose_leaf_id=assignment.purpose_leaf_id,
-                    flow_id=assignment.flow_id,
-                    tag_ids=list(assignment.tag_ids),
-                    merchant_id=assignment.merchant_id,
-                    assignment_method=assignment.assignment_method,
-                    confidence=assignment.confidence,
-                    rationale=assignment.rationale[:300],
-                    support_by_facet={},
-                    evaluation_by_facet={},
+                    purpose_leaf_id=hint.purpose_leaf_id,
+                    flow_id=hint.flow_id,
+                    tag_ids=list(hint.tag_ids),
+                    merchant_id=hint.merchant_id,
+                    assignment_method=hint.assignment_method,
+                    confidence=hint.confidence,
+                    rationale=hint.rationale[:300],
+                    support_by_facet=dict(hint.support_by_facet),
+                    evaluation_by_facet=dict(hint.evaluation_by_facet),
                     pending=True,
                 )
             rows.append(ImportRow(
@@ -385,6 +386,7 @@ class FinanceApiService:
                 expense_minor=to_minor_units(values.get("Expenses")),
                 destination_sheet=proposal.destination_sheet[:80],
                 suggestion=suggestion,
+                abstention_reason=(proposal.abstention_reason or None) and proposal.abstention_reason[:300],
                 decision=_assignment_decision(tx_id, assignment, duplicate.decision if duplicate else None),
                 duplicate_candidate=bool(proposal.duplicate_candidate),
                 duplicate_evidence=[part.strip()[:80] for part in duplicate.evidence.split(",") if part.strip()] if duplicate else [],

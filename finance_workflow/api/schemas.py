@@ -117,6 +117,7 @@ class ImportRow(ApiModel):
     expense_minor: Optional[StrictInt] = Field(...)
     destination_sheet: constr(max_length=80)
     suggestion: Optional[Suggestion] = Field(...)
+    abstention_reason: Optional[constr(max_length=300)] = Field(...)
     decision: Optional[AssignmentDecision] = Field(...)
     duplicate_candidate: bool
     duplicate_evidence: List[constr(max_length=80)]
