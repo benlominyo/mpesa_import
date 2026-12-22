@@ -385,3 +385,23 @@ Status as of 2026-12-22, branch `fix/audit-2026-12-21`. Numbers are the findings
 - Audit probes: B reports success with an `audit_log_failed` warning; A's appended row is visible to reads; C reports `malformed_amount` with no NaN; D returns 403 for a foreign Host.
 - Live check on a synthetic copy: the API returns 200 for loopback and 403 for a foreign Host. The R dashboard serves on `127.0.0.1` only. Both were stopped after the check.
 - Not checked: a real browser DNS-rebinding test; a real M-Pesa statement; the R dashboard driven through a browser session; migration opened in Excel.
+
+## Follow-up audit (2026-12-22)
+
+A second pass after the remediation, on branch `fix/audit-followup-2026-12-22`. It found seven items. All are fixed.
+
+| # | Finding | Status | Commit |
+|---|---|---|---|
+| F1 | A re-imported row was not flagged as a duplicate when ledger dates are text (`01/05/26`) | Fixed: one shared `parse_ledger_date` | `6a50864` |
+| F2 | The money report showed 0.00 for text-dated rows. SQLite stored non-ISO `date_iso`. The R month filter was blank | Fixed: report uses the snapshot period; index stores ISO dates (schema v4 forces a rebuild); R uses the period | `6a50864`, `da13a27`, `32d9050` |
+| F3 | Speed tests used fixed 3-second limits and failed under load | Fixed: Python checks scaling (ratio under 3); R limit raised to 6 s | `021a0da` |
+| F4 | The Python-backed R test always skipped in CI | Fixed: CI sets `RETICULATE_PYTHON`; CI logs show `SKIP 0 \| PASS 154` | `021a0da` |
+| F5 | The quickstart still documented the removed `--apply` and a January-only editor | Fixed; the owner's stashed home-path line was removed | `e8612b4` |
+| F6 | `preview_summary_refresh` had no app caller | Deleted, with `table_proposals` and `WorkbookTableProposal` (D6) | `1f2f78d` |
+| F7 | Stray empty `--port` file in the repo root | Deleted (untracked) | — |
+
+Verification at close-out:
+- Suites: Python 249 passed, MCP 4 passed, R 154 passed.
+- Probe: re-importing a text-dated row gives 1 duplicate candidate (evidence `date, description, income`). Money pulse reports 10.0 for each month.
+
+Still open from the first audit: the "workbook stays open after a read error" detail was lost and never reproduced; `types.ts` regeneration and TypeScript money typing wait for the TypeScript work.
