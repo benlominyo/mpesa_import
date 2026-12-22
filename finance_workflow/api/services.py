@@ -11,7 +11,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import BinaryIO, Iterable, Mapping
 
-from ..analytics import build_food_share, discover_clusters
+from ..analytics import _suppressed_food_report, active_purpose_leaves_under, build_food_share, discover_clusters
 from ..labels import validate_import_assignment
 from ..models import ChangePreview, ImportDecision
 from ..operations import apply_preview, preview_import, resolve_import_decisions
@@ -214,8 +214,9 @@ class FinanceApiService:
         ]
         return TaxonomyResponse(
             purpose_tree=roots,
-            flow_choices=[Choice(id=node.label_id, display_name=node.display_name) for node in sorted(active, key=lambda item: item.display_name.casefold()) if node.dimension == "flow"],
-            tag_choices=[Choice(id=node.label_id, display_name=node.display_name) for node in sorted(active, key=lambda item: item.display_name.casefold()) if node.dimension == "tag"],
+            # Only root Flows and Tags: label validation rejects nested ones.
+            flow_choices=[Choice(id=node.label_id, display_name=node.display_name) for node in sorted(active, key=lambda item: item.display_name.casefold()) if node.dimension == "flow" and node.parent_id is None],
+            tag_choices=[Choice(id=node.label_id, display_name=node.display_name) for node in sorted(active, key=lambda item: item.display_name.casefold()) if node.dimension == "tag" and node.parent_id is None],
             merchant_choices=[Choice(id=item.merchant_id, display_name=item.display_name) for item in sorted(snapshot.merchants, key=lambda item: item.display_name.casefold()) if item.active],
             taxonomy_fingerprint=self._snapshot_taxonomy_fingerprint(snapshot),
         )
@@ -444,27 +445,22 @@ class FinanceApiService:
         except PreviewUnavailable as exc:
             raise ApiServiceError(409, "preview_consumed", "This preview has expired or has already had an apply attempt.") from exc
 
-    def monthly_analytics(self, period: str) -> MonthlyAnalytics:
+    def monthly_analytics(
+        self, period: str, food_root_id: str | None, flow_mapping: Mapping[str, str],
+    ) -> MonthlyAnalytics:
         snapshot = self.snapshot()
         self._require_current_cache(snapshot)
         sql = query_monthly_sql(self.sqlite_path, period)
-        semantic_flow: dict[str, str] = {}
-        flow_nodes = [node for node in snapshot.taxonomy_nodes if node.active and node.dimension == "flow"]
-        for semantic in ("expense", "income", "transfer", "refund"):
-            matches = [node for node in flow_nodes if node.display_name.strip().casefold() == semantic]
-            if len(matches) == 1:
-                semantic_flow[semantic] = matches[0].label_id
-        food_ids = frozenset(
-            node.label_id for node in snapshot.taxonomy_nodes
-            if node.active and node.dimension == "purpose" and node.display_name.strip().casefold() == "food"
-            and not any(child.active and child.dimension == "purpose" and child.parent_id == node.label_id for child in snapshot.taxonomy_nodes)
-        )
-        try:
-            food = build_food_share(snapshot, period=period, food_purpose_ids=food_ids, flow_mapping=semantic_flow)
-        except Exception as exc:
-            # Log the error type only: the message and payload can carry ledger amounts.
-            logger.warning("Food share unavailable: %s", type(exc).__name__)
-            food = None
+        food_ids = active_purpose_leaves_under(snapshot.taxonomy_nodes, food_root_id) if food_root_id else frozenset()
+        if not food_ids:
+            food = _suppressed_food_report(period, "Mapping required: choose an active Purpose root for Food.")
+        else:
+            try:
+                food = build_food_share(snapshot, period=period, food_purpose_ids=food_ids, flow_mapping=flow_mapping)
+            except Exception as exc:
+                # Log the error type only: the message and payload can carry ledger amounts.
+                logger.warning("Food share unavailable: %s", type(exc).__name__)
+                food = None
         try:
             clusters = discover_clusters(snapshot, period=period, n_clusters=2)
             cluster_summary = ClusterSummary(

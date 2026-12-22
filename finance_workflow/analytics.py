@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 from scipy.sparse import csr_matrix, hstack
 
 from .models import ClusterReport, FoodShareReport, LedgerTransaction, WorkbookSnapshot
+from .taxonomy import TaxonomyNode
 
 
 _FLOW_SEMANTICS = frozenset({"expense", "income", "transfer", "refund"})
@@ -109,6 +110,30 @@ def _validated_flow_mapping(
     if any(value not in active_flow_ids for value in values):
         return None, "Every cash-flow semantic must map to an active Flow taxonomy node."
     return dict(flow_mapping), None
+
+
+def active_purpose_leaves_under(nodes: Sequence[TaxonomyNode], root_id: str) -> frozenset[str]:
+    """Return active Purpose leaves at or below ``root_id``, following active Purpose nodes only."""
+    purpose = {node.label_id: node for node in nodes if node.active and node.dimension == "purpose"}
+    if root_id not in purpose:
+        return frozenset()
+    children: dict[str, list[str]] = {}
+    for node in purpose.values():
+        if node.parent_id is not None:
+            children.setdefault(node.parent_id, []).append(node.label_id)
+    leaves: set[str] = set()
+    seen: set[str] = set()
+    stack = [root_id]
+    while stack:
+        label_id = stack.pop()
+        if label_id in seen:  # a cyclic taxonomy must not loop forever
+            continue
+        seen.add(label_id)
+        if label_id in children:
+            stack.extend(children[label_id])
+        else:
+            leaves.add(label_id)
+    return frozenset(leaves)
 
 
 def _transaction_amounts(transaction: LedgerTransaction) -> tuple[float, float]:

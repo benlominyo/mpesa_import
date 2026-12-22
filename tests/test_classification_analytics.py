@@ -2,10 +2,12 @@ import pytest
 from dataclasses import replace
 
 from finance_workflow.analytics import (
+    active_purpose_leaves_under,
     build_food_share,
     cluster_members,
     discover_clusters,
 )
+from finance_workflow.taxonomy import TaxonomyNode as Node
 from tests.fixtures.analytics import (
     ANALYTICS_FLOW_MAPPING,
     synthetic_analytics_snapshot,
@@ -349,3 +351,18 @@ def test_package_imports_without_matplotlib(monkeypatch) -> None:
         monkeypatch.delitem(sys.modules, name)
 
     importlib.import_module("finance_workflow")
+
+
+def test_active_purpose_leaves_under_follows_active_children() -> None:
+    nodes = (
+        Node("root", "purpose", "Household", None, True),
+        Node("food", "purpose", "Food", "root", True),
+        Node("old", "purpose", "Old", "root", False),
+        Node("old_child", "purpose", "Under old", "old", True),
+        Node("flow_x", "flow", "X", None, True),
+    )
+    assert active_purpose_leaves_under(nodes, "root") == frozenset({"food"})
+    assert active_purpose_leaves_under(nodes, "food") == frozenset({"food"})
+    assert active_purpose_leaves_under(nodes, "old") == frozenset()
+    assert active_purpose_leaves_under(nodes, "flow_x") == frozenset()
+    assert active_purpose_leaves_under(nodes, "missing") == frozenset()

@@ -232,8 +232,20 @@ def create_app(
         return service.apply(preview_id, body)
 
     @app.get("/api/v1/analytics/monthly", response_model=MonthlyAnalytics)
-    def monthly_analytics(period: str = Query(..., pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")) -> MonthlyAnalytics:
-        return service.monthly_analytics(period)
+    def monthly_analytics(
+        period: str = Query(..., pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$"),
+        food_root_id: str | None = Query(None, max_length=128),
+        flow_expense: str | None = Query(None, max_length=128),
+        flow_income: str | None = Query(None, max_length=128),
+        flow_transfer: str | None = Query(None, max_length=128),
+        flow_refund: str | None = Query(None, max_length=128),
+    ) -> MonthlyAnalytics:
+        # A missing semantic is sent as "" so build_food_share reports it by name.
+        flow_mapping = {
+            "expense": flow_expense or "", "income": flow_income or "",
+            "transfer": flow_transfer or "", "refund": flow_refund or "",
+        }
+        return service.monthly_analytics(period, food_root_id, flow_mapping)
 
     dist = Path(__file__).resolve().parents[2] / "web" / "dist"
     if dist.is_dir():

@@ -17,7 +17,7 @@ def test_health_and_status_do_not_expose_workbook_path(tmp_path: Path) -> None:
     status = client.get("/api/v1/workbook/status")
 
     assert health.status_code == 200
-    assert health.json() == {"status": "ok", "api_version": "0.1.0", "workbook_loaded": True}
+    assert health.json() == {"status": "ok", "api_version": "0.2.0", "workbook_loaded": True}
     assert status.status_code == 200
     assert str(tmp_path) not in health.text + status.text
 
