@@ -128,3 +128,20 @@ describe("combobox", () => {
     expect(multi.element.querySelectorAll(".chip").length).toBe(2);
   });
 });
+
+describe("combobox clearing", () => {
+  test("optional: empty blur or Enter clears; required keeps the value", () => {
+    for (const [required, expected] of [[false, null], [true, "a"]] as const) {
+      const onChange = vi.fn();
+      const { combo, input, type, key } = mount({ required, onChange });
+      combo.setValue("a");
+      type("");
+      key("Enter");
+      input.dispatchEvent(new Event("blur"));
+      expect(combo.value()).toBe(expected);
+      expect(onChange).toHaveBeenCalledTimes(required ? 0 : 1);
+      if (required) expect(input.value).toBe("Groceries");
+      else expect(onChange).toHaveBeenCalledWith(null);
+    }
+  });
+});

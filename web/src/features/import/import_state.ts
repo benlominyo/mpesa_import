@@ -1,6 +1,7 @@
 import { ApiProblem, type ApiClient } from "../../api/client";
 import type { components } from "../../api/types";
 import type { ClassificationValues, DuplicateChoice } from "../review/review_state";
+import { createDraftStore, type DraftStore } from "../../state/taxonomy_drafts";
 import { decisionsFor } from "./bulk_review";
 
 type Preview = components["schemas"]["ImportPreview"];
@@ -20,6 +21,8 @@ export interface ImportReviewState {
   taxonomyFingerprint: string;
   preview: Preview;
   rows: Map<string, RowChoice>;
+  /** Entries the owner invented this session; sent with every save. */
+  drafts: DraftStore;
   selected: Set<string>;
   phase: Phase;
   canApply: boolean;
@@ -29,7 +32,8 @@ export interface ImportReviewState {
 const EMPTY: ClassificationValues = { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null };
 
 /** Rows start from the owner's staged decision only. A suggestion never pre-fills a choice. */
-export function createImportState(preview: Preview): ImportReviewState {
+export function createImportState(preview: Preview, drafts: DraftStore = createDraftStore()): ImportReviewState {
+  drafts.replace(preview.new_entries);
   const rows = new Map<string, RowChoice>();
   for (const row of preview.rows) {
     const d = row.decision;
@@ -46,6 +50,7 @@ export function createImportState(preview: Preview): ImportReviewState {
     taxonomyFingerprint: preview.taxonomy_fingerprint,
     preview,
     rows,
+    drafts,
     selected: new Set(),
     phase: "editing",
     canApply: preview.can_apply,
@@ -172,6 +177,7 @@ export async function stageDecisions(state: ImportReviewState, client: StageClie
       source_fingerprint: state.sourceFingerprint,
       taxonomy_fingerprint: state.taxonomyFingerprint,
       decisions: decisionsFor(state),
+      new_entries: state.drafts.entries(),
     });
     return {
       ...state, preview: updated, phase: "staged", canApply: updated.can_apply,

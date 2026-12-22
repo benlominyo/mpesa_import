@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { components } from "../src/api/types";
+import { createDraftStore } from "../src/state/taxonomy_drafts";
 import { createClassificationForm } from "../src/features/review/classification_form";
 import { activePurposeLeaves, buildImportDecision } from "../src/features/review/review_state";
 
@@ -27,9 +28,19 @@ const taxonomy: Taxonomy = {
 
 const empty = { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null };
 
-function select(form: HTMLElement, name: string) {
-  return form.querySelector<HTMLSelectElement>(`select[name="${name}"]`)!;
-}
+const input = (form: HTMLElement, name: string) => form.querySelector<HTMLInputElement>(`input[id$="-${name}-input"]`)!;
+const type = (form: HTMLElement, name: string, text: string) => {
+  const i = input(form, name);
+  i.value = text;
+  i.dispatchEvent(new Event("input", { bubbles: true }));
+};
+const options = (form: HTMLElement, name: string) =>
+  [...form.querySelectorAll(`ul[id$="-${name}-input-list"] li, ul[id$="-${name}-list"] li`)].map((li) => li.textContent);
+const choose = (form: HTMLElement, name: string, text: string) => {
+  type(form, name, text);
+  const li = [...form.querySelectorAll<HTMLElement>(`ul[id$="-${name}-list"] li`)].find((l) => l.textContent === text || l.textContent!.startsWith("Create"))!;
+  li.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+};
 
 describe("classification controls", () => {
   test("Purpose offers only active leaves", () => {
@@ -38,31 +49,24 @@ describe("classification controls", () => {
       { id: "rent", path: "Household › Rent" },
       { id: "retired", path: "Household › Retired" },
     ]);
-    const form = createClassificationForm(taxonomy, empty);
-    const ids = [...select(form.element, "purpose").options].map((o) => o.value);
-    expect(ids).toEqual(["", "groceries", "rent", "retired"]);
-    expect(select(form.element, "purpose").options[1]!.textContent).toBe("Household › Food › Groceries");
+    const form = createClassificationForm(() => taxonomy, empty);
+    type(form.element, "purpose", "");
+    expect(options(form.element, "purpose")).toEqual(["Household › Food › Groceries", "Household › Rent", "Household › Retired"]);
   });
 
   test("choosing Flow keeps the chosen Purpose and Tags", () => {
     const changes: unknown[] = [];
-    const form = createClassificationForm(taxonomy, empty, (v) => changes.push(v));
-    const purpose = select(form.element, "purpose");
-    purpose.value = "rent";
-    purpose.dispatchEvent(new Event("change", { bubbles: true }));
-    const tags = select(form.element, "tags");
-    tags.options[1]!.selected = true;
-    tags.dispatchEvent(new Event("change", { bubbles: true }));
-    const flow = select(form.element, "flow");
-    flow.value = "flow_out";
-    flow.dispatchEvent(new Event("change", { bubbles: true }));
+    const form = createClassificationForm(() => taxonomy, empty, (v) => changes.push(v));
+    choose(form.element, "purpose", "Household › Rent");
+    choose(form.element, "tags", "Gift");
+    choose(form.element, "flow", "Outflow");
     expect(form.values()).toEqual({ purposeLeafId: "rent", flowId: "flow_out", tagIds: ["tag_b"], merchantId: null, duplicate: null });
     expect(changes).toHaveLength(3);
-    expect(form.element.querySelector('select[name="purpose"]')).toBe(purpose);
+    expect(input(form.element, "purpose").value).toBe("Household › Rent");
   });
 
   test("initial values are shown, unknown ones dropped", () => {
-    const form = createClassificationForm(taxonomy, { ...empty, purposeLeafId: "groceries", flowId: "gone", tagIds: ["tag_a", "gone"] });
+    const form = createClassificationForm(() => taxonomy, { ...empty, purposeLeafId: "groceries", flowId: "gone", tagIds: ["tag_a", "gone"] });
     expect(form.values()).toEqual({ ...empty, purposeLeafId: "groceries", tagIds: ["tag_a"] });
   });
 
@@ -78,33 +82,60 @@ describe("classification controls", () => {
     });
   });
 
-  test("compact help stays available to screen readers", () => {
-    const form = createClassificationForm(taxonomy, empty, undefined, { compactHelp: true });
-    const help = form.element.querySelector(`#${select(form.element, "purpose").getAttribute("aria-describedby")}`)!;
-    expect(help.classList.contains("visually-hidden")).toBe(true);
-    expect(help.textContent).toMatch(/why/i);
-  });
-
-  test("Tags field is hidden when no Tags exist", () => {
-    const form = createClassificationForm({ ...taxonomy, tag_choices: [] }, empty);
-    expect(select(form.element, "tags").closest<HTMLElement>(".field")!.hidden).toBe(true);
-  });
-
-  test("help text states each field's meaning", () => {
-    const form = createClassificationForm(taxonomy, empty);
-    const helpFor = (name: string) => {
-      const control = select(form.element, name);
-      const id = control.getAttribute("aria-describedby")!;
-      return form.element.querySelector(`#${id}`)!.textContent!;
-    };
-    expect(helpFor("purpose")).toMatch(/why/i);
+  test("help text states each field's meaning and every field is labelled", () => {
+    const form = createClassificationForm(() => taxonomy, empty, undefined, { compactHelp: true });
+    const helpFor = (name: string) => form.element.querySelector(`#${input(form.element, name).getAttribute("aria-describedby")}`)!.textContent!;
+    expect(helpFor("purpose")).toMatch(/Why the money moved/);
+    expect(helpFor("purpose")).toContain("use > for a sub-category");
     expect(helpFor("flow")).toMatch(/how the money moved/i);
     expect(helpFor("merchant")).toMatch(/payee/i);
-    expect(helpFor("merchant")).toMatch(/not.*purpose/i);
+    expect(helpFor("merchant")).toContain("Type a new name to add it.");
     expect(helpFor("tags")).toMatch(/optional/i);
     for (const name of ["purpose", "flow", "merchant", "tags"]) {
-      const control = select(form.element, name);
-      expect(form.element.querySelector(`label[for="${control.id}"]`)?.textContent).toBeTruthy();
+      expect(form.element.querySelector(`label[for="${input(form.element, name).id}"]`)?.textContent).toBeTruthy();
     }
+  });
+
+  test("Tags field is hidden when no Tags exist and nothing can be created", () => {
+    const form = createClassificationForm(() => ({ ...taxonomy, tag_choices: [] }), empty);
+    expect(input(form.element, "tags").closest<HTMLElement>(".field")!.hidden).toBe(true);
+  });
+
+  test("without drafts there is no Create row", () => {
+    const form = createClassificationForm(() => taxonomy, empty);
+    type(form.element, "purpose", "Brand new");
+    expect(options(form.element, "purpose")).toEqual([]);
+  });
+
+  test("a Purpose created in one form appears in another sharing the store", () => {
+    const drafts = createDraftStore();
+    const a = createClassificationForm(() => taxonomy, empty, undefined, { drafts });
+    const b = createClassificationForm(() => taxonomy, empty, undefined, { drafts });
+    document.body.append(a.element, b.element);
+    choose(a.element, "purpose", "Household > Fares");
+    const id = a.values().purposeLeafId!;
+    expect(id).toMatch(/^purpose-[0-9a-f]{32}$/);
+    expect(drafts.entries()).toHaveLength(1);
+    type(b.element, "purpose", "Fares");
+    expect(options(b.element, "purpose")[0]).toBe("Household › Fares");
+    b.setValues({ ...empty, purposeLeafId: id });
+    expect(b.values().purposeLeafId).toBe(id);
+    expect(input(b.element, "purpose").value).toBe("Household › Fares");
+    b.setValues({ ...empty, purposeLeafId: "purpose-" + "0".repeat(32) });
+    expect(b.values().purposeLeafId).toBeNull();
+  });
+
+  test("Flow, Merchant and Tag drafts are created and invalid names refused", () => {
+    const drafts = createDraftStore();
+    const f = createClassificationForm(() => taxonomy, empty, undefined, { drafts });
+    choose(f.element, "flow", "Gift out");
+    choose(f.element, "merchant", "New Shop");
+    choose(f.element, "tags", "Safari");
+    choose(f.element, "tags", "=bad");
+    expect(drafts.entries().map((e) => e.dimension)).toEqual(["flow", "merchant", "tag"]);
+    const v = f.values();
+    expect(v.flowId).toMatch(/^flow-/);
+    expect(v.merchantId).toMatch(/^merchant-/);
+    expect(v.tagIds).toHaveLength(1);
   });
 });

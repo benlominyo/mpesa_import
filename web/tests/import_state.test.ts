@@ -119,3 +119,30 @@ describe("import state", () => {
     expect(staged.phase).toBe("stale");
   });
 });
+
+describe("import drafts", () => {
+  const entry = { id: `flow-${"b".repeat(32)}`, dimension: "flow" as const, display_name: "Gift out", parent_id: null };
+
+  test("seeds drafts from the preview echo without duplicating", () => {
+    const state = createImportState(preview([row("a")], { new_entries: [entry] }));
+    expect(state.drafts.entries()).toEqual([entry]);
+  });
+
+  test("saveDecisions sends the drafts, and stale keeps choices and drafts", async () => {
+    const state = setRow(createImportState(preview([row("a")])), "a", values, true);
+    state.drafts.add("tag", "Safari", null);
+    const client = fakeClient(async () => applied);
+    await stageDecisions(state, client);
+    expect(client.saveDecisions).toHaveBeenCalledWith("p1", expect.objectContaining({ new_entries: state.drafts.entries() }));
+    const stale = await stageDecisions(state, { ...client, saveDecisions: vi.fn(async () => { throw new ApiProblem(409, "stale_preview", "x"); }) });
+    expect(stale.phase).toBe("stale");
+    expect(stale.rows.get("a")!.values).toEqual(values);
+    expect(stale.drafts.entries()).toHaveLength(1);
+  });
+
+  test("an invalid_new_entry error shows the server message", async () => {
+    const state = setRow(createImportState(preview([row("a")])), "a", values, true);
+    const out = await stageDecisions(state, { saveDecisions: vi.fn(async () => { throw new ApiProblem(422, "invalid_new_entry", "That name is not allowed."); }) });
+    expect(out.message).toBe("That name is not allowed.");
+  });
+});

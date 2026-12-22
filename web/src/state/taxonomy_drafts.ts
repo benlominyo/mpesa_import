@@ -101,6 +101,11 @@ export function createDraftStore() {
       drafts = drafts.filter((e) => !gone.has(e.id));
       notify();
     },
+    /** Replaces all drafts with the server's echo; seeding never duplicates. */
+    replace(entries: NewEntry[]) {
+      drafts = [...entries];
+      notify();
+    },
     clear() {
       drafts = [];
       notify();

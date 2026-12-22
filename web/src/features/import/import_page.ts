@@ -19,17 +19,15 @@ const FILTERS: [RowFilter, string][] = [
   ["abstained", "No suggestion"], ["duplicate", "Possible duplicates"], ["conflict", "Differs from suggestion"],
 ];
 
-function labelsFor(taxonomy: Taxonomy): Labels {
-  const purposes = new Map(activePurposeLeaves(taxonomy.purpose_tree).map((l) => [l.id, l.path]));
-  const byId = (choices: { id: string; display_name: string }[]) => new Map(choices.map((c) => [c.id, c.display_name]));
-  const flows = byId(taxonomy.flow_choices);
-  const merchants = byId(taxonomy.merchant_choices);
-  const tags = byId(taxonomy.tag_choices);
+// Built on each call so labels include drafts made after the preview loaded.
+function labelsFor(taxonomy: () => Taxonomy): Labels {
+  const name = (pick: (t: Taxonomy) => { id: string; display_name: string }[], id: string) =>
+    pick(taxonomy()).find((c) => c.id === id)?.display_name ?? id;
   return {
-    purpose: (id) => (id ? purposes.get(id) ?? id : "not chosen"),
-    flow: (id) => (id ? flows.get(id) ?? id : "none"),
-    merchant: (id) => (id ? merchants.get(id) ?? id : "none"),
-    tag: (id) => tags.get(id) ?? id,
+    purpose: (id) => (id ? activePurposeLeaves(taxonomy().purpose_tree).find((l) => l.id === id)?.path ?? id : "not chosen"),
+    flow: (id) => (id ? name((t) => t.flow_choices, id) : "none"),
+    merchant: (id) => (id ? name((t) => t.merchant_choices, id) : "none"),
+    tag: (id) => name((t) => t.tag_choices, id),
   };
 }
 
@@ -91,7 +89,9 @@ export function createImportPage(client: ApiClient = apiClient) {
   const showReview = (initial: ImportReviewState, tax: Taxonomy) => {
     state = initial;
     filter = "all";
-    const labels = labelsFor(tax);
+    const drafts = initial.drafts;
+    const withDrafts = () => drafts.withDrafts(tax);
+    const labels = labelsFor(withDrafts);
 
     const issues = el("ul", "issues");
     for (const issue of initial.preview.issues) {
@@ -137,7 +137,7 @@ export function createImportPage(client: ApiClient = apiClient) {
       li.append(text, " ", pick, " ", accept);
       groups.append(li);
     }
-    const batchForm = createClassificationForm(tax, { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null });
+    const batchForm = createClassificationForm(() => tax, { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null }, undefined, { drafts });
     const selectedCount = el("p", "selected-count");
     const selectShown = button("Select all shown rows", true);
     const clearSelection = button("Clear selection", true);
@@ -153,7 +153,7 @@ export function createImportPage(client: ApiClient = apiClient) {
     for (const [value, text] of FILTERS) filterSelect.append(new Option(text, value));
     filterWrap.append(filterLabel, filterSelect);
 
-    const table = createImportTable(initial.preview, tax, labels, {
+    const table = createImportTable(initial.preview, () => tax, drafts, labels, {
       onSelect: (id, selected) => update((s) => selectRows(s, [id], selected), false),
       onValues: (id, values, approved) => update((s) => setRow(s, id, values, approved)),
       onDuplicate: (id, choice) => update((s) => setDuplicate(s, id, choice)),

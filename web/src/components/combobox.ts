@@ -160,7 +160,15 @@ function build(opts: BaseOptions, multi: boolean, emit: (selected: string[]) => 
 
   input.addEventListener("input", () => open(true));
   input.addEventListener("focus", () => open(false));
+  // An optional single field is cleared by committing empty text.
+  const commitEmpty = () => {
+    if (multi || opts.required || input.value.trim() !== "" || selected.length === 0) return false;
+    selected = [];
+    emit(selected);
+    return true;
+  };
   input.addEventListener("blur", () => {
+    commitEmpty();
     close();
     restoreText();
   });
@@ -175,6 +183,9 @@ function build(opts: BaseOptions, multi: boolean, emit: (selected: string[]) => 
       if (!list.hidden && item) {
         e.preventDefault();
         pick(item);
+      } else if (commitEmpty()) {
+        e.preventDefault();
+        close();
       }
     } else if (e.key === "Escape") {
       if (!list.hidden) e.stopPropagation();

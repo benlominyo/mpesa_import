@@ -106,3 +106,13 @@ describe("draft store", () => {
     expect(createDraftStore().add("tag", "  Ok  ", null).display_name).toBe("Ok");
   });
 });
+
+describe("draft store replace", () => {
+  test("replace seeds without duplicating", () => {
+    const s = createDraftStore();
+    const e = { id: `flow-${"a".repeat(32)}`, dimension: "flow" as const, display_name: "X", parent_id: null };
+    s.replace([e]);
+    s.replace([e]);
+    expect(s.entries()).toEqual([e]);
+  });
+});

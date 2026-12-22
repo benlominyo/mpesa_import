@@ -26,9 +26,10 @@ describe("import page", () => {
     page.element.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
     await flush();
 
-    const purpose = page.element.querySelector<HTMLSelectElement>('.import-table select[name="purpose"]')!;
-    purpose.value = "rent";
-    purpose.dispatchEvent(new Event("change", { bubbles: true }));
+    const purpose = page.element.querySelector<HTMLInputElement>('.import-table input[id$="-purpose-input"]')!;
+    purpose.value = "Rent";
+    purpose.dispatchEvent(new Event("input", { bubbles: true }));
+    page.element.querySelector<HTMLElement>(".import-table ul[id$='-purpose-list'] li")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
     const save = [...page.element.querySelectorAll("button")].find((b) => b.textContent === "Save decisions")!;
     save.click();
     await flush();
@@ -39,6 +40,6 @@ describe("import page", () => {
     release(preview([row("a")], { can_apply: false }));
     await flush();
     expect(purpose.closest("fieldset")!.disabled).toBe(false);
-    expect(purpose.value).toBe("rent");
+    expect(purpose.value).toMatch(/Rent$/);
   });
 });

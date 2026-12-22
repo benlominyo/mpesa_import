@@ -1,62 +1,32 @@
-import type { components } from "../../api/types";
+import { createCombobox, createMultiCombobox, type ComboOption } from "../../components/combobox";
+import { validDraftName, type DraftStore, type Taxonomy } from "../../state/taxonomy_drafts";
 import { activePurposeLeaves, type ClassificationValues } from "./review_state";
 
-type Taxonomy = components["schemas"]["TaxonomyResponse"];
-
 const HELP = {
-  purpose: "Required. Purpose is why the money was spent or received, for example Groceries or Rent. Only active leaves can be chosen.",
+  purpose: "Required. Why the money moved, such as Groceries or Rent. Type to search. To add a new one, type its name; use > for a sub-category, for example Food > Groceries.",
   flow: "Optional. Flow is how the money moved: an expense, income, a transfer between your own accounts, or a refund.",
-  merchant: "Optional. Merchant is the payee or payer. It names who, not the purpose: one shop can sell groceries and household items.",
-  tags: "Optional extra context, such as a trip or an event. Hold Ctrl or Cmd to choose more than one.",
+  merchant: "Optional. Merchant is the payee or payer. It names who, not the purpose: one shop can sell groceries and household items. Type a new name to add it.",
+  tags: "Optional extra context, such as a trip or an event. Choose as many as you like.",
 } as const;
 
 let formCount = 0;
 
-interface Option {
-  id: string;
-  text: string;
-}
-
-function field(form: HTMLElement, prefix: string, name: keyof typeof HELP, label: string, options: Option[], empty: string | null, compact: boolean, multiple = false) {
-  const wrapper = document.createElement("div");
-  wrapper.className = "field";
-  const select = document.createElement("select");
-  select.id = `${prefix}-${name}`;
-  select.name = name;
-  select.multiple = multiple;
-  if (name === "purpose") select.required = true;
-  const labelEl = document.createElement("label");
-  labelEl.htmlFor = select.id;
-  labelEl.textContent = label;
-  const help = document.createElement("p");
-  help.id = `${select.id}-help`;
-  // Compact forms keep the help for screen readers but hide it on screen.
-  help.className = compact ? "help-text visually-hidden" : "help-text";
-  help.textContent = HELP[name];
-  select.setAttribute("aria-describedby", help.id);
-  if (empty !== null) select.append(new Option(empty, ""));
-  for (const option of options) select.append(new Option(option.text, option.id));
-  if (multiple) select.size = Math.min(Math.max(options.length, 2), 5);
-  // A field with nothing to choose (no Tags defined) is left out of view.
-  wrapper.hidden = empty === null && options.length === 0;
-  wrapper.append(labelEl, select, help);
-  form.append(wrapper);
-  return select;
-}
-
-const single = (select: HTMLSelectElement) => (select.value === "" ? null : select.value);
+const choiceOptions = (choices: { id: string; display_name: string }[]): ComboOption[] =>
+  choices.map((c) => ({ id: c.id, text: c.display_name }));
 
 /**
- * Purpose, Flow, Merchant and Tags as native selects. The controls are built
- * once and never replaced, so focus and the chosen values survive re-renders.
+ * Purpose, Flow, Merchant and Tags as comboboxes. The controls are built once
+ * and never replaced, so focus and the chosen values survive re-renders. With
+ * `drafts`, the owner can type a new entry; it is staged in the shared store.
  */
 export function createClassificationForm(
-  taxonomy: Taxonomy,
+  taxonomy: () => Taxonomy,
   initial: ClassificationValues,
   onChange?: (values: ClassificationValues) => void,
-  options: { compactHelp?: boolean } = {},
+  // compactHelp is kept for callers: help is always a disclosure now.
+  options: { compactHelp?: boolean; drafts?: DraftStore } = {},
 ) {
-  const compact = options.compactHelp ?? false;
+  const { drafts } = options;
   const prefix = `classification-${++formCount}`;
   const element = document.createElement("fieldset");
   element.className = "classification-form";
@@ -64,38 +34,62 @@ export function createClassificationForm(
   legend.textContent = "Classification";
   element.append(legend);
 
-  const purpose = field(element, prefix, "purpose", "Purpose (required)",
-    activePurposeLeaves(taxonomy.purpose_tree).map((leaf) => ({ id: leaf.id, text: leaf.path })), "Choose a Purpose", compact);
-  const flow = field(element, prefix, "flow", "Flow (optional)",
-    taxonomy.flow_choices.map((c) => ({ id: c.id, text: c.display_name })), "No Flow", compact);
-  const merchant = field(element, prefix, "merchant", "Merchant (optional)",
-    taxonomy.merchant_choices.map((c) => ({ id: c.id, text: c.display_name })), "No Merchant", compact);
-  const tags = field(element, prefix, "tags", "Tags (optional)",
-    taxonomy.tag_choices.map((c) => ({ id: c.id, text: c.display_name })), null, compact, true);
+  const current = () => (drafts ? drafts.withDrafts(taxonomy()) : taxonomy());
+  const purposeOptions = (): ComboOption[] => activePurposeLeaves(current().purpose_tree).map((l) => ({ id: l.id, text: l.path }));
+  const flowOptions = () => choiceOptions(current().flow_choices);
+  const merchantOptions = () => choiceOptions(current().merchant_choices);
+  const tagOptions = () => choiceOptions(current().tag_choices);
 
   let duplicate = initial.duplicate;
+  const emit = () => onChange?.(values());
+  const draftCreate = (dimension: "flow" | "merchant" | "tag") => (text: string) =>
+    drafts && validDraftName(text) ? drafts.add(dimension, text, null).id : null;
+  const common = { allowCreate: !!drafts, onChange: emit };
+
+  const purpose = createCombobox({
+    ...common, id: `${prefix}-purpose`, label: "Purpose (required)", help: HELP.purpose, required: true,
+    options: purposeOptions, onCreate: (text) => (drafts ? drafts.resolvePurposePath(text, taxonomy()) : null),
+  });
+  const flow = createCombobox({
+    ...common, id: `${prefix}-flow`, label: "Flow (optional)", help: HELP.flow, options: flowOptions, onCreate: draftCreate("flow"),
+  });
+  const merchant = createCombobox({
+    ...common, id: `${prefix}-merchant`, label: "Merchant (optional)", help: HELP.merchant, options: merchantOptions, onCreate: draftCreate("merchant"),
+  });
+  const tags = createMultiCombobox({
+    ...common, id: `${prefix}-tags`, label: "Tags (optional)", help: HELP.tags, options: tagOptions, onCreate: draftCreate("tag"),
+  });
+
+  for (const [name, combo] of [["purpose", purpose], ["flow", flow], ["merchant", merchant], ["tags", tags]] as const) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "field";
+    wrapper.dataset.field = name;
+    wrapper.append(combo.element);
+    element.append(wrapper);
+  }
+  // With nothing to choose and nothing creatable, Tags is left out of view.
+  element.querySelector<HTMLElement>('[data-field="tags"]')!.hidden = !drafts && tagOptions().length === 0;
+
   const values = (): ClassificationValues => ({
-    purposeLeafId: single(purpose),
-    flowId: single(flow),
-    tagIds: [...tags.selectedOptions].map((o) => o.value),
-    merchantId: single(merchant),
+    purposeLeafId: purpose.value(),
+    flowId: flow.value(),
+    tagIds: tags.value(),
+    merchantId: merchant.value(),
     duplicate,
   });
 
   const setValues = (next: ClassificationValues) => {
-    // An ID no longer offered (inactive or nested) falls back to unset.
-    purpose.value = next.purposeLeafId ?? "";
-    if (purpose.value !== (next.purposeLeafId ?? "")) purpose.value = "";
-    flow.value = next.flowId ?? "";
-    if (flow.value !== (next.flowId ?? "")) flow.value = "";
-    merchant.value = next.merchantId ?? "";
-    if (merchant.value !== (next.merchantId ?? "")) merchant.value = "";
-    for (const option of tags.options) option.selected = next.tagIds.includes(option.value);
+    // An ID no longer offered (inactive, nested or removed) falls back to unset.
+    const offered = (opts: ComboOption[], id: string | null) => (id !== null && opts.some((o) => o.id === id) ? id : null);
+    purpose.setValue(offered(purposeOptions(), next.purposeLeafId));
+    flow.setValue(offered(flowOptions(), next.flowId));
+    merchant.setValue(offered(merchantOptions(), next.merchantId));
+    const tagIds = tagOptions().map((o) => o.id);
+    tags.setValue(next.tagIds.filter((id) => tagIds.includes(id)));
     duplicate = next.duplicate;
   };
   setValues(initial);
 
-  element.addEventListener("change", () => onChange?.(values()));
   return { element, values, setValues };
 }
 
