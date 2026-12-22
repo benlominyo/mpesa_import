@@ -443,6 +443,15 @@ export interface components {
             taxonomy_fingerprint: string;
             new_entries: components["schemas"]["NewEntry"][];
             label_changes: components["schemas"]["LabelChangeIn"][];
+            /** @description Full new values of a row's Date, Description, Income and Expenses; only differences are written. */
+            field_edits?: components["schemas"]["FieldEditIn"][];
+        };
+        FieldEditIn: {
+            transaction_id: string;
+            date_iso: string;
+            description: string;
+            income_minor: number | null;
+            expense_minor: number | null;
         };
         LedgerIssue: {
             code: string;

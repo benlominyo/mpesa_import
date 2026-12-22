@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Dict, List, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StrictBool, StrictInt, confloat, conint, constr
+from pydantic import BaseModel, Field, StrictBool, StrictInt, confloat, conint, constr, validator
 
 
 class ApiModel(BaseModel):
@@ -207,12 +208,26 @@ class LabelChangeIn(ApiModel):
     merchant_id: Optional[constr(max_length=128)] = Field(...)
 
 
+class FieldEditIn(ApiModel):
+    transaction_id: constr(min_length=1, max_length=128)
+    date_iso: constr(regex=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    description: constr(min_length=1, max_length=1000)
+    income_minor: Optional[conint(ge=0, le=10**12, strict=True)] = Field(...)
+    expense_minor: Optional[conint(ge=0, le=10**12, strict=True)] = Field(...)
+
+    @validator("date_iso")
+    def _real_date(cls, value: str) -> str:
+        date.fromisoformat(value)  # 2026-02-30 raises, which the app reports as invalid_request
+        return value
+
+
 class LedgerChangeRequest(ApiModel):
     mode: Literal["check", "apply"]
     source_fingerprint: constr(min_length=1, max_length=128)
     taxonomy_fingerprint: constr(min_length=1, max_length=128)
     new_entries: List[NewEntry] = Field(max_items=200)
     label_changes: List[LabelChangeIn] = Field(max_items=5000)
+    field_edits: List[FieldEditIn] = Field(default_factory=list, max_items=5000)
 
 
 class LedgerIssue(ApiModel):

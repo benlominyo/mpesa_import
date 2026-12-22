@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Local Finance Review API",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "summary": "Owner-approved local-only API contract for the TypeScript finance review app.",
     "description": "Excel is the canonical ledger and SQLite is its rebuildable local query index. FastAPI/Pydantic and Vite with framework-free TypeScript are the approved stack. KES is the working currency and all *_minor amounts are integer KES cents. Endpoint and DTO meanings were approved on 2026-12-20. The Python finance_workflow package remains the authority for validation and workbook writes. No endpoint exposes the configured workbook path."
   },
@@ -796,6 +796,57 @@
             "items": {
               "$ref": "#/components/schemas/LabelChangeIn"
             }
+          },
+          "field_edits": {
+            "type": "array",
+            "maxItems": 5000,
+            "description": "Full new values of a row's Date, Description, Income and Expenses; only differences are written.",
+            "items": {
+              "$ref": "#/components/schemas/FieldEditIn"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FieldEditIn": {
+        "type": "object",
+        "required": [
+          "transaction_id",
+          "date_iso",
+          "description",
+          "income_minor",
+          "expense_minor"
+        ],
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "date_iso": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "income_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "expense_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1000000000000
           }
         },
         "additionalProperties": false

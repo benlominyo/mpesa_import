@@ -1,3 +1,3 @@
 """Loopback-only HTTP boundary for the local finance review application."""
 
-API_VERSION = "0.3.0"
+API_VERSION = "0.4.0"

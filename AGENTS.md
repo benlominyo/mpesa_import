@@ -8,8 +8,9 @@ planned component already exists.
 
 - This is a local personal-finance ledger and M-Pesa statement import tool.
 - Current runtime: Python owns statement parsing, validation, previews, and
-  guarded Excel writes. The R/Shiny dashboard calls the Python workflow and
-  binds to `127.0.0.1`; it does not write the workbook independently.
+  guarded Excel writes. The TypeScript web app (via the local Python API) is
+  the only editing surface. The R/Shiny dashboard is read-only analytics and
+  binds to `127.0.0.1`.
 - `data/workbooks/finance.xlsx` is currently the canonical ledger. Excel stays
   an active part of the product.
 - The approved direction is a TypeScript web UI talking to a local Python API,

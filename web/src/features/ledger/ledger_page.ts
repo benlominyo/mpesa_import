@@ -1,11 +1,16 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
+import type { components } from "../../api/types";
 import { helpDisclosure } from "../../components/help_disclosure";
-import { createLedgerTable } from "./ledger_table";
+import { appStore } from "../../state/app_state";
+import { createLedgerEditForm } from "./ledger_edit_form";
+import { createLedgerTable, rowLabel } from "./ledger_table";
+
+type Row = components["schemas"]["TransactionRow"];
 
 export const R_DASHBOARD_URL = "http://127.0.0.1:7878/";
 const PAGE_SIZE = 25;
 
-/** Read-only ledger. Row edits stay in the R dashboard this iteration. */
+/** Ledger rows, with an inline Edit form for one row at a time. Labels are set on Organize. */
 export function createLedgerPage(client: ApiClient = apiClient) {
   const element = document.createElement("section");
   element.className = "ledger-page";
@@ -17,15 +22,15 @@ export function createLedgerPage(client: ApiClient = apiClient) {
 
   const note = document.createElement("p");
   note.className = "page-note";
-  note.append("This view is read-only. To set Purpose, Flow, Merchant or Tags, use ");
+  note.append("Edit a row's date, description or amounts with its Edit button. Set Purpose, Flow, Merchant or Tags on the ");
   const organize = document.createElement("a");
   organize.href = "#organize";
   organize.textContent = "Organize";
-  note.append(organize, ". To edit dates, descriptions or amounts, use the ");
+  note.append(organize, " page. The ");
   const link = document.createElement("a");
   link.href = R_DASHBOARD_URL;
   link.textContent = "R dashboard";
-  note.append(link, ".");
+  note.append(link, " shows analytics only.");
 
   const search = document.createElement("form");
   search.className = "search-form";
@@ -49,7 +54,36 @@ export function createLedgerPage(client: ApiClient = apiClient) {
   state.setAttribute("role", "status");
   state.setAttribute("aria-live", "polite");
 
-  const table = createLedgerTable();
+  const editRegion = document.createElement("div");
+  editRegion.className = "ledger-edit-region";
+  const closeEdit = () => { editRegion.replaceChildren(); };
+
+  const openEdit = async (row: Row, index: number) => {
+    // Always fresh: a cached status can predate the last write and start the form stale.
+    let status;
+    try {
+      status = await client.status();
+      appStore.set({ status, statusError: null });
+    } catch {
+      state.textContent = "The local API could not be reached. Check that it is running.";
+      state.dataset.tone = "warn";
+      return;
+    }
+    const form = createLedgerEditForm({
+      row, rowLabel: rowLabel(index, row), status, client,
+      onApplied: (message) => {
+        // Close only this form: the owner may have opened another row while the apply ran.
+        if (editRegion.firstChild === form.element) closeEdit();
+        client.status().then((next) => appStore.set({ status: next, statusError: null }), () => undefined);
+        void load(message);
+      },
+      onCancel: () => closeEdit(),
+    });
+    editRegion.replaceChildren(form.element);
+    form.focus();
+  };
+
+  const table = createLedgerTable((row, index) => void openEdit(row, index));
   const pager = document.createElement("nav");
   pager.className = "pager";
   pager.setAttribute("aria-label", "Ledger pages");
@@ -64,13 +98,13 @@ export function createLedgerPage(client: ApiClient = apiClient) {
   next.textContent = "Next page";
   pager.append(prev, pageText, next);
 
-  element.append(heading, note, search, state, table.element, pager);
+  element.append(heading, note, search, state, editRegion, table.element, pager);
 
   let page = 1;
   let query = "";
   let request = 0;
 
-  const load = async () => {
+  const load = async (done?: string) => {
     const mine = ++request;
     state.textContent = "Loading transactions…";
     state.dataset.tone = "muted";
@@ -90,14 +124,14 @@ export function createLedgerPage(client: ApiClient = apiClient) {
           : "No transactions in the index. Refresh from the workbook to load them.";
         state.dataset.tone = "muted";
       } else {
-        state.textContent = `Showing ${result.items.length} of ${result.total} transactions.`;
+        state.textContent = `${done ? `${done} ` : ""}Showing ${result.items.length} of ${result.total} transactions.`;
         state.dataset.tone = "ok";
       }
     } catch (error) {
       if (mine !== request) return;
-      state.textContent = error instanceof ApiProblem
+      state.textContent = (done ? `${done} The rows could not be reloaded. ` : "") + (error instanceof ApiProblem
         ? `${error.message} Refresh from the workbook if the index is stale.`
-        : "The local API could not be reached. Check that it is running.";
+        : "The local API could not be reached. Check that it is running.");
       state.dataset.tone = "warn";
     }
   };
@@ -108,9 +142,12 @@ export function createLedgerPage(client: ApiClient = apiClient) {
     page = 1;
     void load();
   });
-  prev.addEventListener("click", () => { page -= 1; void load(); });
-  next.addEventListener("click", () => { page += 1; void load(); });
-  window.addEventListener("finance:refreshed", () => void load());
+  // Paging or searching closes an open edit: its row may leave the page.
+  search.addEventListener("submit", () => closeEdit());
+  prev.addEventListener("click", () => { closeEdit(); page -= 1; void load(); });
+  next.addEventListener("click", () => { closeEdit(); page += 1; void load(); });
+  // The workbook may have changed: an open form would hold a stale fingerprint and row.
+  window.addEventListener("finance:refreshed", () => { closeEdit(); void load(); });
 
   return { element, load };
 }

@@ -197,3 +197,64 @@ def test_groups_mark_the_no_description_group_not_bulk_labelable(tmp_path: Path)
     items = client.get("/api/v1/ledger/groups").json()["items"]
     assert {g["sample_description"]: g["bulk_labelable"] for g in items}[""] is False
     assert all(g["bulk_labelable"] for g in items if g["sample_description"])
+
+
+def _edit_body(client, mode, edits, changes=()):
+    body = _body(client, mode, list(changes))
+    body["field_edits"] = edits
+    return body
+
+
+GROCERIES_EDIT = {"transaction_id": "tx-jan-groceries", "date_iso": "2026-01-06",
+                  "description": "Synthetic market", "income_minor": None, "expense_minor": 9900}
+
+
+def test_check_then_apply_field_edit_refreshes_index(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    client.post("/api/v1/workbook/refresh")
+    check = client.post("/api/v1/ledger/changes", json=_edit_body(client, "check", [GROCERIES_EDIT])).json()
+    assert check["can_apply"] and check["affected_transaction_count"] == 1
+    applied = client.post("/api/v1/ledger/changes", json=_edit_body(client, "apply", [GROCERIES_EDIT]))
+    assert applied.status_code == 200 and applied.json()["applied"] and applied.json()["cache_status"] == "current"
+    rows = client.get("/api/v1/transactions", params={"q": "market"}).json()["items"]
+    assert [(r["description"], r["expense_minor"]) for r in rows] == [("Synthetic market", 9900)]
+
+
+def test_field_edit_out_of_period_is_a_check_issue(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    body = _edit_body(client, "check", [{**GROCERIES_EDIT, "date_iso": "2026-02-06"}])
+    check = client.post("/api/v1/ledger/changes", json=body)
+    assert check.status_code == 200
+    assert not check.json()["can_apply"]
+    assert [i["code"] for i in check.json()["issues"]] == ["date_outside_sheet_period"]
+
+
+def test_field_edit_unparseable_date_is_invalid_request(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    body = _edit_body(client, "check", [{**GROCERIES_EDIT, "date_iso": "2026-02-30"}])
+    response = client.post("/api/v1/ledger/changes", json=body)
+    assert response.status_code == 422 and response.json()["code"] == "invalid_request"
+
+
+def test_field_edit_response_has_no_private_text(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    body = _edit_body(client, "check", [{**GROCERIES_EDIT, "description": "=Secretvalue"}])
+    response = client.post("/api/v1/ledger/changes", json=body)
+    assert "Secretvalue" not in response.text
+    assert [i["code"] for i in response.json()["issues"]] == ["invalid_description"]
+
+
+def test_affected_count_spans_labels_and_edits(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    rent = {**GROCERIES_EDIT, "transaction_id": "tx-feb-rent", "date_iso": "2026-02-02", "description": "Synthetic rent"}
+    changes = [{"transaction_id": "tx-jan-groceries", "purpose_leaf_id": "groceries",
+                "flow_id": None, "tag_ids": [], "merchant_id": None}]
+    check = client.post("/api/v1/ledger/changes", json=_edit_body(client, "check", [rent], changes)).json()
+    assert check["affected_transaction_count"] == 2
+
+
+def test_request_without_field_edits_still_valid(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    body = _body(client, "check")
+    assert "field_edits" not in body
+    assert client.post("/api/v1/ledger/changes", json=body).status_code == 200
