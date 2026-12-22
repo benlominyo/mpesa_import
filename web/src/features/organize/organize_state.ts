@@ -1,3 +1,4 @@
+import { ApiProblem } from "../../api/client";
 import type { components } from "../../api/types";
 import type { NewEntry } from "../../state/taxonomy_drafts";
 import type { ClassificationValues } from "../review/review_state";
@@ -115,4 +116,16 @@ export function markChecked(
 /** Apply is valid only for the exact request the last clean check ran on. */
 export function canApply(state: OrganizeState, drafts: { entries(): NewEntry[] }): boolean {
   return state.checkedSignature !== null && isReady(state) && state.checkedSignature === signature(state, drafts);
+}
+
+/** What to tell the owner when Apply fails (stale_change is shown by the page). A fresh check is always required. */
+export function applyErrorMessage(error: unknown): string {
+  if (error instanceof ApiProblem && (error.code === "workbook_locked" || error.code === "unsupported_feature")) return error.message;
+  if (error instanceof ApiProblem && error.code === "change_rejected") return `${error.message} Check again before applying.`;
+  return "The changes could not be applied. Check again before applying.";
+}
+
+/** The apply succeeded even when the follow-up reload fails, so keep the success and add the next step. */
+export function reloadFailedMessage(done: string): string {
+  return `${done} The labels were saved, but the groups could not be reloaded. Use Reload groups.`;
 }

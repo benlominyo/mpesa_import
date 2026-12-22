@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
+import { ApiProblem } from "../src/api/client";
 import type { components } from "../src/api/types";
 import {
-  buildLedgerChange, canApply, choiceFor, createOrganizeState, isReady, markChecked, needsReplaceNote, selectGroup,
+  applyErrorMessage, buildLedgerChange, canApply, reloadFailedMessage, choiceFor, createOrganizeState, isReady, markChecked, needsReplaceNote, selectGroup,
   selectionSummary, setValues, withPage,
 } from "../src/features/organize/organize_state";
 
@@ -88,5 +89,21 @@ describe("organize state", () => {
     expect(buildLedgerChange(reloaded, drafts(), "check").label_changes.map((c) => c.transaction_id)).toEqual(["t1", "t2", "t5", "t3"]);
     expect(needsReplaceNote(s)).toBe(false);
     expect(needsReplaceNote(reloaded)).toBe(true);
+  });
+});
+
+describe("organize messages", () => {
+  test("a locked or macro-enabled workbook shows the server's message", () => {
+    expect(applyErrorMessage(new ApiProblem(409, "workbook_locked", "Close the workbook in Excel, then check again.")))
+      .toBe("Close the workbook in Excel, then check again.");
+    expect(applyErrorMessage(new ApiProblem(409, "unsupported_feature", "Macro-enabled workbooks (.xlsm) are not supported.")))
+      .toBe("Macro-enabled workbooks (.xlsm) are not supported.");
+    expect(applyErrorMessage(new ApiProblem(409, "change_rejected", "Not applied."))).toBe("Not applied. Check again before applying.");
+    expect(applyErrorMessage(new TypeError("x"))).toBe("The changes could not be applied. Check again before applying.");
+  });
+
+  test("a failed reload after apply keeps the success and adds what to do", () => {
+    expect(reloadFailedMessage("Labelled 3 rows.")).toBe(
+      "Labelled 3 rows. The labels were saved, but the groups could not be reloaded. Use Reload groups.");
   });
 });

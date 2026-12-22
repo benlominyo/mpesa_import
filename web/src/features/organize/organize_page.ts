@@ -11,8 +11,8 @@ import { describeValues } from "../import/import_table";
 import { createClassificationForm } from "../review/classification_form";
 import type { ClassificationValues } from "../review/review_state";
 import {
-  buildLedgerChange, canApply, choiceFor, clearSelection, createOrganizeState, invalidateCheck, isReady, markChecked,
-  needsReplaceNote, selectGroup, selectionSummary, setValues, withPage, type OrganizeState,
+  applyErrorMessage, buildLedgerChange, canApply, choiceFor, clearSelection, createOrganizeState, invalidateCheck, isReady, markChecked,
+  needsReplaceNote, reloadFailedMessage, selectGroup, selectionSummary, setValues, withPage, type OrganizeState,
 } from "./organize_state";
 
 type Schemas = components["schemas"];
@@ -63,7 +63,7 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   const searchInput = el("input");
   searchInput.id = "organize-search";
   searchInput.type = "search";
-  searchInput.maxLength = 200;
+  searchInput.maxLength = 120; // the server limit
   searchLabel.htmlFor = searchInput.id;
   const searchButton = el("button", "button", "Search");
   searchButton.type = "submit";
@@ -104,7 +104,8 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   const withDrafts = () => drafts.withDrafts(taxonomy);
   const labels = labelsFor(withDrafts);
   const blank: ClassificationValues = { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null };
-  const form = createClassificationForm(() => taxonomy, blank, (values) => edit((s) => setValues(s, values)), { drafts });
+  const chosenPurpose = (): ReadonlySet<string> => new Set(state?.values.purposeLeafId ? [state.values.purposeLeafId] : []);
+  const form = createClassificationForm(() => taxonomy, blank, (values) => edit((s) => setValues(s, values)), { drafts, purposeInUse: chosenPurpose });
   const draftList = createDraftList(drafts, (e) => describeEntry(taxonomy, drafts.entries())(e));
   const replaceNote = el("p", "help-text", "Applying replaces the existing labels on these rows.");
   const check = button("Check");
@@ -207,18 +208,28 @@ export function createOrganizePage(client: ApiClient = apiClient) {
     }
   };
 
-  /** Loads taxonomy and one page of groups. Selection, form values and drafts are kept. */
-  const load = async (done?: string) => {
+  /**
+   * Loads taxonomy and one page of groups. Selection, form values and drafts are kept.
+   * `done` reports a write that already succeeded; it stays on screen even if the reload fails.
+   */
+  const load = async (done?: string): Promise<void> => {
     const mine = ++request;
     busy = true;
     renderControls();
-    say("Loading groups…", "muted");
+    if (done) say(done, "ok");
+    else say("Loading groups…", "muted");
     try {
       const [tax, result] = await Promise.all([
         client.taxonomy(),
         client.labelGroups({ status: filter, q: query || undefined, page, page_size: PAGE_SIZE }),
       ]);
       if (mine !== request) return;
+      // The page emptied under us (for example, the last groups were labelled): go to the last page.
+      const last = Math.max(1, Math.ceil(result.total / result.page_size));
+      if (result.items.length === 0 && result.total > 0 && page > last) {
+        page = last;
+        return load(done);
+      }
       taxonomy = tax;
       state = state ? withPage(state, result) : createOrganizeState(result);
       // Drop form values the reloaded taxonomy no longer offers.
@@ -242,6 +253,11 @@ export function createOrganizePage(client: ApiClient = apiClient) {
       } else say(`Showing ${result.items.length} of ${result.total} groups.`, "ok");
     } catch (error) {
       if (mine !== request) return;
+      if (done) {
+        say(reloadFailedMessage(done), "warn");
+        reload.hidden = false;
+        return;
+      }
       say(error instanceof ApiProblem
         ? `${error.message} Refresh from the workbook if the index is stale.`
         : "The local API could not be reached. Check that it is running.", "warn");
@@ -308,8 +324,7 @@ export function createOrganizePage(client: ApiClient = apiClient) {
     } catch (error) {
       state = invalidateCheck(state);
       if (error instanceof ApiProblem && error.code === "stale_change") showStale();
-      else if (error instanceof ApiProblem && error.code === "change_rejected") say(`${error.message} Check again before applying.`, "warn");
-      else say("The changes could not be applied. Check again before applying.", "warn");
+      else say(applyErrorMessage(error), "warn");
       clearCheckResult();
     } finally {
       busy = false;
