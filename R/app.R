@@ -27,9 +27,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
   repo_root <- .finance_repo_root
   initial_workbook <- workbook_path
   if (!is.null(initial_workbook) && nzchar(initial_workbook)) {
-    initial_workbook <- path.expand(initial_workbook)
-    is_absolute <- grepl("^(/|[A-Za-z]:[/\\\\]|\\\\\\\\)", initial_workbook, perl = TRUE)
-    if (!is_absolute) initial_workbook <- file.path(repo_root, initial_workbook)
+    initial_workbook <- resolve_repo_path(initial_workbook, repo_root)
   }
 
   if (!requireNamespace("shiny", quietly = TRUE)) {
@@ -48,6 +46,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         shiny::textInput("statement", "Selected M-Pesa PDF"),
         shiny::actionButton("stageImport", "Preview selected statement"),
         shiny::actionButton("stageImportDecisions", "Stage reviewed import decisions"),
+        shiny::selectInput("editSheet", "Edit source sheet", choices = character()),
         shiny::numericInput("editRow", "Edit source row", value = 4, min = 1),
         shiny::textInput("editDescription", "New description", value = ""),
         shiny::textInput("editCategory", "New category", value = ""),
@@ -86,6 +85,8 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
   )
 
   server <- function(input, output, session) {
+    typed_workbook <- function() resolve_repo_path(input$workbook, repo_root)
+    typed_statement <- function() resolve_repo_path(input$statement, repo_root)
     snapshot <- shiny::reactiveVal(NULL)
     stagedPreview <- shiny::reactiveVal(NULL)
     applyStatus <- shiny::reactiveVal("")
@@ -98,7 +99,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
     }
 
     load_snapshot <- function() {
-      path <- trimws(input$workbook)
+      path <- typed_workbook()
       if (!nzchar(path) || !file.exists(path)) {
         stagedPreview(NULL)
         foodShareReport(NULL)
@@ -116,7 +117,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       if (!is.null(staged)) {
         still_current <- if (identical(staged$review_kind, "import")) {
           staged_review_is_current(staged, current$fingerprint, current$taxonomy_fingerprint,
-            statement_file_fingerprint(trimws(input$statement)))
+            statement_file_fingerprint(typed_statement()))
         } else identical(as.character(staged$source_fingerprint %||% ""), as.character(current$fingerprint %||% ""))
         if (!still_current) {
           stagedPreview(NULL)
@@ -134,8 +135,9 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
     shiny::observeEvent(input$refresh, load_snapshot(), ignoreNULL = FALSE)
 
     shiny::observeEvent(input$stageImport, {
-      workbook <- trimws(input$workbook)
-      statement <- trimws(input$statement)
+      workbook <- typed_workbook()
+      statement <- typed_statement()
+      statement_hash <- statement_file_fingerprint(statement)
       preview <- stage_statement_import(statement, workbook,
         preview_bridge = function(statement_path, workbook_path) {
           python_stage_statement_import(statement_path, workbook_path, python_path, repo_root)
@@ -152,13 +154,18 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
           preview$python_base_preview <- preview$python_preview
           preview$classification_choices <- choices
           preview$active_purpose_leaf_ids <- unname(choices$purpose)
-          preview$source_file_fingerprint <- statement_file_fingerprint(statement)
+          preview$source_file_fingerprint <- statement_hash
           preview$review_taxonomy_fingerprint <- fresh_snapshot$taxonomy_fingerprint
         }
       }
-      stagedPreview(preview)
-      reset_apply_confirmation()
-      applyStatus("")
+      if (should_replace_staged(preview)) {
+        stagedPreview(preview)
+        reset_apply_confirmation()
+        applyStatus("")
+      } else {
+        applyStatus(paste(c("Preview not staged; previously staged work is kept.", preview_error_lines(preview)),
+          collapse = " | "))
+      }
     })
 
     shiny::observeEvent(input$stageImportDecisions, {
@@ -167,10 +174,10 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         applyStatus("Stage a valid statement preview before reviewing import classifications")
         return(invisible(NULL))
       }
-      workbook <- trimws(input$workbook)
+      workbook <- typed_workbook()
       fresh_snapshot <- read_finance_snapshot(workbook, python_path = python_path, repo_root = repo_root)
       if (!staged_review_is_current(preview, fresh_snapshot$fingerprint,
-          fresh_snapshot$taxonomy_fingerprint, statement_file_fingerprint(trimws(input$statement)))) {
+          fresh_snapshot$taxonomy_fingerprint, statement_file_fingerprint(typed_statement()))) {
         stagedPreview(NULL)
         applyStatus("Staged decisions were cleared because the workbook, taxonomy, or selected statement changed; preview it again")
         return(invisible(NULL))
@@ -207,7 +214,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
     })
 
     shiny::observeEvent(input$stageEdit, {
-      workbook <- trimws(input$workbook)
+      workbook <- typed_workbook()
       changes <- list()
       if (nzchar(trimws(input$editDescription))) changes$Description <- trimws(input$editDescription)
       if (nzchar(trimws(input$editCategory))) changes$Category <- trimws(input$editCategory)
@@ -217,16 +224,26 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         applyStatus("No editable fields were provided")
         return(invisible(NULL))
       }
+      target <- edit_target(input$editSheet, input$editRow)
+      if (is.null(target)) {
+        applyStatus("Choose a source sheet and a row number of 1 or more before staging an edit")
+        return(invisible(NULL))
+      }
       preview <- stage_ledger_edits(workbook, list(list(
-        source_sheet = "January",
-        source_row = as.integer(input$editRow),
+        source_sheet = target$source_sheet,
+        source_row = target$source_row,
         changes = changes
       )), preview_bridge = function(workbook_path, edits) {
         python_preview_edits(workbook_path, edits, python_path, repo_root)
       })
-      stagedPreview(preview)
-      reset_apply_confirmation()
-      applyStatus("")
+      if (should_replace_staged(preview)) {
+        stagedPreview(preview)
+        reset_apply_confirmation()
+        applyStatus("")
+      } else {
+        applyStatus(paste(c("Edit not staged; previously staged work is kept.", preview_error_lines(preview)),
+          collapse = " | "))
+      }
     })
 
     shiny::observeEvent(input$applyChange, {
@@ -236,9 +253,9 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         return(invisible(NULL))
       }
       if (identical(preview$review_kind, "import")) {
-        fresh_snapshot <- read_finance_snapshot(trimws(input$workbook), python_path = python_path, repo_root = repo_root)
+        fresh_snapshot <- read_finance_snapshot(typed_workbook(), python_path = python_path, repo_root = repo_root)
         if (!staged_review_is_current(preview, fresh_snapshot$fingerprint,
-            fresh_snapshot$taxonomy_fingerprint, statement_file_fingerprint(trimws(input$statement)))) {
+            fresh_snapshot$taxonomy_fingerprint, statement_file_fingerprint(typed_statement()))) {
           stagedPreview(NULL)
           reset_apply_confirmation()
           applyStatus("Apply blocked: source or taxonomy changed; all staged decisions were cleared")
@@ -250,7 +267,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         }
       }
       guard_preview <- apply_guard_view(preview)
-      result <- apply_reviewed_change(trimws(input$workbook), guard_preview,
+      result <- apply_reviewed_change(typed_workbook(), guard_preview,
         isTRUE(input$confirmApply),
         apply_bridge = function(workbook_path, reviewed_preview, confirmed) {
           python_apply_preview(workbook_path, reviewed_preview, confirmed, python_path, repo_root)
@@ -310,19 +327,25 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         return(invisible(NULL))
       }
 
-      workbook <- trimws(input$workbook)
+      workbook <- typed_workbook()
       analyticsStatus("Running validated local reports…")
       food <- tryCatch(python_food_share_report(workbook, selection$period,
         selection$food_purpose_ids, selection$flow_mapping, python_path, repo_root),
-        error = function(error) list(period = selection$period, suppressed_reason =
-          "Food analytics unavailable; check the workbook and local Python setup, then retry."))
+        error = function(error) {
+          shiny::showNotification(paste("Food analytics failed:", conditionMessage(error)), type = "error")
+          list(period = selection$period, suppressed_reason =
+            "Food analytics unavailable; check the workbook and local Python setup, then retry.")
+        })
       clusters <- tryCatch(python_cluster_report(workbook, selection$period,
         selection$n_clusters, selection$feature_mode, selection$random_state, python_path, repo_root),
-        error = function(error) list(period = selection$period, chosen_cluster_count = selection$n_clusters,
-          random_state = selection$random_state, feature_mode = selection$feature_mode,
-          provisional = TRUE, quality = NA_real_, stability = NA_real_, aggregate_descriptors = list(),
-          suppressed_reason = "Cluster analytics unavailable; check the workbook and local Python setup, then retry.",
-          source_fingerprint = ""))
+        error = function(error) {
+          shiny::showNotification(paste("Cluster analytics failed:", conditionMessage(error)), type = "error")
+          list(period = selection$period, chosen_cluster_count = selection$n_clusters,
+            random_state = selection$random_state, feature_mode = selection$feature_mode,
+            provisional = TRUE, quality = NA_real_, stability = NA_real_, aggregate_descriptors = list(),
+            suppressed_reason = "Cluster analytics unavailable; check the workbook and local Python setup, then retry.",
+            source_fingerprint = "")
+        })
 
       if (!identical(as.character(food$source_fingerprint %||% ""), as.character(current$fingerprint %||% "")) ||
           !identical(as.character(clusters$source_fingerprint %||% ""), as.character(current$fingerprint %||% ""))) {
@@ -360,7 +383,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
         clusterMemberRows(NULL)
         return(invisible(NULL))
       }
-      rows <- tryCatch(python_cluster_members(trimws(input$workbook), report$period,
+      rows <- tryCatch(python_cluster_members(typed_workbook(), report$period,
         report$chosen_cluster_count, report$feature_mode, input$clusterDrilldown,
         report$source_fingerprint, report$random_state, python_path, repo_root),
         error = function(error) NULL)
@@ -371,6 +394,15 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       current <- snapshot()
       if (is.null(current)) return(normalize_ledger_rows(list(transactions = list())))
       normalize_ledger_rows(current)
+    })
+
+    shiny::observe({
+      current <- snapshot()
+      sheets <- sort(unique(vapply(current$transactions %||% list(),
+        function(transaction) as.character(transaction$source_sheet %||% ""), character(1))))
+      sheets <- sheets[nzchar(sheets)]
+      shiny::updateSelectInput(session, "editSheet", choices = sheets,
+        selected = if (length(sheets)) sheets[[1]] else character(0))
     })
 
     shiny::observe({
@@ -467,13 +499,8 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       preview <- stagedPreview()
       if (is.null(preview)) return("No staged preview")
       diff <- render_change_diff(preview)
-      if (!length(diff)) {
-        issues <- paste(vapply(preview$issues %||% list(), function(issue) {
-          paste0(issue$code %||% "issue", ": ", issue$message %||% "")
-        }, character(1)), collapse = "\n")
-        return(if (nzchar(issues)) issues else "Preview contains no proposed rows")
-      }
-      paste(vapply(diff, function(change) {
+      issue_lines <- preview_error_lines(preview)
+      diff_text <- if (!length(diff)) "Preview contains no proposed rows" else paste(vapply(diff, function(change) {
         paste0(change$destination_sheet, " | Before: ", paste(names(change$before), change$before, sep = "=", collapse = ", "),
           " | After: ", paste(names(change$after), change$after, sep = "=", collapse = ", "),
           " | ", change$category_rationale,
@@ -483,6 +510,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
           if (change$duplicate_candidate) paste0(" | Duplicate ", change$duplicate_decision,
             if (nzchar(change$duplicate_evidence)) paste0(" (", change$duplicate_evidence, ")") else "") else "")
       }, character(1)), collapse = "\n")
+      paste(c(issue_lines, diff_text), collapse = "\n")
     })
 
     output$applyResult <- shiny::renderText({ applyStatus() })

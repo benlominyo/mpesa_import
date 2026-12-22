@@ -81,3 +81,20 @@ test_that("analytics request validation requires explicit semantic mappings", {
   expect_equal(valid$n_clusters, 2L)
   expect_equal(valid$feature_mode, "text_merchant")
 })
+
+test_that("month key separates years and sorts by period", {
+  expect_false(month_key(as.Date("2025-01-05")) == month_key(as.Date("2026-01-05")))
+  expect_equal(month_key(as.Date("2026-01-05")), "2026-01")
+  expect_equal(month_key("2026-02-03"), "2026-02")
+  expect_equal(month_key("not a date"), "")
+})
+
+test_that("ledger rows key months by year and month, not month name", {
+  snapshot <- list(transactions = list(
+    list(source_sheet = "January", source_row = 5, date = "2025-01-05", description = "a",
+      category = "Food", income = NA, expenses = 1),
+    list(source_sheet = "January", source_row = 6, date = "2026-01-05", description = "b",
+      category = "Food", income = NA, expenses = 2)
+  ))
+  expect_equal(normalize_ledger_rows(snapshot)$month, c("2025-01", "2026-01"))
+})

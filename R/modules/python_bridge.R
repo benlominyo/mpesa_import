@@ -29,6 +29,15 @@ plain_classification_snapshot <- function(snapshot) {
   list(taxonomy = taxonomy, merchants = merchants, merchant_aliases = merchant_aliases, transaction_labels = transaction_labels)
 }
 
+resolve_repo_path <- function(path, repo_root) {
+  if (is.null(path) || length(path) != 1L || is.na(path)) return("")
+  path <- trimws(path)
+  if (!nzchar(path)) return(path)
+  path <- path.expand(path)
+  is_absolute <- grepl("^(/|[A-Za-z]:[/\\\\]|\\\\\\\\)", path, perl = TRUE)
+  if (is_absolute) path else file.path(repo_root, path)
+}
+
 finance_repo_root <- function(app_file) {
   if (is.null(app_file) || length(app_file) != 1 || !nzchar(app_file)) {
     stop("A path to R/app.R is required to locate the finance repository", call. = FALSE)
