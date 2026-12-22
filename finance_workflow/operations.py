@@ -379,6 +379,8 @@ def _prepare_import_metadata(
     tuple[MerchantAlias, ...],
 ]:
     """Validate row assignments and prepare normalized label/alias records."""
+    from .label_changes import resolve_merchant_alias  # lazy: label_changes imports this module
+
     issues: list[ValidationIssue] = []
     nodes, merchants = merged_registries(snapshot, additions)
     labels: list[TransactionLabel] = []
@@ -440,56 +442,19 @@ def _prepare_import_metadata(
             ))
             continue
 
-        matching_aliases = [
-            alias for alias in snapshot.merchant_aliases
-            if _alias_matches_description(alias, normalized_description)
-        ]
-        if matching_aliases:
-            reusable = [
-                alias for alias in matching_aliases
-                if alias.match_type == "exact"
-                and _normalized_alias_pattern(alias.normalized_pattern) == normalized_description
-                and alias.merchant_id == assignment.merchant_id
-            ]
-            if len(matching_aliases) == 1 and len(reusable) == 1:
-                expected_aliases.append(reusable[0])
-                continue
-            issues.append(_issue(
-                "merchant_alias_conflict",
-                "Approved merchant choice conflicts with an active alias",
-            ))
-            continue
-
-        proposed = proposed_aliases.get(normalized_description)
-        if proposed is not None:
-            if proposed.merchant_id != assignment.merchant_id:
-                issues.append(_issue(
-                    "merchant_alias_conflict",
-                    "Approved merchant choices conflict for the same normalized description",
-                ))
-                continue
-            expected_aliases.append(proposed)
-            continue
-
-        alias_uuid = uuid.uuid5(
-            uuid.NAMESPACE_URL,
-            f"{transaction_id}|{assignment.merchant_id}|{normalized_description}",
+        alias, write_alias, alias_issue = resolve_merchant_alias(
+            normalized_description,
+            assignment.merchant_id,
+            snapshot.merchant_aliases,
+            proposed_aliases,
+            transaction_id,
         )
-        alias_id = f"alias_{alias_uuid.hex}"
-        alias = MerchantAlias(
-            alias_id=alias_id,
-            merchant_id=assignment.merchant_id,
-            normalized_pattern=normalized_description,
-            match_type="exact",
-            active=True,
-        )
-        existing_by_id = {record.alias_id: record for record in snapshot.merchant_aliases}
-        existing_id_record = existing_by_id.get(alias_id)
-        if existing_id_record is not None and existing_id_record != alias:
-            issues.append(_issue("merchant_alias_conflict", "Generated merchant alias ID conflicts with an existing alias"))
+        if alias_issue is not None:
+            issues.append(alias_issue)
             continue
-        proposed_aliases[normalized_description] = alias
-        aliases_to_write.append(alias)
+        if write_alias:
+            proposed_aliases[normalized_description] = alias
+            aliases_to_write.append(alias)
         expected_aliases.append(alias)
 
     return tuple(issues), tuple(labels), tuple(aliases_to_write), tuple(expected_aliases)
