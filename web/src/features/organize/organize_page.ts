@@ -3,7 +3,7 @@ import type { components } from "../../api/types";
 import { createDraftList } from "../../components/draft_list";
 import { helpDisclosure } from "../../components/help_disclosure";
 import { formatKes } from "../../format/money";
-import { createDraftStore } from "../../state/taxonomy_drafts";
+import { createDraftStore, purposesHeldByOthers } from "../../state/taxonomy_drafts";
 import { suggestionValues } from "../import/bulk_review";
 import { describeEntry, labelsFor } from "../import/import_page";
 import { describeValues } from "../import/import_table";
@@ -106,9 +106,12 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   const labels = labelsFor(withDrafts);
   const blank: ClassificationValues = { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null };
   let visible: Group[] = [];
-  // The one form's own Purpose is exempt; a visible group's pending suggestion is held by another row.
-  const suggestedPurposes = (): ReadonlySet<string> =>
-    new Set(visible.flatMap((g) => (g.suggestion?.purpose_leaf_id ? [g.suggestion.purpose_leaf_id] : [])));
+  // A visible, unselected group's pending suggestion is held by another row; selected groups are being relabelled.
+  // One copy of the form's own Purpose is exempt, as on the import page.
+  const suggestedPurposes = (own: string | null): ReadonlySet<string> => purposesHeldByOthers(
+    visible.flatMap((g) => (g.suggestion?.purpose_leaf_id && !state?.selected.has(g.group_key) ? [g.suggestion.purpose_leaf_id] : [])),
+    own,
+  );
   const form = createClassificationForm(() => taxonomy, blank, (values) => edit((s) => setValues(s, values)), { drafts, purposeInUse: suggestedPurposes });
   const draftList = createDraftList(drafts, (e) => describeEntry(taxonomy, drafts.entries())(e));
   const replaceNote = el("p", "help-text", "Applying replaces the existing labels on these rows.");
@@ -132,6 +135,8 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   let page = 1;
   let busy = false;
   let request = 0;
+  // Set when the reload after an apply failed: the applied drafts now exist server-side and must go on the next good load.
+  let clearDraftsOnReload = false;
 
   const say = (text: string, tone: Tone) => {
     message.textContent = text;
@@ -265,12 +270,18 @@ export function createOrganizePage(client: ApiClient = apiClient) {
       else if (result.total === 0) {
         say(query ? "No groups match this search." : filter === "needs_review" ? "Every group is labelled." : "No ledger rows can be labelled yet.", "muted");
       } else say(`Showing ${result.items.length} of ${result.total} groups.`, "ok");
+      // After an apply the new entries exist in the reloaded taxonomy, so clearing the drafts keeps them in the form.
+      if (done || clearDraftsOnReload) {
+        clearDraftsOnReload = false;
+        drafts.clear();
+      }
       return true;
     } catch (error) {
       if (mine !== request) return false;
       if (done) {
         say(reloadFailedMessage(done), "warn");
         reload.hidden = false;
+        clearDraftsOnReload = true;
         return false;
       }
       say(error instanceof ApiProblem

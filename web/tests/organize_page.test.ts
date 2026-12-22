@@ -126,4 +126,49 @@ describe("organize page", () => {
     choosePurpose("Food > Snacks");
     expect(purposeNotice()).toBe("");
   });
+
+  test("after Use suggestion, a level under the suggested Purpose may be created", async () => {
+    const suggestion = {
+      purpose_leaf_id: "rent", flow_id: null, tag_ids: [], merchant_id: null, assignment_method: "model" as const,
+      confidence: 0.9, rationale: "r", support_by_facet: {}, evaluation_by_facet: {}, pending: true as const,
+    };
+    const { root, box, choosePurpose, purposeNotice, purpose } = await mount([group("a", ["t1"], { suggestion })]);
+    root.querySelector<HTMLButtonElement>("button[aria-label='Use suggestion for Synthetic a']")!.click();
+    expect(purpose.value).toBe("Rent");
+    choosePurpose("Rent > Deposit");
+    expect(purposeNotice()).toBe("");
+    expect(purpose.value).toBe("Rent › Deposit");
+    expect(root.querySelector(".draft-list")!.textContent).toContain("Deposit");
+    // A selected group is being relabelled, so its suggestion does not block either.
+    choosePurpose("Rent › Deposit");
+    box("a").click();
+    choosePurpose("Rent > Deposit > Small");
+    expect(purposeNotice()).toBe("");
+  });
+
+  test("after a failed post-apply reload, the next successful reload clears the drafts", async () => {
+    let calls = 0;
+    const ledgerChanges = vi.fn(async (body: { mode: string }) => ({
+      applied: body.mode === "apply", can_apply: true, affected_transaction_count: 1, new_entry_count: 1, issues: [],
+      cache_status: body.mode === "apply" ? "current" : "not_applicable",
+    }));
+    const labelGroups = vi.fn(async () => {
+      if (++calls === 2) throw new TypeError("offline");
+      return pageOf([group("a", ["t1"])]);
+    });
+    const { root, box, button, choosePurpose } = await mount([], { labelGroups, ledgerChanges });
+    choosePurpose("Snacks");
+    box("a").click();
+    button("Check").click();
+    await flush();
+    button("Apply").click();
+    await flush();
+    await flush();
+    expect(root.querySelector(".draft-list")!.textContent).toContain("Snacks");
+    button("Reload groups").click();
+    await flush();
+    await flush();
+    expect((root.querySelector(".draft-list") as HTMLElement).hidden).toBe(true);
+    expect(root.querySelector(".draft-list")!.textContent).toContain("New entries (0)");
+  });
 });

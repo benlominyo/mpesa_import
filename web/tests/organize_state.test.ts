@@ -129,6 +129,15 @@ describe("organize limits", () => {
     expect(() => buildLedgerChange(s, drafts(), "check")).toThrow(RangeError);
   });
 
+  test("one group over 5,000 rows gets its own message", () => {
+    const ids = Array.from({ length: 5001 }, (_, i) => `t${i}`);
+    let s = createOrganizeState(page([group("huge", ids), group("small", ["x"])]));
+    s = selectGroup(s, s.page.items[0]!, true);
+    const huge = "This group has more than 5,000 rows, which is more than one change can hold. Label it in Excel for now.";
+    expect(selectionLimitMessage(s)).toBe(huge);
+    expect(selectionLimitMessage(selectGroup(s, s.page.items[1]!, true))).toBe(huge);
+  });
+
   test("a group that is not bulk-labelable cannot be selected", () => {
     const s = createOrganizeState(page([{ ...group("none", ["t1"]), bulk_labelable: false }]));
     expect(selectGroup(s, s.page.items[0]!, true).selected.size).toBe(0);

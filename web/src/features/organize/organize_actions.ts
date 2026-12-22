@@ -22,7 +22,7 @@ export interface OrganizeActionContext {
   say(text: string, tone: Tone): void;
   showStale(): void;
   clearCheckResult(): void;
-  /** Reloads groups after a write; resolves false when the reload failed. */
+  /** Reloads groups after a write and clears the applied drafts once a reload succeeds; resolves false when it failed. */
   load(done: string): Promise<boolean>;
 }
 
@@ -81,9 +81,8 @@ export function bindOrganizeActions(ctx: OrganizeActionContext): void {
       ctx.setState(clearSelection(ctx.getState() ?? start));
       ctx.clearCheckResult();
       const index = result.cache_status === "rebuild_required" ? " Refresh from the workbook to update the index." : "";
-      // Reload first: the new entries now exist server-side, so clearing the drafts keeps them in the form.
-      // A failed reload keeps the drafts; the message already asks the owner to reload.
-      if (await ctx.load(`Labelled ${plural(result.affected_transaction_count, "row", "rows")}.${index}`)) drafts.clear();
+      // The page clears the drafts once a reload succeeds (now, or after a failed reload, the next one).
+      await ctx.load(`Labelled ${plural(result.affected_transaction_count, "row", "rows")}.${index}`);
       client.status().then((status) => appStore.set({ status, statusError: null }), () => undefined);
       window.dispatchEvent(new CustomEvent("finance:refreshed"));
     } catch (error) {

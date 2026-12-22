@@ -93,6 +93,9 @@ export function isReady(state: OrganizeState): boolean {
 export function selectionLimitMessage(state: OrganizeState): string | null {
   const { rows } = selectionSummary(state);
   if (rows <= MAX_ROWS_PER_CHANGE) return null;
+  if ([...state.selected.values()].some((s) => s.transactionIds.length > MAX_ROWS_PER_CHANGE)) {
+    return "This group has more than 5,000 rows, which is more than one change can hold. Label it in Excel for now.";
+  }
   return `Select at most ${MAX_ROWS_PER_CHANGE.toLocaleString("en-US")} rows per change (selected: ${rows.toLocaleString("en-US")}).`;
 }
 
