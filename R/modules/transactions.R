@@ -11,6 +11,13 @@ month_key <- function(date) {
   out
 }
 
+# Python already parsed the date against its sheet; use that period, else the ISO date.
+ledger_row_month <- function(transaction) {
+  period <- as.character(transaction$period %||% "")
+  if (length(period) == 1L && grepl("^[0-9]{4}-[0-9]{2}$", period)) return(period)
+  tryCatch(month_key(as.character(transaction$date %||% "")), error = function(error) "")
+}
+
 normalize_ledger_rows <- function(snapshot) {
   transactions <- snapshot$transactions %||% list()
   if (length(transactions) == 0) {
@@ -24,7 +31,7 @@ normalize_ledger_rows <- function(snapshot) {
       source_sheet = as.character(transaction$source_sheet %||% ""),
       source_row = suppressWarnings(as.integer(transaction$source_row %||% NA_integer_)),
       date = as.character(transaction$date %||% ""),
-      month = tryCatch(month_key(as.character(transaction$date %||% "")), error = function(error) ""),
+      month = ledger_row_month(transaction),
       description = as.character(transaction$description %||% ""),
       category = as.character(transaction$category %||% ""),
       income = suppressWarnings(as.numeric(transaction$income %||% NA_real_)),
