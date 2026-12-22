@@ -156,3 +156,25 @@ describe("purposesHeldByOthers", () => {
     expect([...purposesHeldByOthers([], "food")]).toEqual([]);
   });
 });
+
+describe("dropHeld", () => {
+  test("removes only drafts the taxonomy now holds and keeps a pending child of an applied parent", () => {
+    const s = createDraftStore();
+    const snacks = s.add("purpose", "Snacks", null);
+    const chips = s.add("purpose", "Chips", snacks.id);
+    const flow = s.add("flow", "Gift out", null);
+    const extra = s.add("tag", "Extra", null);
+    const held: Taxonomy = {
+      ...tax(),
+      purpose_tree: [...tax().purpose_tree, { label_id: snacks.id, display_name: "Snacks", parent_id: null, active: true, children: [] }],
+      flow_choices: [...tax().flow_choices, { id: flow.id, display_name: "Gift out" }],
+    };
+    const listener = vi.fn();
+    s.subscribe(listener);
+    s.dropHeld(held);
+    expect(s.entries().map((e) => e.id)).toEqual([chips.id, extra.id]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    s.dropHeld(held);
+    expect(listener).toHaveBeenCalledTimes(1); // nothing changed, no notify
+  });
+});

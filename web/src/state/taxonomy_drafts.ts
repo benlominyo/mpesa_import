@@ -147,6 +147,22 @@ export function createDraftStore() {
       drafts = drafts.filter((e) => !gone.has(e.id));
       notify();
     },
+    /**
+     * Drops the drafts whose IDs the taxonomy now holds (they were written). No
+     * cascade: a pending child of a written parent stays valid under the real node.
+     */
+    dropHeld(t: Taxonomy) {
+      const held = new Set([...t.flow_choices, ...t.tag_choices, ...t.merchant_choices].map((c) => c.id));
+      const walk = (n: Node) => {
+        held.add(n.label_id);
+        n.children.forEach(walk);
+      };
+      t.purpose_tree.forEach(walk);
+      const kept = drafts.filter((e) => !held.has(e.id));
+      if (kept.length === drafts.length) return;
+      drafts = kept;
+      notify();
+    },
     /** Replaces all drafts with the server's echo; seeding never duplicates. */
     replace(entries: NewEntry[]) {
       drafts = [...entries];

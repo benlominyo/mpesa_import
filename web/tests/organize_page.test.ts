@@ -29,6 +29,23 @@ const pageOf = (items: Group[]): Page => ({
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
+/** A fake server whose taxonomy holds whatever the last apply wrote. */
+function appliedWorld() {
+  let applied: { id: string; display_name: string }[] = [];
+  const ledgerChanges = vi.fn(async (body: { mode: string; new_entries: { id: string; display_name: string }[] }) => {
+    if (body.mode === "apply") applied = body.new_entries;
+    return {
+      applied: body.mode === "apply", can_apply: true, affected_transaction_count: 1, new_entry_count: 1, issues: [],
+      cache_status: body.mode === "apply" ? "current" : "not_applicable",
+    };
+  });
+  const taxonomyNow = vi.fn(async () => ({
+    ...taxonomy,
+    purpose_tree: [...taxonomy.purpose_tree, ...applied.map((e) => ({ label_id: e.id, display_name: e.display_name, parent_id: null, active: true, children: [] }))],
+  }));
+  return { ledgerChanges, taxonomy: taxonomyNow };
+}
+
 async function mount(items: Group[], extra: Partial<Record<keyof ApiClient, unknown>> = {}) {
   const client = {
     taxonomy: vi.fn(async () => taxonomy),
@@ -78,15 +95,12 @@ describe("organize page", () => {
 
   test("a failed reload after Apply keeps the new entries", async () => {
     let reloads = 0;
-    const ledgerChanges = vi.fn(async (body: { mode: string }) => ({
-      applied: body.mode === "apply", can_apply: true, affected_transaction_count: 1, new_entry_count: 1, issues: [],
-      cache_status: body.mode === "apply" ? "current" : "not_applicable",
-    }));
+    const world = appliedWorld();
     const labelGroups = vi.fn(async () => {
       if (reloads++ > 0) throw new TypeError("offline");
       return pageOf([group("a", ["t1"])]);
     });
-    const { root, box, button, choosePurpose } = await mount([], { labelGroups, ledgerChanges });
+    const { root, box, button, choosePurpose } = await mount([], { labelGroups, ...world });
     choosePurpose("Snacks");
     box("a").click();
     button("Check").click();
@@ -100,11 +114,8 @@ describe("organize page", () => {
   });
 
   test("a successful reload after Apply clears the new entries", async () => {
-    const ledgerChanges = vi.fn(async (body: { mode: string }) => ({
-      applied: body.mode === "apply", can_apply: true, affected_transaction_count: 1, new_entry_count: 1, issues: [],
-      cache_status: body.mode === "apply" ? "current" : "not_applicable",
-    }));
-    const { root, box, button, choosePurpose } = await mount([group("a", ["t1"])], { ledgerChanges });
+    const world = appliedWorld();
+    const { root, box, button, choosePurpose } = await mount([group("a", ["t1"])], world);
     choosePurpose("Snacks");
     box("a").click();
     button("Check").click();
@@ -148,15 +159,12 @@ describe("organize page", () => {
 
   test("after a failed post-apply reload, the next successful reload clears the drafts", async () => {
     let calls = 0;
-    const ledgerChanges = vi.fn(async (body: { mode: string }) => ({
-      applied: body.mode === "apply", can_apply: true, affected_transaction_count: 1, new_entry_count: 1, issues: [],
-      cache_status: body.mode === "apply" ? "current" : "not_applicable",
-    }));
+    const world = appliedWorld();
     const labelGroups = vi.fn(async () => {
       if (++calls === 2) throw new TypeError("offline");
       return pageOf([group("a", ["t1"])]);
     });
-    const { root, box, button, choosePurpose } = await mount([], { labelGroups, ledgerChanges });
+    const { root, box, button, choosePurpose } = await mount([], { labelGroups, ...world });
     choosePurpose("Snacks");
     box("a").click();
     button("Check").click();
@@ -170,5 +178,32 @@ describe("organize page", () => {
     await flush();
     expect((root.querySelector(".draft-list") as HTMLElement).hidden).toBe(true);
     expect(root.querySelector(".draft-list")!.textContent).toContain("New entries (0)");
+  });
+
+  test("a draft added after a failed reload survives the next successful reload", async () => {
+    let calls = 0;
+    const world = appliedWorld();
+    const labelGroups = vi.fn(async () => {
+      if (++calls === 2) throw new TypeError("offline");
+      return pageOf([group("a", ["t1"])]);
+    });
+    const { root, box, button, choosePurpose } = await mount([], { labelGroups, ...world });
+    choosePurpose("Snacks");
+    box("a").click();
+    button("Check").click();
+    await flush();
+    button("Apply").click();
+    await flush();
+    await flush();
+    choosePurpose("Extra");
+    const list = () => root.querySelector(".draft-list")!.textContent!;
+    expect(list()).toContain("Snacks");
+    expect(list()).toContain("Extra");
+    button("Reload groups").click();
+    await flush();
+    await flush();
+    expect(list()).not.toContain("Snacks");
+    expect(list()).toContain("Extra");
+    expect(list()).toContain("New entries (1)");
   });
 });

@@ -81,7 +81,7 @@ export function bindOrganizeActions(ctx: OrganizeActionContext): void {
       ctx.setState(clearSelection(ctx.getState() ?? start));
       ctx.clearCheckResult();
       const index = result.cache_status === "rebuild_required" ? " Refresh from the workbook to update the index." : "";
-      // The page clears the drafts once a reload succeeds (now, or after a failed reload, the next one).
+      // Once a reload succeeds (now, or after a failed reload, the next one) the page drops the drafts the workbook now holds.
       await ctx.load(`Labelled ${plural(result.affected_transaction_count, "row", "rows")}.${index}`);
       client.status().then((status) => appStore.set({ status, statusError: null }), () => undefined);
       window.dispatchEvent(new CustomEvent("finance:refreshed"));

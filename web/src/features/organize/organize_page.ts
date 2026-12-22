@@ -270,10 +270,11 @@ export function createOrganizePage(client: ApiClient = apiClient) {
       else if (result.total === 0) {
         say(query ? "No groups match this search." : filter === "needs_review" ? "Every group is labelled." : "No ledger rows can be labelled yet.", "muted");
       } else say(`Showing ${result.items.length} of ${result.total} groups.`, "ok");
-      // After an apply the new entries exist in the reloaded taxonomy, so clearing the drafts keeps them in the form.
+      // After an apply, drop only the drafts the reloaded taxonomy now holds; the form keeps them as real entries.
+      // Drafts added since (for example after a failed reload) stay.
       if (done || clearDraftsOnReload) {
         clearDraftsOnReload = false;
-        drafts.clear();
+        drafts.dropHeld(tax);
       }
       return true;
     } catch (error) {
