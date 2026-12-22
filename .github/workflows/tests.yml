@@ -61,6 +61,8 @@ jobs:
         run: pytest -q --ignore=tests/test_finance_mcp.py
 
       - name: Run R tests
+        env:
+          RETICULATE_PYTHON: ${{ runner.os == 'Windows' && format('{0}\python.exe', env.pythonLocation) || format('{0}/bin/python', env.pythonLocation) }}
         run: Rscript -e 'testthat::test_dir("R/tests/testthat")'
 
   # OpenClaw MCP tests in an isolated Pydantic 2 environment. FINANCE_REQUIRE_MCP=1
