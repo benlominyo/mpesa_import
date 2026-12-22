@@ -17,7 +17,11 @@ export function createLedgerPage(client: ApiClient = apiClient) {
 
   const note = document.createElement("p");
   note.className = "page-note";
-  note.append("This view is read-only. To edit a row, use the ");
+  note.append("This view is read-only. To set Purpose, Flow, Merchant or Tags, use ");
+  const organize = document.createElement("a");
+  organize.href = "#organize";
+  organize.textContent = "Organize";
+  note.append(organize, ". To edit dates, descriptions or amounts, use the ");
   const link = document.createElement("a");
   link.href = R_DASHBOARD_URL;
   link.textContent = "R dashboard";

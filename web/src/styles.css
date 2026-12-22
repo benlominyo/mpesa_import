@@ -192,3 +192,6 @@ h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
 .chip { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.1rem 0.25rem 0.1rem 0.5rem; border: 1px solid var(--rule); border-radius: 999px; }
 .chip button { border: 0; background: none; color: var(--muted); cursor: pointer; }
 .chip button:focus-visible { outline: 2px solid var(--focus); }
+
+.organize-controls { border: 0; margin: 0; padding: 0; min-width: 0; }
+.check-summary { font-weight: 600; }

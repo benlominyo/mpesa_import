@@ -10,7 +10,8 @@ function cells(row: Row): string[] {
   return [
     row.date_iso,
     row.description,
-    row.purpose_path ?? "—",
+    // The API joins with " > "; the forms show paths with " › ".
+    row.purpose_path?.replaceAll(" > ", " › ") ?? "—",
     row.flow ?? "—",
     row.merchant ?? "—",
     row.tag_names.length ? row.tag_names.join(", ") : "—",

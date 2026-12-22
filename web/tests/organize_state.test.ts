@@ -1,0 +1,92 @@
+import { describe, expect, test } from "vitest";
+import type { components } from "../src/api/types";
+import {
+  buildLedgerChange, canApply, choiceFor, createOrganizeState, isReady, markChecked, needsReplaceNote, selectGroup,
+  selectionSummary, setValues, withPage,
+} from "../src/features/organize/organize_state";
+
+type Group = components["schemas"]["LabelGroupOut"];
+type Page = components["schemas"]["LabelGroupPage"];
+
+function group(key: string, ids: string[], status: Group["status"] = "unlabeled"): Group {
+  return {
+    group_key: key, sample_description: `Synthetic ${key}`, transaction_ids: ids, count: ids.length,
+    income_minor: 0, expense_minor: 100, first_date_iso: "2026-01-01", last_date_iso: "2026-01-02",
+    status, purpose_leaf_id: null, flow_id: null, merchant_id: null, tag_ids: [], mixed: false,
+    suggestion: null, abstention_reason: null,
+  };
+}
+
+function page(items: Group[], fingerprints = { source: "src-1", taxonomy: "tax-1" }): Page {
+  return {
+    items, page: 1, page_size: 25, total: items.length, unidentified_count: 0,
+    source_fingerprint: fingerprints.source, taxonomy_fingerprint: fingerprints.taxonomy,
+  };
+}
+
+const values = { purposeLeafId: "leaf", flowId: "flow-x", tagIds: ["tag-a"], merchantId: null, duplicate: null };
+const draft = { id: "purpose-0123456789abcdef0123456789abcdef", dimension: "purpose" as const, display_name: "Snacks", parent_id: null };
+const drafts = (entries = [draft]) => ({ entries: () => entries });
+const clean = { applied: false, can_apply: true, affected_transaction_count: 3, new_entry_count: 1, issues: [], cache_status: "not_applicable" as const };
+
+function readyState() {
+  let s = createOrganizeState(page([group("g1", ["t1", "t2"]), group("g2", ["t3"]), group("g3", ["t4"])]));
+  s = selectGroup(s, s.page.items[0]!, true);
+  s = selectGroup(s, s.page.items[1]!, true);
+  return setValues(s, values);
+}
+
+describe("organize state", () => {
+  test("expands each selected group into one change per transaction", () => {
+    const body = buildLedgerChange(readyState(), drafts(), "check");
+    expect(body.mode).toBe("check");
+    expect(body.label_changes.map((c) => c.transaction_id)).toEqual(["t1", "t2", "t3"]);
+    for (const change of body.label_changes) {
+      expect(change).toEqual({ transaction_id: change.transaction_id, purpose_leaf_id: "leaf", flow_id: "flow-x", tag_ids: ["tag-a"], merchant_id: null });
+    }
+    expect(body.new_entries).toEqual([draft]);
+    expect(selectionSummary(readyState())).toEqual({ groups: 2, rows: 3 });
+  });
+
+  test("the request carries the page's fingerprints", () => {
+    const s = withPage(readyState(), page([group("g1", ["t1", "t2"])], { source: "src-2", taxonomy: "tax-2" }));
+    const body = buildLedgerChange(s, drafts(), "apply");
+    expect(body).toMatchObject({ mode: "apply", source_fingerprint: "src-2", taxonomy_fingerprint: "tax-2" });
+  });
+
+  test("isReady needs a selected group and a Purpose", () => {
+    expect(isReady(readyState())).toBe(true);
+    expect(isReady(setValues(readyState(), { ...values, purposeLeafId: null }))).toBe(false);
+    const none = createOrganizeState(page([group("g1", ["t1"])]));
+    expect(isReady(setValues(none, values))).toBe(false);
+    expect(() => buildLedgerChange(setValues(readyState(), { ...values, purposeLeafId: null }), drafts(), "check")).toThrow();
+  });
+
+  test("a clean check allows apply only for the exact selection, values and drafts", () => {
+    const checked = markChecked(readyState(), drafts(), clean);
+    expect(canApply(checked, drafts())).toBe(true);
+    expect(canApply(markChecked(readyState(), drafts(), { ...clean, can_apply: false }), drafts())).toBe(false);
+    // Selection change.
+    expect(canApply(selectGroup(checked, checked.page.items[2]!, true), drafts())).toBe(false);
+    expect(selectGroup(checked, checked.page.items[0]!, false).checkedSignature).toBeNull();
+    // Values change, even back to the same values.
+    expect(canApply(setValues(checked, { ...values, flowId: null }), drafts())).toBe(false);
+    expect(setValues(checked, values).checkedSignature).toBeNull();
+    // Drafts change.
+    expect(canApply(checked, drafts([]))).toBe(false);
+    // New fingerprints from a reload.
+    expect(canApply(withPage(checked, page(checked.page.items, { source: "src-9", taxonomy: "tax-1" })), drafts())).toBe(false);
+  });
+
+  test("selection survives page changes by group key and follows reloaded IDs", () => {
+    const s = readyState();
+    const other = withPage(s, { ...page([group("g9", ["t9"])]), page: 2 });
+    expect(selectionSummary(other)).toEqual({ groups: 2, rows: 3 });
+    expect(choiceFor(other, "g1")).toEqual({ values, selected: true });
+    expect(choiceFor(other, "g9").selected).toBe(false);
+    const reloaded = withPage(other, page([group("g1", ["t1", "t2", "t5"], "partial")]));
+    expect(buildLedgerChange(reloaded, drafts(), "check").label_changes.map((c) => c.transaction_id)).toEqual(["t1", "t2", "t5", "t3"]);
+    expect(needsReplaceNote(s)).toBe(false);
+    expect(needsReplaceNote(reloaded)).toBe(true);
+  });
+});

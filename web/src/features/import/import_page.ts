@@ -21,7 +21,7 @@ const FILTERS: [RowFilter, string][] = [
 ];
 
 // Built on each call so labels include drafts made after the preview loaded.
-function labelsFor(taxonomy: () => Taxonomy): Labels {
+export function labelsFor(taxonomy: () => Taxonomy): Labels {
   const name = (pick: (t: Taxonomy) => { id: string; display_name: string }[], id: string) =>
     pick(taxonomy()).find((c) => c.id === id)?.display_name ?? id;
   return {
@@ -33,7 +33,7 @@ function labelsFor(taxonomy: () => Taxonomy): Labels {
 }
 
 /** "Flow: Gift" or "Purpose: Household › Food", walking draft parents up through the tree. */
-function describeEntry(tax: Taxonomy, entries: { id: string; dimension: string; display_name: string; parent_id: string | null }[]) {
+export function describeEntry(tax: Taxonomy, entries: { id: string; dimension: string; display_name: string; parent_id: string | null }[]) {
   const names = new Map<string, { name: string; parent: string | null }>();
   const walk = (nodes: Taxonomy["purpose_tree"]) => nodes.forEach((n) => {
     names.set(n.label_id, { name: n.display_name, parent: n.parent_id });
