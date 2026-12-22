@@ -12,6 +12,9 @@ from pathlib import Path
 from typing import BinaryIO, Iterable, Mapping
 
 from ..analytics import _suppressed_food_report, active_purpose_leaves_under, build_food_share, discover_clusters
+from ..guarded_write import WORKBOOK_LOCKED_MESSAGE
+from ..label_changes import LabelChange, LabelChangeSet, apply_label_changes, check_label_changes
+from ..label_groups import build_label_groups
 from ..labels import validate_import_assignment
 from ..models import ChangePreview, ClassificationSuggestion, ImportDecision
 from ..operations import apply_preview, preview_import, resolve_import_decisions
@@ -24,7 +27,8 @@ from ..sqlite_store import (
     refresh_from_snapshot,
     to_minor_units,
 )
-from ..taxonomy import ClassificationAssignment, taxonomy_fingerprint
+from ..taxonomy import ClassificationAssignment, Merchant, TaxonomyNode, taxonomy_fingerprint
+from ..taxonomy_additions import TaxonomyAdditions, merged_registries, validate_additions
 from ..workbook import read_snapshot
 from .previews import PreviewBusy, PreviewExpired, PreviewRegistry, PreviewRejected, PreviewSession, PreviewUnavailable
 from .schemas import (
@@ -35,7 +39,13 @@ from .schemas import (
     FoodShareResponse,
     ImportPreview,
     ImportRow,
+    LabelGroupOut,
+    LabelGroupPage,
+    LedgerChangeRequest,
+    LedgerChangeResponse,
+    LedgerIssue,
     MonthlyAnalytics,
+    NewEntry,
     PreviewIssue,
     Suggestion,
     TaxonomyNodeResponse,
@@ -47,6 +57,43 @@ from .schemas import (
 MAX_PDF_BYTES = 25 * 1024 * 1024
 logger = logging.getLogger(__name__)
 UPLOAD_CHUNK_BYTES = 64 * 1024
+
+
+def additions_from_entries(entries: list[NewEntry]) -> TaxonomyAdditions:
+    # A parented merchant is mapped as a node so validate_additions rejects it (hierarchy_not_allowed).
+    nodes = tuple(
+        TaxonomyNode(e.id, e.dimension, e.display_name, e.parent_id, True)
+        for e in entries if e.dimension != "merchant" or e.parent_id is not None
+    )
+    merchants = tuple(
+        Merchant(e.id, e.display_name, True)
+        for e in entries if e.dimension == "merchant" and e.parent_id is None
+    )
+    return TaxonomyAdditions(nodes, merchants)
+
+
+def _entries_from_additions(additions: TaxonomyAdditions | None) -> list[NewEntry]:
+    additions = additions or TaxonomyAdditions()
+    return [NewEntry(id=n.label_id, dimension=n.dimension, display_name=n.display_name, parent_id=n.parent_id) for n in additions.nodes] + [
+        NewEntry(id=m.merchant_id, dimension="merchant", display_name=m.display_name, parent_id=None) for m in additions.merchants
+    ]
+
+
+_LEDGER_MESSAGES = {
+    "stale_change": "The workbook changed after these choices were loaded. Reload and try again.",
+    "unknown_transaction": "A change refers to a transaction that is not in the workbook.",
+    "duplicate_change": "A transaction appears more than once in the change set.",
+    "too_many_changes": "Too many label changes in one request.",
+    "no_changes": "There are no changes to apply.",
+    "merchant_alias_conflict": "The chosen Merchant conflicts with an existing description match.",
+    "invalid_merchant_alias": "The transaction has no usable description for a Merchant.",
+    "workbook_locked": WORKBOOK_LOCKED_MESSAGE,
+    "unsupported_feature": "Macro-enabled workbooks (.xlsm) are not supported.",
+    "invalid_name": "A new entry has a name that is not allowed.",
+    "duplicate_name": "A new entry has the same name as an existing one.",
+    "parent_has_labels": "A new Purpose cannot be placed under a Purpose that already has transactions.",
+}
+_LEDGER_FALLBACK = "This change needs correction before apply."
 
 
 class ApiServiceError(Exception):
@@ -296,6 +343,10 @@ class FinanceApiService:
         )
         if session.consumed:
             raise ApiServiceError(409, "preview_consumed", "This preview can no longer be changed.")
+        additions = additions_from_entries(request.new_entries)
+        if validate_additions(additions, snapshot):
+            raise ApiServiceError(422, "invalid_new_entry", "A new Purpose, Flow, Tag or Merchant is invalid or duplicates an existing one.")
+        registry_nodes, registry_merchants = merged_registries(snapshot, additions)
         tx_to_index = _row_decision_index(session.preview)
         duplicate_indexes = {item.proposal_index for item in session.preview.duplicate_candidates}
         seen: set[str] = set()
@@ -321,7 +372,7 @@ class FinanceApiService:
                     rationale="Explicit owner decision",
                     review_status="owner-approved",
                 )
-                if validate_import_assignment(assignment, snapshot.taxonomy_nodes, snapshot.merchants):
+                if validate_import_assignment(assignment, registry_nodes, registry_merchants):
                     raise ApiServiceError(422, "invalid_decision", "The selected Purpose, Flow, Tag, or Merchant is not active and valid.")
             domain_decisions.append(ImportDecision(
                 transaction_id=decision.transaction_id,
@@ -333,7 +384,7 @@ class FinanceApiService:
                 owner_approved=decision.owner_approved,
                 duplicate_decision=decision.duplicate_decision,
             ))
-        updated = resolve_import_decisions(session.preview, domain_decisions)
+        updated = resolve_import_decisions(session.preview, domain_decisions, additions)
         try:
             session = self.previews.resolve(preview_id, updated)
         except PreviewUnavailable as exc:
@@ -404,6 +455,92 @@ class FinanceApiService:
             source_fingerprint=preview.source_fingerprint,
             taxonomy_fingerprint=preview.taxonomy_fingerprint,
             can_apply=self._is_can_apply(preview),
+            new_entries=_entries_from_additions(preview.taxonomy_additions),
+        )
+
+    def _refresh_after_write(self) -> tuple[str, bool]:
+        try:
+            updated_snapshot = self.snapshot()
+            refresh_from_snapshot(
+                self.sqlite_path, updated_snapshot, self._snapshot_taxonomy_fingerprint(updated_snapshot),
+            )
+            self._rebuild_required = False
+            return "current", False
+        except Exception:
+            self._rebuild_required = True
+            return "rebuild_required", True
+
+    def label_groups(self, *, status: str, q: str | None, page: int, page_size: int) -> LabelGroupPage:
+        snapshot = self.snapshot()
+        groups, unidentified = build_label_groups(snapshot)
+        if status == "needs_review":
+            groups = tuple(g for g in groups if g.status != "labeled")
+        if q:
+            needle = q.casefold()
+            groups = tuple(g for g in groups if needle in g.sample_description.casefold())
+        items = []
+        for g in groups[(page - 1) * page_size: page * page_size]:
+            hint, suggestion = g.suggestion, None
+            if hint is not None:
+                suggestion = Suggestion(
+                    purpose_leaf_id=hint.purpose_leaf_id, flow_id=hint.flow_id, tag_ids=list(hint.tag_ids),
+                    merchant_id=hint.merchant_id, assignment_method=hint.assignment_method,
+                    confidence=hint.confidence, rationale=hint.rationale[:300],
+                    support_by_facet=dict(hint.support_by_facet),
+                    evaluation_by_facet=dict(hint.evaluation_by_facet), pending=True,
+                )
+            items.append(LabelGroupOut(
+                group_key=g.group_key, sample_description=g.sample_description[:1000],
+                transaction_ids=list(g.transaction_ids), count=g.count,
+                income_minor=g.income_minor, expense_minor=g.expense_minor,
+                first_date_iso=g.first_date_iso, last_date_iso=g.last_date_iso, status=g.status,
+                purpose_leaf_id=g.purpose_leaf_id, flow_id=g.flow_id, merchant_id=g.merchant_id,
+                tag_ids=list(g.tag_ids), mixed=g.mixed, suggestion=suggestion,
+                abstention_reason=(g.abstention_reason or "")[:300] or None,
+                bulk_labelable=g.bulk_labelable,
+            ))
+        return LabelGroupPage(
+            items=items, page=page, page_size=page_size, total=len(groups),
+            unidentified_count=unidentified, source_fingerprint=snapshot.fingerprint_sha256,
+            taxonomy_fingerprint=self._snapshot_taxonomy_fingerprint(snapshot),
+        )
+
+    def submit_ledger_changes(self, request: LedgerChangeRequest) -> LedgerChangeResponse:
+        change_set = LabelChangeSet(
+            request.source_fingerprint, request.taxonomy_fingerprint,
+            additions_from_entries(request.new_entries),
+            tuple(LabelChange(c.transaction_id, c.purpose_leaf_id, c.flow_id, tuple(c.tag_ids), c.merchant_id)
+                  for c in request.label_changes),
+        )
+        draft_ids = {e.id for e in request.new_entries}
+        affected = len({c.transaction_id for c in request.label_changes})
+        applying = request.mode == "apply"
+        if applying:
+            # No _rebuild_required gate (unlike import apply): the full refresh after the write repairs the index.
+            result = apply_label_changes(self.workbook_path, change_set, confirmed=True)
+            issues, cache, applied = result.issues, "not_applicable", result.success
+            if applied:
+                cache, _ = self._refresh_after_write()
+        else:
+            issues, cache, applied = check_label_changes(self.workbook_path, change_set), "not_applicable", False
+        out = [
+            LedgerIssue(
+                code=str(i.code)[:80],
+                severity=i.severity if i.severity in {"info", "warning", "error"} else "error",
+                message=_LEDGER_MESSAGES.get(i.code, _LEDGER_FALLBACK),
+                entry_id=i.label_id if i.label_id in draft_ids else None,
+            ) for i in issues
+        ]
+        blocking = [i for i in out if i.severity == "error"]
+        if applying and not applied:
+            codes = {i.code for i in out}
+            code = next((c for c in ("stale_change", "workbook_locked", "unsupported_feature") if c in codes), None)
+            if code is not None:
+                raise ApiServiceError(409, code, _LEDGER_MESSAGES[code])
+            raise ApiServiceError(409, "change_rejected", "These changes were not applied. Check them and try again.")
+        return LedgerChangeResponse(
+            applied=applied, can_apply=not blocking, affected_transaction_count=affected,
+            new_entry_count=len(request.new_entries), issues=out, cache_status=cache,
         )
 
     def apply(self, preview_id, request) -> ApplyResponse:
@@ -419,30 +556,19 @@ class FinanceApiService:
             result = apply_preview(self.workbook_path, current.preview, confirmed=True)
             if not result.success:
                 codes = {issue.code for issue in result.issues}
+                if "workbook_locked" in codes:
+                    raise PreviewRejected("workbook_locked", WORKBOOK_LOCKED_MESSAGE)
                 code = "stale_preview" if "stale_fingerprint" in codes or "stale_taxonomy_fingerprint" in codes else "apply_rejected"
                 message = "The workbook or taxonomy changed; create a new preview." if code == "stale_preview" else "The preview failed final validation and was not applied."
                 raise PreviewRejected(code, message)
             duplicate_decisions = {item.proposal_index: item.decision for item in current.preview.duplicate_candidates}
             skipped_count = sum(value == "skip" for value in duplicate_decisions.values())
             included_count = len(current.preview.row_proposals) - skipped_count
-            try:
-                updated_snapshot = self.snapshot()
-                refresh_from_snapshot(
-                    self.sqlite_path,
-                    updated_snapshot,
-                    self._snapshot_taxonomy_fingerprint(updated_snapshot),
-                )
-                self._rebuild_required = False
-                return ApplyResponse(
-                    workbook_applied=True, cache_status="current", included_count=included_count,
-                    skipped_count=skipped_count, refresh_required=False,
-                )
-            except Exception:
-                self._rebuild_required = True
-                return ApplyResponse(
-                    workbook_applied=True, cache_status="rebuild_required", included_count=included_count,
-                    skipped_count=skipped_count, refresh_required=True,
-                )
+            cache, refresh_required = self._refresh_after_write()
+            return ApplyResponse(
+                workbook_applied=True, cache_status=cache, included_count=included_count,
+                skipped_count=skipped_count, refresh_required=refresh_required,
+            )
 
         try:
             return self.previews.apply(preview_id, apply_once)

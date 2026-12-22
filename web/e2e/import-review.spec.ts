@@ -33,7 +33,9 @@ async function reviewAll(page: Page) {
   await row(page, "Synthetic bus fare").getByRole("checkbox", { name: /^Select/ }).check();
   const batch = page.locator(".batch");
   await expect(batch.getByText("2 selected")).toBeVisible();
-  await batch.getByLabel("Purpose (required)").selectOption({ label: "Household › Transport" });
+  const batchPurpose = batch.getByRole("combobox", { name: "Purpose (required)" });
+  await batchPurpose.fill("Household › Transport");
+  await page.getByRole("option", { name: "Household › Transport" }).click();
   await batch.getByRole("button", { name: "Set these values on selected rows" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("on 2 rows");
@@ -81,7 +83,23 @@ test("stale workbook blocks apply and keeps choices", async ({ page }) => {
   expect(await sha256(WORKBOOK)).toBe(edited);
   // Choices stay on screen.
   await expect(row(page, "Synthetic groceries").getByLabel("Skip")).toBeChecked();
-  await expect(row(page, "Synthetic bus fare").getByLabel("Purpose (required)")).toHaveValue("purpose_transport");
+  await expect(row(page, "Synthetic bus fare").getByRole("combobox", { name: "Purpose (required)" })).toHaveValue("Household › Transport");
   await expect(row(page, "Synthetic bus fare").getByText("Approved.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Apply/ })).toBeDisabled();
+});
+
+test("a new Purpose created during review stages and is apply-ready", async ({ page }) => {
+  await openPreview(page);
+  await row(page, "Synthetic groceries").getByLabel("Skip").check();
+  await row(page, "Synthetic market stall").getByRole("checkbox", { name: /^Select/ }).check();
+  await row(page, "Synthetic bus fare").getByRole("checkbox", { name: /^Select/ }).check();
+  const batch = page.locator(".batch");
+  await batch.getByRole("combobox", { name: "Purpose (required)" }).fill("Transport > Matatu");
+  await page.getByRole("option", { name: /^Create/ }).click();
+  await expect(batch.getByRole("combobox", { name: "Purpose (required)" })).toHaveValue("Transport › Matatu");
+  await batch.getByRole("button", { name: "Set these values on selected rows" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Set on 2 rows" }).click();
+  await page.getByRole("button", { name: "Save decisions" }).click();
+  await expect(page.locator(".load-state")).toHaveText("Decisions staged. Review the summary, then apply.");
+  await expect(page.getByRole("button", { name: "Apply 2 reviewed rows" })).toBeEnabled();
 });

@@ -2,6 +2,7 @@ import type { components, operations } from "./types";
 
 type Schemas = components["schemas"];
 export type TransactionQuery = NonNullable<operations["listTransactions"]["parameters"]["query"]>;
+export type LabelGroupQuery = NonNullable<operations["listLabelGroups"]["parameters"]["query"]>;
 export type AnalyticsQuery = operations["getMonthlyAnalytics"]["parameters"]["query"];
 
 /** A non-2xx API response. Carries only the server's safe code and message. */
@@ -66,6 +67,10 @@ export const apiClient = {
     sendJson<Schemas["ImportPreview"]>("PUT", `${imports(id)}/decisions`, body),
   apply: (id: string, body: Schemas["ApplyRequest"]) =>
     sendJson<Schemas["ApplyResponse"]>("POST", `${imports(id)}/apply`, body),
+  labelGroups: (query: LabelGroupQuery) =>
+    request<Schemas["LabelGroupPage"]>(withQuery("/api/v1/ledger/groups", query)),
+  ledgerChanges: (body: Schemas["LedgerChangeRequest"]) =>
+    sendJson<Schemas["LedgerChangeResponse"]>("POST", "/api/v1/ledger/changes", body),
   monthlyAnalytics: (query: AnalyticsQuery) =>
     request<Schemas["MonthlyAnalytics"]>(withQuery("/api/v1/analytics/monthly", query)),
 };

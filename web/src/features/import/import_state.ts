@@ -1,6 +1,7 @@
 import { ApiProblem, type ApiClient } from "../../api/client";
 import type { components } from "../../api/types";
 import type { ClassificationValues, DuplicateChoice } from "../review/review_state";
+import { createDraftStore, purposesHeldByOthers, type DraftStore } from "../../state/taxonomy_drafts";
 import { decisionsFor } from "./bulk_review";
 
 type Preview = components["schemas"]["ImportPreview"];
@@ -20,6 +21,8 @@ export interface ImportReviewState {
   taxonomyFingerprint: string;
   preview: Preview;
   rows: Map<string, RowChoice>;
+  /** Entries the owner invented this session; sent with every save. */
+  drafts: DraftStore;
   selected: Set<string>;
   phase: Phase;
   canApply: boolean;
@@ -29,7 +32,8 @@ export interface ImportReviewState {
 const EMPTY: ClassificationValues = { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null };
 
 /** Rows start from the owner's staged decision only. A suggestion never pre-fills a choice. */
-export function createImportState(preview: Preview): ImportReviewState {
+export function createImportState(preview: Preview, drafts: DraftStore = createDraftStore()): ImportReviewState {
+  drafts.replace(preview.new_entries);
   const rows = new Map<string, RowChoice>();
   for (const row of preview.rows) {
     const d = row.decision;
@@ -46,6 +50,7 @@ export function createImportState(preview: Preview): ImportReviewState {
     taxonomyFingerprint: preview.taxonomy_fingerprint,
     preview,
     rows,
+    drafts,
     selected: new Set(),
     phase: "editing",
     canApply: preview.can_apply,
@@ -67,6 +72,42 @@ function edited(state: ImportReviewState, rows: Map<string, RowChoice>): ImportR
 function choice(values: ClassificationValues, approved: boolean): RowChoice {
   // Approval needs a Purpose, and a skipped duplicate is never approved.
   return { values, approved: approved && values.purposeLeafId !== null && values.duplicate !== "skip" };
+}
+
+const DRAFT_ID = /^(purpose|flow|tag|merchant)-[0-9a-f]{32}$/;
+
+/** Clears any chosen draft the owner has since removed, so its ID is never sent. */
+export function pruneDrafts(state: ImportReviewState): ImportReviewState {
+  const live = new Set(state.drafts.entries().map((e) => e.id));
+  const gone = (id: string | null) => id !== null && DRAFT_ID.test(id) && !live.has(id);
+  let changed = false;
+  const rows = new Map(state.rows);
+  for (const [id, row] of state.rows) {
+    const v = row.values;
+    if (!gone(v.purposeLeafId) && !gone(v.flowId) && !gone(v.merchantId) && !v.tagIds.some(gone)) continue;
+    changed = true;
+    rows.set(id, choice({
+      ...v,
+      purposeLeafId: gone(v.purposeLeafId) ? null : v.purposeLeafId,
+      flowId: gone(v.flowId) ? null : v.flowId,
+      merchantId: gone(v.merchantId) ? null : v.merchantId,
+      tagIds: v.tagIds.filter((t) => !gone(t)),
+    }, row.approved));
+  }
+  return changed ? edited(state, rows) : state;
+}
+
+/** Any draft added or removed after a save makes the server's staged entries out of date. */
+export function draftsChanged(state: ImportReviewState): ImportReviewState {
+  return state.phase === "staged" ? { ...state, phase: "editing", canApply: false, message: null } : state;
+}
+
+/**
+ * Every Purpose chosen on the page (rows plus `extra`, the batch form), minus
+ * one copy of the asking form's `own`; a new level must not be added under one of them.
+ */
+export function purposesInUse(state: ImportReviewState, extra: (string | null)[] = [], own: string | null = null): Set<string> {
+  return purposesHeldByOthers([...[...state.rows.values()].map((r) => r.values.purposeLeafId), ...extra], own);
 }
 
 export function selectRows(state: ImportReviewState, ids: Iterable<string>, selected: boolean): ImportReviewState {
@@ -172,6 +213,7 @@ export async function stageDecisions(state: ImportReviewState, client: StageClie
       source_fingerprint: state.sourceFingerprint,
       taxonomy_fingerprint: state.taxonomyFingerprint,
       decisions: decisionsFor(state),
+      new_entries: state.drafts.entries(),
     });
     return {
       ...state, preview: updated, phase: "staged", canApply: updated.can_apply,

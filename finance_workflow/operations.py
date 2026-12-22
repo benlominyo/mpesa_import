@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import re
-import shutil
-import tempfile
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -14,7 +11,6 @@ from typing import Callable, Iterable, Mapping, Sequence
 
 from openpyxl import load_workbook
 from openpyxl.cell import MergedCell
-from openpyxl.utils.cell import get_column_letter, range_boundaries
 
 from .categories import CategoryRule, suggest_category
 from .models import (
@@ -38,9 +34,17 @@ from .taxonomy import (
     TransactionLabel,
     taxonomy_fingerprint,
 )
+from .guarded_write import WORKBOOK_LOCKED_MESSAGE, append_table_rows, guarded_workbook_write
+from .taxonomy_additions import (
+    TaxonomyAdditions,
+    additions_round_trip_issues,
+    merged_registries,
+    validate_additions,
+    write_additions,
+)
 from .labels import approve_classification, validate_import_assignment
 from .schema import inspect_schema, parse_ledger_date
-from .workbook import is_workbook_locked, read_snapshot, workbook_fingerprint, writer_lock
+from .workbook import is_workbook_locked, read_snapshot, workbook_fingerprint
 
 
 def _issue(code: str, message: str, sheet: str | None = None, coordinate: str | None = None) -> ValidationIssue:
@@ -110,6 +114,15 @@ def _ledger_date_text(value: object) -> str:
     return parsed.isoformat() if parsed else ""
 
 
+ledger_date_text = _ledger_date_text
+
+
+def fit_review_model(snapshot: WorkbookSnapshot) -> ModelBundle | None:
+    """Refit the local model in memory from owner-approved labels; None if there are none."""
+    dataset = build_reviewed_dataset(snapshot)
+    return None if dataset.empty else fit_local_classifiers(dataset, random_state=42)
+
+
 def _row_suggestion(
     recommendation: ClassificationAssignment, model: ModelBundle | None,
 ) -> tuple[ClassificationSuggestion | None, str | None]:
@@ -129,6 +142,9 @@ def _row_suggestion(
         rationale=recommendation.rationale[:300],
         support_by_facet=support,
     ), None
+
+
+row_suggestion = _row_suggestion
 
 
 def preview_import(
@@ -164,9 +180,7 @@ def preview_import(
 
     model: ModelBundle | None = None
     if include_suggestions and parsed.accepted_transactions:
-        dataset = build_reviewed_dataset(snapshot)
-        if not dataset.empty:
-            model = fit_local_classifiers(dataset, random_state=42)
+        model = fit_review_model(snapshot)
 
     existing_by_date: dict[str, list[LedgerTransaction]] = {}
     for existing in snapshot.transactions:
@@ -275,7 +289,11 @@ def preview_import(
     )
 
 
-def resolve_import_decisions(preview: ChangePreview, decisions: Sequence[ImportDecision]) -> ChangePreview:
+def resolve_import_decisions(
+    preview: ChangePreview,
+    decisions: Sequence[ImportDecision],
+    additions: TaxonomyAdditions | None = None,
+) -> ChangePreview:
     """Stage explicit owner decisions into a new immutable preview."""
     if not preview.taxonomy_fingerprint:
         return preview
@@ -337,6 +355,7 @@ def resolve_import_decisions(preview: ChangePreview, decisions: Sequence[ImportD
         duplicate_candidates=tuple(duplicates),
         issues=preview.issues,
         taxonomy_fingerprint=preview.taxonomy_fingerprint,
+        taxonomy_additions=preview.taxonomy_additions if additions is None else additions,
     )
 
 
@@ -344,6 +363,9 @@ def _normalized_alias_pattern(description: object) -> str:
     if not isinstance(description, str):
         return ""
     return re.sub(r"[^a-z0-9]+", " ", description.casefold()).strip()
+
+
+normalized_alias_pattern = _normalized_alias_pattern
 
 
 def _alias_matches_description(alias: MerchantAlias, normalized_description: str) -> bool:
@@ -359,9 +381,13 @@ def _alias_matches_description(alias: MerchantAlias, normalized_description: str
     return False
 
 
+alias_matches_description = _alias_matches_description
+
+
 def _prepare_import_metadata(
     applicable_rows: Sequence[RowProposal],
     snapshot: WorkbookSnapshot,
+    additions: TaxonomyAdditions,
 ) -> tuple[
     tuple[ValidationIssue, ...],
     tuple[TransactionLabel, ...],
@@ -369,7 +395,10 @@ def _prepare_import_metadata(
     tuple[MerchantAlias, ...],
 ]:
     """Validate row assignments and prepare normalized label/alias records."""
+    from .label_changes import resolve_merchant_alias  # lazy: label_changes imports this module
+
     issues: list[ValidationIssue] = []
+    nodes, merchants = merged_registries(snapshot, additions)
     labels: list[TransactionLabel] = []
     aliases_to_write: list[MerchantAlias] = []
     expected_aliases: list[MerchantAlias] = []
@@ -410,8 +439,8 @@ def _prepare_import_metadata(
 
         assignment_issues = validate_import_assignment(
             assignment,
-            snapshot.taxonomy_nodes,
-            snapshot.merchants,
+            nodes,
+            merchants,
         )
         issues.extend(assignment_issues)
         if assignment_issues:
@@ -429,97 +458,22 @@ def _prepare_import_metadata(
             ))
             continue
 
-        matching_aliases = [
-            alias for alias in snapshot.merchant_aliases
-            if _alias_matches_description(alias, normalized_description)
-        ]
-        if matching_aliases:
-            reusable = [
-                alias for alias in matching_aliases
-                if alias.match_type == "exact"
-                and _normalized_alias_pattern(alias.normalized_pattern) == normalized_description
-                and alias.merchant_id == assignment.merchant_id
-            ]
-            if len(matching_aliases) == 1 and len(reusable) == 1:
-                expected_aliases.append(reusable[0])
-                continue
-            issues.append(_issue(
-                "merchant_alias_conflict",
-                "Approved merchant choice conflicts with an active alias",
-            ))
-            continue
-
-        proposed = proposed_aliases.get(normalized_description)
-        if proposed is not None:
-            if proposed.merchant_id != assignment.merchant_id:
-                issues.append(_issue(
-                    "merchant_alias_conflict",
-                    "Approved merchant choices conflict for the same normalized description",
-                ))
-                continue
-            expected_aliases.append(proposed)
-            continue
-
-        alias_uuid = uuid.uuid5(
-            uuid.NAMESPACE_URL,
-            f"{transaction_id}|{assignment.merchant_id}|{normalized_description}",
+        alias, write_alias, alias_issue = resolve_merchant_alias(
+            normalized_description,
+            assignment.merchant_id,
+            snapshot.merchant_aliases,
+            proposed_aliases,
+            transaction_id,
         )
-        alias_id = f"alias_{alias_uuid.hex}"
-        alias = MerchantAlias(
-            alias_id=alias_id,
-            merchant_id=assignment.merchant_id,
-            normalized_pattern=normalized_description,
-            match_type="exact",
-            active=True,
-        )
-        existing_by_id = {record.alias_id: record for record in snapshot.merchant_aliases}
-        existing_id_record = existing_by_id.get(alias_id)
-        if existing_id_record is not None and existing_id_record != alias:
-            issues.append(_issue("merchant_alias_conflict", "Generated merchant alias ID conflicts with an existing alias"))
+        if alias_issue is not None:
+            issues.append(alias_issue)
             continue
-        proposed_aliases[normalized_description] = alias
-        aliases_to_write.append(alias)
+        if write_alias:
+            proposed_aliases[normalized_description] = alias
+            aliases_to_write.append(alias)
         expected_aliases.append(alias)
 
     return tuple(issues), tuple(labels), tuple(aliases_to_write), tuple(expected_aliases)
-
-
-def _append_table_rows(
-    workbook,
-    sheet_name: str,
-    table_name: str,
-    headers: Sequence[str],
-    rows: Sequence[Mapping[str, object]],
-) -> None:
-    if not rows:
-        return
-    if sheet_name not in workbook.sheetnames or table_name not in workbook[sheet_name].tables:
-        raise ValueError("Required classification table is unavailable")
-    sheet = workbook[sheet_name]
-    table = sheet.tables[table_name]
-    min_col, header_row, max_col, table_end_row = range_boundaries(table.ref)
-    expected_headers = tuple(headers)
-    actual_headers = tuple(sheet.cell(header_row, column).value for column in range(min_col, max_col + 1))
-    if actual_headers != expected_headers or len(actual_headers) != len(expected_headers):
-        raise ValueError("Classification table headers do not match the supported schema")
-
-    first_row = table_end_row + 1
-    last_row = first_row + len(rows) - 1
-    used_columns = max(sheet.max_column, max_col)
-    if any(
-        sheet.cell(row_index, column).value is not None
-        for row_index in range(first_row, last_row + 1)
-        for column in range(1, used_columns + 1)
-    ):
-        raise ValueError("Classification table cannot be safely extended")
-
-    for row_index, record in enumerate(rows, start=first_row):
-        for column, header in enumerate(expected_headers, start=min_col):
-            sheet.cell(row_index, column).value = record[header]
-    table.ref = (
-        f"{get_column_letter(min_col)}{header_row}:"
-        f"{get_column_letter(max_col)}{last_row}"
-    )
 
 
 @dataclass(frozen=True)
@@ -625,6 +579,15 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
             issue = _issue("stale_taxonomy_fingerprint", "Taxonomy changed after preview")
             return (ApplyResult(False, "Stale taxonomy preview", (issue,)), None)
 
+    # Staged drafts are written whenever present, so validate them even without classification.
+    staged = preview.taxonomy_additions or TaxonomyAdditions()
+    if staged.nodes or staged.merchants:
+        if snapshot is None:
+            snapshot = read_snapshot(workbook_path)
+        addition_issues = validate_additions(staged, snapshot)
+        if addition_issues:
+            return (ApplyResult(False, "New entries are invalid", addition_issues), None)
+
     new_labels: tuple[TransactionLabel, ...] = ()
     aliases_to_write: tuple[MerchantAlias, ...] = ()
     expected_aliases: tuple[MerchantAlias, ...] = ()
@@ -635,9 +598,11 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
         registry_errors = [issue for issue in snapshot.issues if issue.severity == "error"]
         if registry_errors:
             return (ApplyResult(False, "Workbook classification registry is invalid", tuple(registry_errors)), None)
+        additions = staged
         classification_issues, new_labels, aliases_to_write, expected_aliases = _prepare_import_metadata(
             applicable_rows,
             snapshot,
+            additions,
         )
         if classification_issues:
             result_issues = list(classification_issues)
@@ -679,7 +644,7 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
         return (ApplyResult(False, "Stale workbook preview", (issue,)), None)
 
     if is_workbook_locked(workbook_path):
-        issue = _issue("workbook_locked", "Workbook is open or held by another writer")
+        issue = _issue("workbook_locked", WORKBOOK_LOCKED_MESSAGE)
         return (ApplyResult(False, "Workbook is locked", (issue,)), None)
 
     if workbook_path.suffix.lower() == ".xlsm":
@@ -704,6 +669,7 @@ def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan:
     header_rows = plan.header_rows
     workbook = load_workbook(workbook_path, data_only=False)
     try:
+        write_additions(workbook, preview.taxonomy_additions or TaxonomyAdditions())
         for proposal in applicable_rows:
             sheet = workbook[proposal.destination_sheet]
             if proposal.destination_row:
@@ -761,14 +727,14 @@ def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan:
             }
             for alias in aliases_to_write
         )
-        _append_table_rows(
+        append_table_rows(
             workbook,
             "Transaction Labels",
             "TransactionLabelsTable",
             ("Transaction ID", "Dimension", "Label ID", "Assignment Method", "Review Status"),
             label_rows,
         )
-        _append_table_rows(
+        append_table_rows(
             workbook,
             "Merchant Aliases",
             "MerchantAliasesTable",
@@ -780,62 +746,6 @@ def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan:
     finally:
         workbook.close()
 
-
-
-def _validate_swap_and_log(workbook_path: Path, preview: ChangePreview, temp_path: Path,
-                          plan: _ApplyPlan, backup_path: Path) -> ApplyResult:
-    """Validate the temporary workbook, swap it in, and append the audit record."""
-    applicable_rows = plan.applicable_rows
-    new_labels = plan.new_labels
-    expected_aliases = plan.expected_aliases
-    post_schema = read_snapshot(temp_path)
-    post_write_issues = list(post_schema.issues)
-    from .excel import validate_excel_classification
-    post_write_issues.extend(
-        issue for issue in validate_excel_classification(post_schema)
-        if issue.severity == "error"
-    )
-    written_label_set = set(post_schema.transaction_labels)
-    if any(label not in written_label_set for label in new_labels):
-        post_write_issues.append(_issue(
-            "label_round_trip_failed",
-            "Approved classification links did not survive temporary workbook validation",
-        ))
-    written_alias_set = set(post_schema.merchant_aliases)
-    if any(alias not in written_alias_set for alias in expected_aliases):
-        post_write_issues.append(_issue(
-            "alias_round_trip_failed",
-            "Approved merchant aliases did not survive temporary workbook validation",
-        ))
-    if post_write_issues:
-        temp_path.unlink(missing_ok=True)
-        return ApplyResult(False, "Temporary workbook failed validation", tuple(post_write_issues), str(backup_path))
-
-    os_replace = getattr(__import__("os"), "replace")
-    os_replace(temp_path, workbook_path)
-
-    log_issues: tuple[ValidationIssue, ...] = ()
-    try:
-        log_dir = workbook_path.parent.parent / "local-data"
-        log_dir.mkdir(parents=True, exist_ok=True)
-        log_path = log_dir / "import-log.jsonl"
-        record = {
-            "timestamp": datetime.now().isoformat(timespec="seconds"),
-            "source_basename": source_pdf_name(preview),
-            "row_count": len(applicable_rows),
-            "duplicate_count": len(preview.duplicate_candidates),
-            "result": "success",
-        }
-        with log_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record, sort_keys=True) + "\n")
-    except OSError:
-        log_issues = (ValidationIssue(
-            code="audit_log_failed",
-            message="The workbook was updated, but the audit log could not be written.",
-            severity="warning",
-        ),)
-
-    return ApplyResult(True, "Workbook updated successfully", issues=log_issues, backup_path=str(backup_path))
 
 
 def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: bool) -> ApplyResult:
@@ -852,40 +762,34 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
         return blocked
     assert plan is not None
 
-    backup_dir = workbook_path.parent / "backups" / workbook_path.stem
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    temp_path: Path | None = None
+    def verify(post_schema) -> list[ValidationIssue]:
+        issues: list[ValidationIssue] = []
+        written_label_set = set(post_schema.transaction_labels)
+        if any(label not in written_label_set for label in plan.new_labels):
+            issues.append(_issue(
+                "label_round_trip_failed",
+                "Approved classification links did not survive temporary workbook validation",
+            ))
+        written_alias_set = set(post_schema.merchant_aliases)
+        if any(alias not in written_alias_set for alias in plan.expected_aliases):
+            issues.append(_issue(
+                "alias_round_trip_failed",
+                "Approved merchant aliases did not survive temporary workbook validation",
+            ))
+        issues.extend(additions_round_trip_issues(preview.taxonomy_additions or TaxonomyAdditions(), post_schema))
+        return issues
 
-    try:
-        with writer_lock(workbook_path):
-            if workbook_fingerprint(workbook_path) != preview.source_fingerprint:
-                return ApplyResult(False, "Workbook changed during apply", (
-                    _issue("stale_fingerprint", "Workbook changed after preview"),
-                ))
-
-            timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-            backup_path = backup_dir / f"{workbook_path.stem}-{timestamp}.xlsx"
-            shutil.copy2(workbook_path, backup_path)
-
-            temp_handle = tempfile.NamedTemporaryFile(
-                prefix=".finance-preview-",
-                suffix=".xlsx",
-                dir=workbook_path.parent,
-                delete=False,
-            )
-            temp_path = Path(temp_handle.name)
-            temp_handle.close()
-            _write_temporary_workbook(workbook_path, preview, plan, temp_path)
-            return _validate_swap_and_log(workbook_path, preview, temp_path, plan, backup_path)
-    except Exception as exc:
-        if temp_path is not None:
-            try:
-                temp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-        return ApplyResult(False, f"Write failed safely: {exc}", (
-            _issue("write_failed", f"Original workbook was retained. Backup location: {backup_dir}"),
-        ), str(backup_dir) if backup_dir.exists() else None)
+    return guarded_workbook_write(
+        workbook_path,
+        preview.source_fingerprint,
+        write=lambda source, temp: _write_temporary_workbook(source, preview, plan, temp),
+        verify=verify,
+        audit={
+            "source_basename": source_pdf_name(preview),
+            "row_count": len(plan.applicable_rows),
+            "duplicate_count": len(preview.duplicate_candidates),
+        },
+    )
 
 
 def source_pdf_name(preview: ChangePreview) -> str:

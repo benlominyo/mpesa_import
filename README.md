@@ -193,6 +193,7 @@ forwards `/api` to the API on 8765.
 - If the index looks stale, select **Refresh from workbook**. If it still
   fails, stop the API, delete `local-data/finance.sqlite3`, and start again:
   the index rebuilds from the workbook.
+- **Organize** labels ledger rows by identical description (check, then apply); see the [Quickstart](docs/quickstart.md#classify-transactions).
 - Ledger row edits stay in the R dashboard for now. The R dashboard and the
   preview-only CLI remain available.
 

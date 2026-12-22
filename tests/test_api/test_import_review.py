@@ -232,6 +232,44 @@ def test_cache_refresh_failure_reports_applied_workbook_and_rebuild_required(tmp
     assert client.get("/api/v1/workbook/status").json()["cache_status"] == "rebuild_required"
 
 
+def test_import_apply_on_a_locked_workbook_returns_409_workbook_locked(tmp_path: Path, monkeypatch) -> None:
+    from finance_workflow.guarded_write import WORKBOOK_LOCKED_MESSAGE
+
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    staged = client.put(
+        f"/api/v1/imports/{body['preview_id']}/decisions",
+        json={
+            "source_fingerprint": body["source_fingerprint"],
+            "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+            "decisions": [{
+                "transaction_id": "import-row-1", "purpose_leaf_id": None, "flow_id": None,
+                "tag_ids": [], "merchant_id": None, "owner_approved": False, "duplicate_decision": "skip",
+            }, {
+                "transaction_id": "import-row-2", "purpose_leaf_id": "purpose_food", "flow_id": None,
+                "tag_ids": [], "merchant_id": None, "owner_approved": True, "duplicate_decision": None,
+            }],
+        },
+    )
+    assert staged.status_code == 200
+    workbook = tmp_path / "ledger.xlsx"
+    workbook.with_name(f"~${workbook.name}").touch()
+    before = workbook.read_bytes()
+
+    response = client.post(
+        f"/api/v1/imports/{body['preview_id']}/apply",
+        json={
+            "confirmed": True,
+            "source_fingerprint": body["source_fingerprint"],
+            "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"code": "workbook_locked", "message": WORKBOOK_LOCKED_MESSAGE}
+    assert workbook.read_bytes() == before
+
+
 def test_api_errors_do_not_echo_financial_payload(tmp_path: Path, monkeypatch) -> None:
     client = _client(tmp_path, monkeypatch)
     private_text = "Synthetic private merchant 987654321"
@@ -272,3 +310,70 @@ def test_pdf_upload_limit_is_enforced(tmp_path: Path, monkeypatch) -> None:
 
     assert response.status_code == 413
     assert response.json()["code"] == "upload_too_large"
+
+def _put(client, body, decisions, new_entries=None):
+    payload = {
+        "source_fingerprint": body["source_fingerprint"],
+        "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+        "decisions": decisions,
+    }
+    if new_entries is not None:
+        payload["new_entries"] = new_entries
+    return client.put(f"/api/v1/imports/{body['preview_id']}/decisions", json=payload)
+
+
+def _draft_decision(tx_id: str, purpose_id: str, duplicate_decision=None) -> dict:
+    return {
+        "transaction_id": tx_id, "purpose_leaf_id": purpose_id, "flow_id": None,
+        "tag_ids": [], "merchant_id": None, "owner_approved": True, "duplicate_decision": duplicate_decision,
+    }
+
+
+def test_decisions_accept_new_entries_and_echo_them(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    assert body["new_entries"] == []
+    pid = "purpose-" + "c" * 32
+    entry = {"id": pid, "dimension": "purpose", "display_name": "Transport", "parent_id": None}
+    decisions = [_draft_decision("import-row-1", pid, "import"), _draft_decision("import-row-2", pid)]
+
+    ok = _put(client, body, decisions, [entry])
+    assert ok.status_code == 200
+    assert ok.json()["can_apply"] is True
+    assert ok.json()["new_entries"] == [entry]
+
+    missing = _put(client, body, decisions)
+    assert missing.status_code == 422
+    assert missing.json()["code"] == "invalid_decision"
+
+
+def test_invalid_or_parented_merchant_entry_is_rejected(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    bad_name = {"id": "purpose-" + "d" * 32, "dimension": "purpose", "display_name": "=1+1", "parent_id": None}
+    parented = {"id": "merchant-" + "e" * 32, "dimension": "merchant", "display_name": "Shop", "parent_id": "purpose_food"}
+    for entry in (bad_name, parented):
+        response = _put(client, body, [], [entry])
+        assert response.status_code == 422
+        assert response.json()["code"] == "invalid_new_entry"
+
+
+def test_apply_writes_draft_entry_and_its_label(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    pid = "purpose-" + "f" * 32
+    entry = {"id": pid, "dimension": "purpose", "display_name": "Groceries", "parent_id": "purpose_food"}
+    decisions = [_draft_decision("import-row-1", None, "skip") | {"owner_approved": False},
+                 _draft_decision("import-row-2", pid)]
+    staged = _put(client, body, decisions, [entry])
+    assert staged.status_code == 200 and staged.json()["can_apply"] is True
+    applied = client.post(f"/api/v1/imports/{body['preview_id']}/apply", json={
+        "confirmed": True, "source_fingerprint": body["source_fingerprint"],
+        "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+    })
+    assert applied.status_code == 200 and applied.json()["included_count"] == 1
+    snapshot = read_snapshot(tmp_path / "ledger.xlsx")
+    node = next(n for n in snapshot.taxonomy_nodes if n.label_id == pid)
+    assert (node.dimension, node.display_name, node.parent_id) == ("purpose", "Groceries", "purpose_food")
+    assert ("import-row-2", "purpose", pid) in {
+        (l.transaction_id, l.dimension, l.label_id) for l in snapshot.transaction_labels}

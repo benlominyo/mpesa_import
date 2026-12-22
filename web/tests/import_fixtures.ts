@@ -23,6 +23,6 @@ export function row(id: string, patch: Partial<Row> = {}): Row {
 export function preview(rows: Row[], patch: Partial<Preview> = {}): Preview {
   return {
     preview_id: "p1", expires_at: "2026-12-22T12:00:00Z", rows, issues: [], source_fingerprint: "sf",
-    taxonomy_fingerprint: "tf", can_apply: false, ...patch,
+    taxonomy_fingerprint: "tf", can_apply: false, new_entries: [], ...patch,
   };
 }

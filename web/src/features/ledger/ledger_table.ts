@@ -10,7 +10,9 @@ function cells(row: Row): string[] {
   return [
     row.date_iso,
     row.description,
-    row.purpose_path ?? "—",
+    // The API joins with " > "; the forms show paths with " › ".
+    // Left as a plain replace: a workbook name may itself contain " > ", and the joined string can't tell the two apart.
+    row.purpose_path?.replaceAll(" > ", " › ") ?? "—",
     row.flow ?? "—",
     row.merchant ?? "—",
     row.tag_names.length ? row.tag_names.join(", ") : "—",
