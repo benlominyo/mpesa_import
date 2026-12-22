@@ -3,28 +3,11 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import date, datetime
+from datetime import date
 
 from .models import MoneyPulsePeriod, MoneyPulseReport, WorkbookSnapshot
+from .schema import parse_ledger_date
 from .sqlite_store import to_minor_units
-
-
-def _as_date(value: date | datetime | str | None) -> date | None:
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    if not isinstance(value, str):
-        return None
-
-    text = value.strip()
-    try:
-        return date.fromisoformat(text)
-    except ValueError:
-        try:
-            return datetime.fromisoformat(text).date()
-        except ValueError:
-            return None
 
 
 def _period_name(year_month_index: int) -> str:
@@ -59,11 +42,13 @@ def build_money_pulse(
 
     allowed_categories = set(snapshot.category_choices)
     for transaction in snapshot.transactions:
-        transaction_date = _as_date(transaction.date)
-        if transaction_date is None:
-            continue
-
-        period = f"{transaction_date.year:04d}-{transaction_date.month:02d}"
+        # Prefer the period the snapshot already validated; else parse the date the same way.
+        period = transaction.period
+        if period is None:
+            parsed = parse_ledger_date(transaction.date)
+            if parsed is None:
+                continue
+            period = f"{parsed.year:04d}-{parsed.month:02d}"
         values = aggregates.get(period)
         if values is None:
             continue

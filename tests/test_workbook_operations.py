@@ -674,3 +674,36 @@ def test_write_step_can_be_tested_alone(tmp_path: Path) -> None:
 
     assert "Split probe" in [t.description for t in read_snapshot(tmp_path / "t.xlsx").transactions]
     assert read_snapshot(wb).transactions != read_snapshot(tmp_path / "t.xlsx").transactions
+
+
+def test_text_dated_ledger_row_is_a_duplicate(tmp_path: Path, monkeypatch) -> None:
+    wb = create_period_alias_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")  # 2026-01 row: "01/05/26", income 10.0
+    _one_statement_row(monkeypatch, description="Synthetic January", paid_in=10.0, withdrawn=None)
+
+    preview = preview_import(tmp_path / "statement.pdf", wb)
+
+    assert len(preview.duplicate_candidates) == 1
+
+
+def test_datetime_ledger_cell_matches_duplicate(tmp_path: Path, monkeypatch) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    book = load_workbook(wb)
+    book["January"]["B4"] = _real_datetime(2026, 1, 5)
+    book.save(wb)
+    _one_statement_row(monkeypatch, description="Synthetic salary", paid_in=1.0, withdrawn=None)
+
+    preview = preview_import(tmp_path / "statement.pdf", wb)
+
+    assert len(preview.duplicate_candidates) == 1
+
+
+def test_unparseable_date_is_skipped_not_crashing(tmp_path: Path, monkeypatch) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    book = load_workbook(wb)
+    book["January"]["B4"] = "sometime"
+    book.save(wb)
+    _one_statement_row(monkeypatch, description="Synthetic salary", paid_in=1.0, withdrawn=None)
+
+    preview = preview_import(tmp_path / "statement.pdf", wb)
+
+    assert preview.duplicate_candidates == ()

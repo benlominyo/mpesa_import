@@ -123,3 +123,14 @@ def test_money_pulse_sums_are_exact_in_cents() -> None:
     report = _pulse(snapshot, as_of=_date(2026, 2, 1), completed_months=1)
 
     assert report.periods[-1].expense_total == 1.0
+
+
+def test_money_pulse_counts_text_dated_rows(tmp_path) -> None:
+    from finance_workflow.workbook import read_snapshot
+    from tests.fixtures.workbooks import create_period_alias_workbook
+
+    snapshot = read_snapshot(create_period_alias_workbook(tmp_path / "w.xlsx"))
+
+    report = build_money_pulse(snapshot, as_of=date(2026, 3, 1), completed_months=2)
+
+    assert [(p.period, p.income_total) for p in report.periods] == [("2026-01", 10.0), ("2026-02", 10.0)]

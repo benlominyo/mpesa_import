@@ -37,7 +37,7 @@ from .taxonomy import (
     taxonomy_fingerprint,
 )
 from .labels import approve_classification, validate_import_assignment
-from .schema import inspect_schema
+from .schema import inspect_schema, parse_ledger_date
 from .workbook import is_workbook_locked, read_snapshot, workbook_fingerprint, writer_lock
 
 
@@ -104,11 +104,8 @@ def preview_edits(workbook_path: Path, edits: Sequence[LedgerEdit]) -> ChangePre
 
 
 def _ledger_date_text(value: object) -> str:
-    if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d")
-    if isinstance(value, date):
-        return value.isoformat()
-    return str(value or "")
+    parsed = parse_ledger_date(value)
+    return parsed.isoformat() if parsed else ""
 
 
 def preview_import(

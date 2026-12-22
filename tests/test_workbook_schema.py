@@ -151,3 +151,20 @@ def test_workbook_is_closed_when_row_parsing_raises(tmp_path: Path, monkeypatch)
     with pytest.raises(RuntimeError, match="synthetic parse failure"):
         read_snapshot(wb)
     assert opened and opened[-1] in closed
+
+
+from datetime import date as _date, datetime as _datetime
+
+from finance_workflow.schema import period_for_transaction
+
+
+def test_parse_ledger_date_agrees_with_period() -> None:
+    from finance_workflow.schema import parse_ledger_date
+
+    assert parse_ledger_date("03/04/26") == _date(2026, 3, 4)
+    assert period_for_transaction("2026-03", "03/04/26") == "2026-03"
+    assert parse_ledger_date("2026-01-05") == _date(2026, 1, 5)
+    assert parse_ledger_date(_datetime(2026, 1, 5, 9, 0)) == _date(2026, 1, 5)
+    assert parse_ledger_date(_date(2026, 1, 5)) == _date(2026, 1, 5)
+    assert parse_ledger_date("not a date") is None
+    assert parse_ledger_date(None) is None
