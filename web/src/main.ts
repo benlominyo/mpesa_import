@@ -1,5 +1,6 @@
 import "./styles.css";
 import { ApiProblem, apiClient } from "./api/client";
+import { createLedgerPage } from "./features/ledger/ledger_page";
 import { appStore, type AppState } from "./state/app_state";
 
 export interface Page {
@@ -10,19 +11,22 @@ export interface Page {
 
 const pages: Page[] = [];
 
-function placeholderPage(id: string, title: string, text: string): Page {
+/** A page is built once and kept, so its controls and choices survive navigation. */
+function lazyPage(id: string, title: string, build: () => { element: HTMLElement; load(): Promise<void> }): Page {
+  let built: ReturnType<typeof build> | null = null;
   return {
     id,
     title,
     render(container) {
-      const p = document.createElement("p");
-      p.textContent = text;
-      container.replaceChildren(p);
+      const first = built === null;
+      built ??= build();
+      container.replaceChildren(built.element);
+      if (first) void built.load();
     },
   };
 }
 
-pages.push(placeholderPage("ledger", "Ledger", "The ledger view is not built yet."));
+pages.push(lazyPage("ledger", "Ledger", createLedgerPage));
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
   const node = document.createElement(tag);

@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
+import { E2E_DATA_DIR, PYTHON } from "./e2e/support";
 
-const python = process.env.FINANCE_PYTHON ?? "../.venv/bin/python";
 // Not 8765: e2e must never reach a real API the owner has running.
 const apiPort = "18765";
 
@@ -16,7 +16,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `${python} e2e/serve_synthetic_api.py --port ${apiPort}`,
+      command: `"${PYTHON}" e2e/serve_synthetic_api.py "${E2E_DATA_DIR}" --port ${apiPort}`,
       url: `http://127.0.0.1:${apiPort}/api/v1/health`,
       reuseExistingServer: false,
       timeout: 60_000,

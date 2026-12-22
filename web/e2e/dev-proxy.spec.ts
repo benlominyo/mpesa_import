@@ -17,5 +17,5 @@ test("a foreign Origin through the dev proxy is still refused", async ({ request
 test("app shell loads and shows the index status", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Finance review" })).toBeVisible();
-  await expect(page.getByRole("status")).not.toHaveText("Checking the workbook index…");
+  await expect(page.locator(".status-line")).not.toHaveText("Checking the workbook index…");
 });

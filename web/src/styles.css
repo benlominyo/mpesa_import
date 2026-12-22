@@ -82,3 +82,53 @@ body { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
+.page-note { color: var(--muted); margin: 0 0 0.75rem; }
+.load-state { margin: 0.5rem 0; color: var(--muted); }
+.load-state[data-tone="ok"] { color: var(--action); }
+.load-state[data-tone="warn"] { color: var(--warn); font-weight: 600; }
+
+.search-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.search-form .help-text { flex-basis: 100%; }
+input[type="search"], select {
+  font: inherit;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--ink);
+  max-width: 100%;
+}
+
+.ledger-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.ledger-table caption { text-align: left; color: var(--muted); padding: 0.25rem 0; }
+.ledger-table th, .ledger-table td { padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.ledger-table th { font-weight: 600; border-bottom-width: 2px; }
+.ledger-table tr[data-review="pending"] td:last-child { color: var(--warn); }
+.ledger-table th.amount, .ledger-table td.amount { text-align: right; }
+
+.pager { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.75rem; }
+
+.classification-form { border: 1px solid var(--rule); border-radius: 4px; padding: 0.5rem 0.75rem; }
+.classification-form legend { font-weight: 600; padding: 0 0.25rem; }
+.field { display: grid; gap: 0.15rem; margin-bottom: 0.5rem; }
+.field label { font-weight: 600; }
+
+/* Narrow screens: each ledger row becomes a labelled block, text stays readable. */
+@media (max-width: 720px) {
+  .ledger-table thead { position: absolute; left: -9999px; }
+  .ledger-table tr { display: block; border-bottom: 2px solid var(--rule); padding: 0.4rem 0; }
+  .ledger-table td { display: grid; grid-template-columns: 7rem 1fr; border: 0; padding: 0.15rem 0.25rem; }
+  .ledger-table td.amount { text-align: left; }
+  .ledger-table td::before { font-weight: 600; color: var(--muted); }
+  .ledger-table td:nth-child(1)::before { content: "Date"; }
+  .ledger-table td:nth-child(2)::before { content: "Description"; }
+  .ledger-table td:nth-child(3)::before { content: "Purpose"; }
+  .ledger-table td:nth-child(4)::before { content: "Flow"; }
+  .ledger-table td:nth-child(5)::before { content: "Merchant"; }
+  .ledger-table td:nth-child(6)::before { content: "Tags"; }
+  .ledger-table td:nth-child(7)::before { content: "Income"; }
+  .ledger-table td:nth-child(8)::before { content: "Expense"; }
+  .ledger-table td:nth-child(9)::before { content: "Review"; }
+}
