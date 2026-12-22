@@ -1,5 +1,4 @@
 source("../../modules/dashboard.R")
-source("../../modules/classification.R")
 source("../../modules/transactions.R")
 
 test_that("dashboard reports quality warnings for malformed ledger rows", {
@@ -98,13 +97,13 @@ test_that("nested flows are not offered for analytics", {
   expect_false("flow_child" %in% ids)
 })
 
-test_that("blank purpose segment renders the same in both modules", {
-  nodes <- classification_nodes_by_id(list(
-    list(label_id = "purpose_root", dimension = "purpose", display_name = "Household", parent_id = NULL, active = TRUE),
-    list(label_id = "purpose_blank", dimension = "purpose", display_name = "", parent_id = "purpose_root", active = TRUE)
-  ))
-  expect_equal(classification_node_path("purpose_blank", nodes), "")
+test_that("a blank purpose segment voids the analytics path", {
+  nodes <- list(
+    purpose_root = list(label_id = "purpose_root", dimension = "purpose", display_name = "Household", parent_id = NULL, active = TRUE),
+    purpose_blank = list(label_id = "purpose_blank", dimension = "purpose", display_name = "", parent_id = "purpose_root", active = TRUE)
+  )
   expect_equal(.analytics_purpose_path(nodes[["purpose_blank"]], nodes), "")
+  expect_equal(.analytics_purpose_path(nodes[["purpose_root"]], nodes), "Household")
 })
 
 test_that("text-dated rows take their month from the snapshot period", {

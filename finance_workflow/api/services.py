@@ -13,7 +13,7 @@ from typing import BinaryIO, Iterable, Mapping
 
 from ..analytics import _suppressed_food_report, active_purpose_leaves_under, build_food_share, discover_clusters
 from ..guarded_write import WORKBOOK_LOCKED_MESSAGE
-from ..label_changes import LabelChange, LabelChangeSet, apply_label_changes, check_label_changes
+from ..label_changes import FieldEdit, LabelChange, LabelChangeSet, apply_label_changes, check_label_changes
 from ..label_groups import build_label_groups
 from ..labels import validate_import_assignment
 from ..models import ChangePreview, ClassificationSuggestion, ImportDecision
@@ -92,6 +92,11 @@ _LEDGER_MESSAGES = {
     "invalid_name": "A new entry has a name that is not allowed.",
     "duplicate_name": "A new entry has the same name as an existing one.",
     "parent_has_labels": "A new Purpose cannot be placed under a Purpose that already has transactions.",
+    "no_field_change": "The edit does not change the row.",
+    "date_outside_sheet_period": "The new date is outside the month of the row's sheet. A row cannot move to another month.",
+    "invalid_description": "Descriptions must be 1–1000 characters, without control characters, and cannot start with =.",
+    "invalid_amount": "Enter an income or an expense of 0 or more, up to 10,000,000,000.00.",
+    "edit_conflict": "A row's description and its Merchant cannot be changed in the same request.",
 }
 _LEDGER_FALLBACK = "This change needs correction before apply."
 
@@ -511,9 +516,13 @@ class FinanceApiService:
             additions_from_entries(request.new_entries),
             tuple(LabelChange(c.transaction_id, c.purpose_leaf_id, c.flow_id, tuple(c.tag_ids), c.merchant_id)
                   for c in request.label_changes),
+            field_edits=tuple(
+                FieldEdit(e.transaction_id, date.fromisoformat(e.date_iso), e.description, e.income_minor, e.expense_minor)
+                for e in request.field_edits
+            ),
         )
         draft_ids = {e.id for e in request.new_entries}
-        affected = len({c.transaction_id for c in request.label_changes})
+        affected = len({c.transaction_id for c in request.label_changes} | {e.transaction_id for e in request.field_edits})
         applying = request.mode == "apply"
         if applying:
             # No _rebuild_required gate (unlike import apply): the full refresh after the write repairs the index.

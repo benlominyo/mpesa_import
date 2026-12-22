@@ -132,7 +132,7 @@ analytics_period_choices <- function(snapshot) {
     current_node <- nodes_by_id[[current]]
     if (!isTRUE(current_node$active) || !identical(as.character(current_node$dimension), "purpose")) return("")
     display <- as.character(current_node$display_name %||% "")
-    if (!nzchar(display)) return("")  # same rule as classification_node_path: a blank segment voids the path
+    if (!nzchar(display)) return("")  # a blank segment voids the whole path
     path <- c(display, path)
     parent <- current_node$parent_id
     current <- if (is.null(parent) || !length(parent) || is.na(parent[[1]]) || !nzchar(as.character(parent[[1]]))) "" else as.character(parent[[1]])

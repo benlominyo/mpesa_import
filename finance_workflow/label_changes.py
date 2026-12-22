@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -12,8 +15,10 @@ from openpyxl.utils.cell import get_column_letter, range_boundaries
 
 from .guarded_write import WORKBOOK_LOCKED_MESSAGE, append_table_rows, guarded_workbook_write
 from .labels import approve_classification, validate_import_assignment
-from .models import ApplyResult, ValidationIssue, WorkbookSnapshot
-from .operations import _alias_matches_description, _normalized_alias_pattern
+from .models import ApplyResult, LedgerTransaction, ValidationIssue, WorkbookSnapshot
+from .operations import _alias_matches_description, _normalized_alias_pattern, _write_row_values
+from .schema import parse_ledger_date, period_for_transaction
+from .sqlite_store import to_minor_units
 from .taxonomy import ClassificationAssignment, MerchantAlias, TransactionLabel, taxonomy_fingerprint
 from .taxonomy_additions import (
     TaxonomyAdditions,
@@ -25,6 +30,10 @@ from .taxonomy_additions import (
 from .workbook import is_workbook_locked, read_snapshot, workbook_fingerprint
 
 MAX_LABEL_CHANGES = 5000
+MAX_FIELD_EDITS = 5000
+MAX_AMOUNT_MINOR = 10**12
+MAX_DESCRIPTION = 1000
+_CONTROL = re.compile(r"[\u0000-\u001f\u007f-\u009f]")
 LABEL_HEADERS = ("Transaction ID", "Dimension", "Label ID", "Assignment Method", "Review Status")
 ALIAS_HEADERS = ("Alias ID", "Merchant ID", "Normalized Pattern", "Match Type", "Active")
 
@@ -40,6 +49,12 @@ _MESSAGES = {
     "unsupported_feature": "Macro-enabled workbooks are not supported.",
     "label_round_trip_failed": "Label changes did not survive temporary workbook validation.",
     "alias_round_trip_failed": "Merchant aliases did not survive temporary workbook validation.",
+    "no_field_change": "The edit does not change the row.",
+    "date_outside_sheet_period": "The new date is outside the month of the row's sheet.",
+    "invalid_description": "Descriptions must be 1–1000 characters, without control characters, and cannot start with =.",
+    "invalid_amount": "Amounts must be between 0 and 10,000,000,000.00, and a row needs an income or an expense.",
+    "edit_conflict": "A row's description and its Merchant cannot be changed in the same request.",
+    "field_round_trip_failed": "Row edits did not survive temporary workbook validation.",
 }
 
 
@@ -53,11 +68,50 @@ class LabelChange:
 
 
 @dataclass(frozen=True)
+class FieldEdit:
+    """The full new values of a row's editable facts; only differences are written."""
+
+    transaction_id: str
+    date: date
+    description: str
+    income_minor: int | None
+    expense_minor: int | None
+
+
+@dataclass(frozen=True)
 class LabelChangeSet:
     source_fingerprint: str
     taxonomy_fingerprint: str
     additions: TaxonomyAdditions
     changes: tuple[LabelChange, ...]
+    field_edits: tuple[FieldEdit, ...] = ()
+
+
+def resolve_ledger_row(snapshot: WorkbookSnapshot, key: str) -> LedgerTransaction | None:
+    """Find a row by Transaction ID, or by the index's "<sheet>:<row>" key when the row has no ID."""
+    for row in snapshot.transactions:
+        if row.transaction_id and row.transaction_id == key:
+            return row
+    for row in snapshot.transactions:
+        if not row.transaction_id and f"{row.source_sheet}:{row.source_row}" == key:
+            return row
+    return None
+
+
+def _amount_ok(value: object) -> bool:
+    return value is None or (isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_AMOUNT_MINOR)
+
+
+def _excel_amount(minor: int | None) -> float | None:
+    # Decimal division keeps the cents exact before the cell stores the number.
+    return None if minor is None else float(Decimal(minor) / Decimal(100))
+
+
+@dataclass(frozen=True)
+class _RowEdit:
+    sheet: str
+    row: int
+    after: Mapping[str, object]
 
 
 def _issue(code: str) -> ValidationIssue:
@@ -123,14 +177,69 @@ class _Plan:
     new_labels: tuple[TransactionLabel, ...]
     aliases_to_write: tuple[MerchantAlias, ...]
     expected_aliases: tuple[MerchantAlias, ...]
+    row_edits: tuple[_RowEdit, ...] = ()
+
+
+def _evaluate_field_edits(
+    snapshot: WorkbookSnapshot, change_set: LabelChangeSet,
+) -> tuple[list[ValidationIssue], list[_RowEdit]]:
+    issues: list[ValidationIssue] = []
+    row_edits: list[_RowEdit] = []
+    seen: set[tuple[str, int]] = set()
+    merchant_ids = {change.transaction_id for change in change_set.changes if change.merchant_id is not None}
+    for edit in change_set.field_edits:
+        row = resolve_ledger_row(snapshot, edit.transaction_id) if isinstance(edit.transaction_id, str) else None
+        if row is None:
+            issues.append(_issue("unknown_transaction"))
+            continue
+        coordinate = (row.source_sheet, row.source_row)
+        if coordinate in seen:
+            issues.append(_issue("duplicate_change"))
+            continue
+        seen.add(coordinate)
+
+        description = edit.description.strip() if isinstance(edit.description, str) else ""
+        if not 1 <= len(description) <= MAX_DESCRIPTION or _CONTROL.search(description) or description.startswith("="):
+            issues.append(_issue("invalid_description"))
+            continue
+        if not (_amount_ok(edit.income_minor) and _amount_ok(edit.expense_minor)) or (
+            edit.income_minor is None and edit.expense_minor is None
+        ):
+            issues.append(_issue("invalid_amount"))
+            continue
+        if not isinstance(edit.date, date) or row.period is None or (
+            period_for_transaction(row.source_sheet, edit.date) != row.period
+        ):
+            issues.append(_issue("date_outside_sheet_period"))
+            continue
+
+        new_date = edit.date.date() if isinstance(edit.date, datetime) else edit.date
+        after: dict[str, object] = {}
+        if parse_ledger_date(row.date) != new_date:
+            after["Date"] = new_date  # a date, not a datetime: openpyxl then formats it yyyy-mm-dd, with no time
+        if row.description != description:
+            after["Description"] = description
+        if to_minor_units(row.income) != edit.income_minor:
+            after["Income"] = _excel_amount(edit.income_minor)
+        if to_minor_units(row.expenses) != edit.expense_minor:
+            after["Expenses"] = _excel_amount(edit.expense_minor)
+        if not after:
+            issues.append(_issue("no_field_change"))
+            continue
+        # A Merchant alias is keyed by the old description text.
+        if "Description" in after and row.transaction_id in merchant_ids:
+            issues.append(_issue("edit_conflict"))
+            continue
+        row_edits.append(_RowEdit(row.source_sheet, row.source_row, after))
+    return issues, row_edits
 
 
 def _evaluate(workbook_path: Path, change_set: LabelChangeSet) -> tuple[tuple[ValidationIssue, ...], _Plan | None]:
     changes, additions = change_set.changes, change_set.additions
     has_additions = bool(additions.nodes or additions.merchants)
-    if len(changes) > MAX_LABEL_CHANGES:
+    if len(changes) > MAX_LABEL_CHANGES or len(change_set.field_edits) > MAX_FIELD_EDITS:
         return (_issue("too_many_changes"),), None
-    if not changes and not has_additions:
+    if not changes and not has_additions and not change_set.field_edits:
         return (_issue("no_changes"),), None
     if not workbook_path.exists() or workbook_fingerprint(workbook_path) != change_set.source_fingerprint:
         return (_issue("stale_change"),), None
@@ -203,9 +312,11 @@ def _evaluate(workbook_path: Path, change_set: LabelChangeSet) -> tuple[tuple[Va
             aliases_to_write.append(alias)
         expected_aliases.append(alias)
 
+    edit_issues, row_edits = _evaluate_field_edits(snapshot, change_set)
+    issues.extend(edit_issues)
     if issues:
         return tuple(issues), None
-    return (), _Plan(snapshot, tuple(labels), tuple(aliases_to_write), tuple(expected_aliases))
+    return (), _Plan(snapshot, tuple(labels), tuple(aliases_to_write), tuple(expected_aliases), tuple(row_edits))
 
 
 def check_label_changes(workbook_path: Path, change_set: LabelChangeSet) -> tuple[ValidationIssue, ...]:
@@ -249,6 +360,32 @@ def _replace_label_rows(workbook, replace_ids: set[str], new_rows: Sequence[Mapp
     table.ref = f"{get_column_letter(min_col)}{header_row}:{get_column_letter(max_col)}{new_end}"
 
 
+def _facts(row: LedgerTransaction) -> tuple[object, ...]:
+    return (parse_ledger_date(row.date), row.description, to_minor_units(row.income), to_minor_units(row.expenses))
+
+
+def _row_edits_round_trip(plan: _Plan, post: WorkbookSnapshot) -> bool:
+    """Edited rows hold the new facts; every other row's facts are unchanged."""
+    edits = {(edit.sheet, edit.row): edit.after for edit in plan.row_edits}
+    pre = {(row.source_sheet, row.source_row): row for row in plan.snapshot.transactions}
+    post_rows = {(row.source_sheet, row.source_row): row for row in post.transactions}
+    if pre.keys() != post_rows.keys():
+        return False
+    for key, before in pre.items():
+        expected = _facts(before)
+        after = edits.get(key)
+        if after is not None:
+            expected = (
+                after["Date"] if "Date" in after else expected[0],
+                after.get("Description", expected[1]),
+                to_minor_units(after["Income"]) if "Income" in after else expected[2],
+                to_minor_units(after["Expenses"]) if "Expenses" in after else expected[3],
+            )
+        if _facts(post_rows[key]) != expected:
+            return False
+    return True
+
+
 def apply_label_changes(workbook_path: Path, change_set: LabelChangeSet, *, confirmed: bool) -> ApplyResult:
     workbook_path = Path(workbook_path)
     if not confirmed:
@@ -284,6 +421,8 @@ def apply_label_changes(workbook_path: Path, change_set: LabelChangeSet, *, conf
                     for alias in plan.aliases_to_write
                 ],
             )
+            for row_edit in plan.row_edits:
+                _write_row_values(workbook[row_edit.sheet], row_edit.row, row_edit.after)
             workbook.save(temp)
         finally:
             workbook.close()
@@ -301,6 +440,8 @@ def apply_label_changes(workbook_path: Path, change_set: LabelChangeSet, *, conf
         if any(alias not in written_aliases for alias in plan.expected_aliases):
             found.append(_issue("alias_round_trip_failed"))
         found.extend(additions_round_trip_issues(additions, post))
+        if not _row_edits_round_trip(plan, post):
+            found.append(_issue("field_round_trip_failed"))
         return found
 
     result = guarded_workbook_write(
@@ -311,6 +452,7 @@ def apply_label_changes(workbook_path: Path, change_set: LabelChangeSet, *, conf
         audit={
             "operation": "label_changes",
             "row_count": len(change_set.changes),
+            "field_edit_count": len(change_set.field_edits),
             "new_entry_count": len(additions.nodes) + len(additions.merchants),
         },
     )
