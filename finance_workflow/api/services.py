@@ -85,8 +85,8 @@ _LEDGER_MESSAGES = {
     "no_changes": "There are no changes to apply.",
     "merchant_alias_conflict": "The chosen Merchant conflicts with an existing description match.",
     "invalid_merchant_alias": "The transaction has no usable description for a Merchant.",
-    "workbook_locked": "The workbook is open or held by another writer.",
-    "unsupported_feature": "Macro-enabled workbooks are not supported.",
+    "workbook_locked": "Close the workbook in Excel, then check again.",
+    "unsupported_feature": "Macro-enabled workbooks (.xlsm) are not supported.",
     "invalid_name": "A new entry has a name that is not allowed.",
     "duplicate_name": "A new entry has the same name as an existing one.",
     "parent_has_labels": "A new Purpose cannot be placed under a Purpose that already has transactions.",
@@ -531,11 +531,11 @@ class FinanceApiService:
         ]
         blocking = [i for i in out if i.severity == "error"]
         if applying and not applied:
-            stale = any(i.code == "stale_change" for i in out)
-            raise ApiServiceError(
-                409, "stale_change" if stale else "change_rejected",
-                _LEDGER_MESSAGES["stale_change"] if stale else "These changes were not applied. Check them and try again.",
-            )
+            codes = {i.code for i in out}
+            code = next((c for c in ("stale_change", "workbook_locked", "unsupported_feature") if c in codes), None)
+            if code is not None:
+                raise ApiServiceError(409, code, _LEDGER_MESSAGES[code])
+            raise ApiServiceError(409, "change_rejected", "These changes were not applied. Check them and try again.")
         return LedgerChangeResponse(
             applied=applied, can_apply=not blocking, affected_transaction_count=affected,
             new_entry_count=len(request.new_entries), issues=out, cache_status=cache,

@@ -141,7 +141,12 @@ def _evaluate(workbook_path: Path, change_set: LabelChangeSet) -> tuple[tuple[Va
     if registry_errors:
         return registry_errors, None
 
+    # Reported by check too, so the owner learns why before pressing Apply.
     issues: list[ValidationIssue] = []
+    if workbook_path.suffix.lower() == ".xlsm":
+        issues.append(_issue("unsupported_feature"))
+    if is_workbook_locked(workbook_path):
+        issues.append(_issue("workbook_locked"))
     if has_additions:
         issues.extend(validate_additions(additions, snapshot))
     nodes, merchants = merged_registries(snapshot, additions)
@@ -253,10 +258,6 @@ def apply_label_changes(workbook_path: Path, change_set: LabelChangeSet, *, conf
     if issues:
         return ApplyResult(False, "Label changes are invalid", issues)
     assert plan is not None
-    if workbook_path.suffix.lower() == ".xlsm":
-        return ApplyResult(False, "Unsupported workbook feature", (_issue("unsupported_feature"),))
-    if is_workbook_locked(workbook_path):
-        return ApplyResult(False, "Workbook is locked", (_issue("workbook_locked"),))
 
     changed_ids = {change.transaction_id for change in change_set.changes}
     additions = change_set.additions

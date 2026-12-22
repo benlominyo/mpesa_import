@@ -209,7 +209,7 @@ export interface paths {
         put?: never;
         /**
          * Check or apply label changes and new taxonomy entries for existing transactions
-         * @description check always returns 200 with its issues; a stale fingerprint is reported as stale_change with can_apply false. apply returns 409 stale_change or change_rejected without writing. finance_workflow performs all validation and the guarded atomic write.
+         * @description check always returns 200 with its issues; a stale fingerprint is reported as stale_change with can_apply false. apply returns 409 stale_change, workbook_locked, unsupported_feature or change_rejected without writing. finance_workflow performs all validation and the guarded atomic write.
          */
         post: operations["submitLedgerChanges"];
         delete?: never;

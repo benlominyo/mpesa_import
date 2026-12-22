@@ -13,8 +13,8 @@ TAX = ("Label ID", "Dimension", "Display Name", "Parent ID", "Active")
 DRAFT = "tag-" + "a" * 32
 
 
-def _client(tmp_path: Path) -> tuple[TestClient, Path]:
-    path = create_supported_workbook(tmp_path / "ledger.xlsx")
+def _client(tmp_path: Path, name: str = "ledger.xlsx") -> tuple[TestClient, Path]:
+    path = create_supported_workbook(tmp_path / name)
     book = load_workbook(path)
     rows = (("food", "purpose", "Food", None, True), ("groceries", "purpose", "Groceries", "food", True),
             ("expense", "flow", "Expense", None, True))
@@ -101,3 +101,31 @@ def test_mutation_without_origin_is_403(tmp_path: Path) -> None:
     body = _body(client, "check")
     r = client.post("/api/v1/ledger/changes", json=body, headers={"Origin": ""})
     assert r.status_code == 403
+
+
+def test_check_reports_locked_workbook_and_apply_returns_409_without_writing(tmp_path: Path) -> None:
+    client, path = _client(tmp_path)
+    body = _body(client, "check")
+    path.with_name(f"~${path.name}").touch()
+    check = client.post("/api/v1/ledger/changes", json=body)
+    assert check.status_code == 200 and check.json()["can_apply"] is False
+    assert [(i["code"], i["severity"], i["message"]) for i in check.json()["issues"]] == [
+        ("workbook_locked", "error", "Close the workbook in Excel, then check again.")]
+    before = path.read_bytes()
+    r = client.post("/api/v1/ledger/changes", json=body | {"mode": "apply"})
+    assert r.status_code == 409
+    assert r.json() == {"code": "workbook_locked", "message": "Close the workbook in Excel, then check again."}
+    assert path.read_bytes() == before
+
+
+def test_macro_enabled_workbook_is_reported_on_check_and_apply(tmp_path: Path) -> None:
+    client, path = _client(tmp_path, "ledger.xlsm")
+    body = _body(client, "check")
+    check = client.post("/api/v1/ledger/changes", json=body)
+    assert [i["code"] for i in check.json()["issues"]] == ["unsupported_feature"]
+    assert check.json()["issues"][0]["message"] == "Macro-enabled workbooks (.xlsm) are not supported."
+    before = path.read_bytes()
+    r = client.post("/api/v1/ledger/changes", json=body | {"mode": "apply"})
+    assert r.status_code == 409
+    assert r.json() == {"code": "unsupported_feature", "message": "Macro-enabled workbooks (.xlsm) are not supported."}
+    assert path.read_bytes() == before
