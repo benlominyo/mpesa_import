@@ -1,0 +1,83 @@
+import { describe, expect, test, vi } from "vitest";
+import { createDraftStore } from "../src/state/taxonomy_drafts";
+import type { components } from "../src/api/types";
+
+type Taxonomy = components["schemas"]["TaxonomyResponse"];
+
+function tax(): Taxonomy {
+  return {
+    purpose_tree: [
+      { label_id: "food", display_name: "Food", parent_id: null, active: true, children: [] },
+      { label_id: "old", display_name: "Old", parent_id: null, active: false, children: [] },
+    ],
+    flow_choices: [{ id: "f1", display_name: "Out" }],
+    tag_choices: [],
+    merchant_choices: [],
+    taxonomy_fingerprint: "fp",
+  } as Taxonomy;
+}
+
+describe("draft store", () => {
+  test("resolvePurposePath reuses existing levels and drafts missing ones", () => {
+    const s = createDraftStore();
+    const id = s.resolvePurposePath("food > Snacks", tax());
+    expect(s.entries()).toHaveLength(1);
+    expect(s.entries()[0]!).toMatchObject({ dimension: "purpose", display_name: "Snacks", parent_id: "food", id });
+    expect(s.resolvePurposePath("Food › snacks", tax())).toBe(id);
+    expect(s.entries()).toHaveLength(1);
+    const deep = s.resolvePurposePath("Food > Snacks > Chips", tax());
+    expect(s.entries()).toHaveLength(2);
+    expect(s.entries()[1]!.parent_id).toBe(id);
+    expect(deep).toBe(s.entries()[1]!.id);
+  });
+
+  test("resolvePurposePath treats / as part of a name and rejects bad parts", () => {
+    const s = createDraftStore();
+    expect(s.resolvePurposePath("Airtime/Data", tax())).not.toBeNull();
+    expect(s.entries()).toHaveLength(1);
+    expect(s.entries()[0]!.display_name).toBe("Airtime/Data");
+    expect(s.resolvePurposePath("Food >  > X", tax())).toBeNull();
+    expect(s.resolvePurposePath("", tax())).toBeNull();
+    expect(s.resolvePurposePath("=SUM(A1)", tax())).toBeNull();
+    expect(s.resolvePurposePath("Food > -x", tax())).toBeNull();
+    expect(s.resolvePurposePath("x".repeat(121), tax())).toBeNull();
+    expect(s.resolvePurposePath("Old", tax())).toBeNull();
+    expect(s.entries()).toHaveLength(1);
+  });
+
+  test("withDrafts adds draft nodes to purpose_tree and choices without mutating", () => {
+    const s = createDraftStore();
+    const t = tax();
+    const before = JSON.stringify(t);
+    const p = s.resolvePurposePath("Food > Snacks", t)!;
+    const f = s.add("flow", "In", null);
+    s.add("tag", "T", null);
+    s.add("merchant", "M", null);
+    const out = s.withDrafts(t);
+    expect(JSON.stringify(t)).toBe(before);
+    expect(out.purpose_tree[0]!.children[0]).toMatchObject({ label_id: p, active: true, children: [] });
+    expect(out.flow_choices.map((c) => c.id)).toContain(f.id);
+    expect(out.tag_choices).toHaveLength(1);
+    expect(out.merchant_choices).toHaveLength(1);
+  });
+
+  test("draft ids match the server pattern", () => {
+    const s = createDraftStore();
+    for (const d of ["purpose", "flow", "tag", "merchant"] as const) {
+      expect(s.add(d, "x", null).id).toMatch(/^(purpose|flow|tag|merchant)-[0-9a-f]{32}$/);
+    }
+  });
+
+  test("subscribe notifies on add/remove/clear and unsubscribes", () => {
+    const s = createDraftStore();
+    const fn = vi.fn();
+    const off = s.subscribe(fn);
+    const e = s.add("tag", "x", null);
+    s.remove(e.id);
+    s.clear();
+    expect(fn).toHaveBeenCalledTimes(3);
+    off();
+    s.add("tag", "y", null);
+    expect(fn).toHaveBeenCalledTimes(3);
+  });
+});

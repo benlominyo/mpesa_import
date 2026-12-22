@@ -89,4 +89,14 @@ describe("apiClient", () => {
     await apiClient.monthlyAnalytics({ period: "2026-01", food_root_id: "root", flow_expense: undefined });
     expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe("/api/v1/analytics/monthly?period=2026-01&food_root_id=root");
   });
+
+  test("ledger group and change endpoints", async () => {
+    const fetchMock = mockFetch(200, {});
+    await apiClient.labelGroups({ page: 1 } as never);
+    await apiClient.ledgerChanges({} as never);
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit | undefined][];
+    expect(calls[0]![0]).toMatch(/^\/api\/v1\/ledger\/groups/);
+    expect(calls[1]![0]).toBe("/api/v1/ledger/changes");
+    expect(calls[1]![1]?.method).toBe("POST");
+  });
 });
