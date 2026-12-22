@@ -272,3 +272,49 @@ def test_pdf_upload_limit_is_enforced(tmp_path: Path, monkeypatch) -> None:
 
     assert response.status_code == 413
     assert response.json()["code"] == "upload_too_large"
+
+def _put(client, body, decisions, new_entries=None):
+    payload = {
+        "source_fingerprint": body["source_fingerprint"],
+        "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+        "decisions": decisions,
+    }
+    if new_entries is not None:
+        payload["new_entries"] = new_entries
+    return client.put(f"/api/v1/imports/{body['preview_id']}/decisions", json=payload)
+
+
+def _draft_decision(tx_id: str, purpose_id: str, duplicate_decision=None) -> dict:
+    return {
+        "transaction_id": tx_id, "purpose_leaf_id": purpose_id, "flow_id": None,
+        "tag_ids": [], "merchant_id": None, "owner_approved": True, "duplicate_decision": duplicate_decision,
+    }
+
+
+def test_decisions_accept_new_entries_and_echo_them(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    assert body["new_entries"] == []
+    pid = "purpose-" + "c" * 32
+    entry = {"id": pid, "dimension": "purpose", "display_name": "Transport", "parent_id": None}
+    decisions = [_draft_decision("import-row-1", pid, "import"), _draft_decision("import-row-2", pid)]
+
+    ok = _put(client, body, decisions, [entry])
+    assert ok.status_code == 200
+    assert ok.json()["can_apply"] is True
+    assert ok.json()["new_entries"] == [entry]
+
+    missing = _put(client, body, decisions)
+    assert missing.status_code == 422
+    assert missing.json()["code"] == "invalid_decision"
+
+
+def test_invalid_or_parented_merchant_entry_is_rejected(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    bad_name = {"id": "purpose-" + "d" * 32, "dimension": "purpose", "display_name": "=1+1", "parent_id": None}
+    parented = {"id": "merchant-" + "e" * 32, "dimension": "merchant", "display_name": "Shop", "parent_id": "purpose_food"}
+    for entry in (bad_name, parented):
+        response = _put(client, body, [], [entry])
+        assert response.status_code == 422
+        assert response.json()["code"] == "invalid_new_entry"

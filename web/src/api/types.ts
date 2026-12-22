@@ -296,6 +296,13 @@ export interface components {
             /** @enum {string|null} */
             duplicate_decision: "import" | "skip" | null;
         };
+        NewEntry: {
+            id: string;
+            /** @enum {string} */
+            dimension: "purpose" | "flow" | "tag" | "merchant";
+            display_name: string;
+            parent_id: string | null;
+        };
         ImportRow: {
             transaction_id: string;
             /** Format: date */
@@ -331,11 +338,13 @@ export interface components {
             source_fingerprint: string;
             taxonomy_fingerprint: string;
             can_apply: boolean;
+            new_entries: components["schemas"]["NewEntry"][];
         };
         DecisionRequest: {
             source_fingerprint: string;
             taxonomy_fingerprint: string;
             decisions: components["schemas"]["AssignmentDecision"][];
+            new_entries?: components["schemas"]["NewEntry"][];
         };
         ApplyRequest: {
             /** @constant */

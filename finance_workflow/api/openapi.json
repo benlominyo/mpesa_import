@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Local Finance Review API",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "summary": "Owner-approved local-only API contract for the TypeScript finance review app.",
     "description": "Excel is the canonical ledger and SQLite is its rebuildable local query index. FastAPI/Pydantic and Vite with framework-free TypeScript are the approved stack. KES is the working currency and all *_minor amounts are integer KES cents. Endpoint and DTO meanings were approved on 2026-12-20. The Python finance_workflow package remains the authority for validation and workbook writes. No endpoint exposes the configured workbook path."
   },
@@ -355,6 +355,17 @@
         },
         "additionalProperties": false
       },
+      "NewEntry": {
+        "type": "object",
+        "required": ["id", "dimension", "display_name", "parent_id"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^(purpose|flow|tag|merchant)-[0-9a-f]{32}$"},
+          "dimension": {"type": "string", "enum": ["purpose", "flow", "tag", "merchant"]},
+          "display_name": {"type": "string", "minLength": 1, "maxLength": 120},
+          "parent_id": {"type": ["string", "null"], "maxLength": 128}
+        },
+        "additionalProperties": false
+      },
       "ImportRow": {
         "type": "object",
         "required": ["transaction_id", "date_iso", "description", "income_minor", "expense_minor", "destination_sheet", "suggestion", "abstention_reason", "decision", "duplicate_candidate", "duplicate_evidence", "duplicate_decision"],
@@ -386,7 +397,7 @@
       },
       "ImportPreview": {
         "type": "object",
-        "required": ["preview_id", "expires_at", "rows", "issues", "source_fingerprint", "taxonomy_fingerprint", "can_apply"],
+        "required": ["preview_id", "expires_at", "rows", "issues", "source_fingerprint", "taxonomy_fingerprint", "can_apply", "new_entries"],
         "properties": {
           "preview_id": {"type": "string", "format": "uuid"},
           "expires_at": {"type": "string", "format": "date-time"},
@@ -394,7 +405,8 @@
           "issues": {"type": "array", "items": {"$ref": "#/components/schemas/PreviewIssue"}},
           "source_fingerprint": {"type": "string"},
           "taxonomy_fingerprint": {"type": "string"},
-          "can_apply": {"type": "boolean"}
+          "can_apply": {"type": "boolean"},
+          "new_entries": {"type": "array", "items": {"$ref": "#/components/schemas/NewEntry"}}
         },
         "additionalProperties": false
       },
@@ -404,7 +416,8 @@
         "properties": {
           "source_fingerprint": {"type": "string", "minLength": 1, "maxLength": 128},
           "taxonomy_fingerprint": {"type": "string", "minLength": 1, "maxLength": 128},
-          "decisions": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/components/schemas/AssignmentDecision"}}
+          "decisions": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/components/schemas/AssignmentDecision"}},
+          "new_entries": {"type": "array", "maxItems": 200, "items": {"$ref": "#/components/schemas/NewEntry"}}
         },
         "additionalProperties": false
       },

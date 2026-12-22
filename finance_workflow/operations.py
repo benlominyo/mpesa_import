@@ -35,6 +35,13 @@ from .taxonomy import (
     taxonomy_fingerprint,
 )
 from .guarded_write import append_table_rows, guarded_workbook_write
+from .taxonomy_additions import (
+    TaxonomyAdditions,
+    additions_round_trip_issues,
+    merged_registries,
+    validate_additions,
+    write_additions,
+)
 from .labels import approve_classification, validate_import_assignment
 from .schema import inspect_schema, parse_ledger_date
 from .workbook import is_workbook_locked, read_snapshot, workbook_fingerprint
@@ -272,7 +279,11 @@ def preview_import(
     )
 
 
-def resolve_import_decisions(preview: ChangePreview, decisions: Sequence[ImportDecision]) -> ChangePreview:
+def resolve_import_decisions(
+    preview: ChangePreview,
+    decisions: Sequence[ImportDecision],
+    additions: TaxonomyAdditions | None = None,
+) -> ChangePreview:
     """Stage explicit owner decisions into a new immutable preview."""
     if not preview.taxonomy_fingerprint:
         return preview
@@ -334,6 +345,7 @@ def resolve_import_decisions(preview: ChangePreview, decisions: Sequence[ImportD
         duplicate_candidates=tuple(duplicates),
         issues=preview.issues,
         taxonomy_fingerprint=preview.taxonomy_fingerprint,
+        taxonomy_additions=preview.taxonomy_additions if additions is None else additions,
     )
 
 
@@ -359,6 +371,7 @@ def _alias_matches_description(alias: MerchantAlias, normalized_description: str
 def _prepare_import_metadata(
     applicable_rows: Sequence[RowProposal],
     snapshot: WorkbookSnapshot,
+    additions: TaxonomyAdditions,
 ) -> tuple[
     tuple[ValidationIssue, ...],
     tuple[TransactionLabel, ...],
@@ -367,6 +380,7 @@ def _prepare_import_metadata(
 ]:
     """Validate row assignments and prepare normalized label/alias records."""
     issues: list[ValidationIssue] = []
+    nodes, merchants = merged_registries(snapshot, additions)
     labels: list[TransactionLabel] = []
     aliases_to_write: list[MerchantAlias] = []
     expected_aliases: list[MerchantAlias] = []
@@ -407,8 +421,8 @@ def _prepare_import_metadata(
 
         assignment_issues = validate_import_assignment(
             assignment,
-            snapshot.taxonomy_nodes,
-            snapshot.merchants,
+            nodes,
+            merchants,
         )
         issues.extend(assignment_issues)
         if assignment_issues:
@@ -594,9 +608,14 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
         registry_errors = [issue for issue in snapshot.issues if issue.severity == "error"]
         if registry_errors:
             return (ApplyResult(False, "Workbook classification registry is invalid", tuple(registry_errors)), None)
+        additions = preview.taxonomy_additions or TaxonomyAdditions()
+        addition_issues = validate_additions(additions, snapshot)
+        if addition_issues:
+            return (ApplyResult(False, "New entries are invalid", addition_issues), None)
         classification_issues, new_labels, aliases_to_write, expected_aliases = _prepare_import_metadata(
             applicable_rows,
             snapshot,
+            additions,
         )
         if classification_issues:
             result_issues = list(classification_issues)
@@ -663,6 +682,7 @@ def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan:
     header_rows = plan.header_rows
     workbook = load_workbook(workbook_path, data_only=False)
     try:
+        write_additions(workbook, preview.taxonomy_additions or TaxonomyAdditions())
         for proposal in applicable_rows:
             sheet = workbook[proposal.destination_sheet]
             if proposal.destination_row:
@@ -769,6 +789,7 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
                 "alias_round_trip_failed",
                 "Approved merchant aliases did not survive temporary workbook validation",
             ))
+        issues.extend(additions_round_trip_issues(preview.taxonomy_additions or TaxonomyAdditions(), post_schema))
         return issues
 
     return guarded_workbook_write(

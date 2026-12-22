@@ -24,7 +24,8 @@ from ..sqlite_store import (
     refresh_from_snapshot,
     to_minor_units,
 )
-from ..taxonomy import ClassificationAssignment, taxonomy_fingerprint
+from ..taxonomy import ClassificationAssignment, Merchant, TaxonomyNode, taxonomy_fingerprint
+from ..taxonomy_additions import TaxonomyAdditions, merged_registries, validate_additions
 from ..workbook import read_snapshot
 from .previews import PreviewBusy, PreviewExpired, PreviewRegistry, PreviewRejected, PreviewSession, PreviewUnavailable
 from .schemas import (
@@ -34,6 +35,7 @@ from .schemas import (
     ClusterSummary,
     FoodShareResponse,
     ImportPreview,
+    NewEntry,
     ImportRow,
     MonthlyAnalytics,
     PreviewIssue,
@@ -47,6 +49,26 @@ from .schemas import (
 MAX_PDF_BYTES = 25 * 1024 * 1024
 logger = logging.getLogger(__name__)
 UPLOAD_CHUNK_BYTES = 64 * 1024
+
+
+def additions_from_entries(entries: list[NewEntry]) -> TaxonomyAdditions:
+    # A parented merchant is mapped as a node so validate_additions rejects it (hierarchy_not_allowed).
+    nodes = tuple(
+        TaxonomyNode(e.id, e.dimension, e.display_name, e.parent_id, True)
+        for e in entries if e.dimension != "merchant" or e.parent_id is not None
+    )
+    merchants = tuple(
+        Merchant(e.id, e.display_name, True)
+        for e in entries if e.dimension == "merchant" and e.parent_id is None
+    )
+    return TaxonomyAdditions(nodes, merchants)
+
+
+def _entries_from_additions(additions: TaxonomyAdditions | None) -> list[NewEntry]:
+    additions = additions or TaxonomyAdditions()
+    return [NewEntry(id=n.label_id, dimension=n.dimension, display_name=n.display_name, parent_id=n.parent_id) for n in additions.nodes] + [
+        NewEntry(id=m.merchant_id, dimension="merchant", display_name=m.display_name, parent_id=None) for m in additions.merchants
+    ]
 
 
 class ApiServiceError(Exception):
@@ -296,6 +318,10 @@ class FinanceApiService:
         )
         if session.consumed:
             raise ApiServiceError(409, "preview_consumed", "This preview can no longer be changed.")
+        additions = additions_from_entries(request.new_entries)
+        if validate_additions(additions, snapshot):
+            raise ApiServiceError(422, "invalid_new_entry", "A new Purpose, Flow, Tag or Merchant is invalid or duplicates an existing one.")
+        registry_nodes, registry_merchants = merged_registries(snapshot, additions)
         tx_to_index = _row_decision_index(session.preview)
         duplicate_indexes = {item.proposal_index for item in session.preview.duplicate_candidates}
         seen: set[str] = set()
@@ -321,7 +347,7 @@ class FinanceApiService:
                     rationale="Explicit owner decision",
                     review_status="owner-approved",
                 )
-                if validate_import_assignment(assignment, snapshot.taxonomy_nodes, snapshot.merchants):
+                if validate_import_assignment(assignment, registry_nodes, registry_merchants):
                     raise ApiServiceError(422, "invalid_decision", "The selected Purpose, Flow, Tag, or Merchant is not active and valid.")
             domain_decisions.append(ImportDecision(
                 transaction_id=decision.transaction_id,
@@ -333,7 +359,7 @@ class FinanceApiService:
                 owner_approved=decision.owner_approved,
                 duplicate_decision=decision.duplicate_decision,
             ))
-        updated = resolve_import_decisions(session.preview, domain_decisions)
+        updated = resolve_import_decisions(session.preview, domain_decisions, additions)
         try:
             session = self.previews.resolve(preview_id, updated)
         except PreviewUnavailable as exc:
@@ -404,6 +430,7 @@ class FinanceApiService:
             source_fingerprint=preview.source_fingerprint,
             taxonomy_fingerprint=preview.taxonomy_fingerprint,
             can_apply=self._is_can_apply(preview),
+            new_entries=_entries_from_additions(preview.taxonomy_additions),
         )
 
     def apply(self, preview_id, request) -> ApplyResponse:

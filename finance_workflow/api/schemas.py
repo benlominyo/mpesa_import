@@ -109,6 +109,13 @@ class AssignmentDecision(ApiModel):
     duplicate_decision: Optional[Literal["import", "skip"]] = Field(...)
 
 
+class NewEntry(ApiModel):
+    id: constr(regex=r"^(purpose|flow|tag|merchant)-[0-9a-f]{32}$")
+    dimension: Literal["purpose", "flow", "tag", "merchant"]
+    display_name: constr(min_length=1, max_length=120)
+    parent_id: Optional[constr(max_length=128)] = Field(...)
+
+
 class ImportRow(ApiModel):
     transaction_id: constr(min_length=1, max_length=128)
     date_iso: str
@@ -138,12 +145,14 @@ class ImportPreview(ApiModel):
     source_fingerprint: str
     taxonomy_fingerprint: str
     can_apply: bool
+    new_entries: List[NewEntry]
 
 
 class DecisionRequest(ApiModel):
     source_fingerprint: constr(min_length=1, max_length=128)
     taxonomy_fingerprint: constr(min_length=1, max_length=128)
     decisions: List[AssignmentDecision] = Field(max_items=5000)
+    new_entries: List[NewEntry] = Field(default_factory=list, max_items=200)
 
 
 class ApplyRequest(ApiModel):
