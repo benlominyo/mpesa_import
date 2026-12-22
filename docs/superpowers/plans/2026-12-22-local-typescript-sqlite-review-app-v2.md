@@ -124,7 +124,7 @@ git commit -m "docs(plan): supersede v1 TypeScript review plan with v2"
   - `refresh_from_snapshot(db_path: Path | str, snapshot: WorkbookSnapshot, taxonomy_fingerprint: str) -> CacheRefreshResult`. The fingerprint is now required, with no default.
   - `tests/test_api/test_contract.py::FROZEN_NAME_ALIASES = {"TaxonomyNode": "TaxonomyNodeResponse", "FoodShare": "FoodShareResponse"}`, used by later contract tests.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # tests/test_api/test_contract.py
@@ -155,20 +155,20 @@ def test_refresh_requires_taxonomy_fingerprint(tmp_path):
         refresh_from_snapshot(tmp_path / "i.sqlite3", read_snapshot(create_supported_workbook(tmp_path / "w.xlsx")))
 ```
 
-- [ ] **Step 2: Run the tests**
+- [x] **Step 2: Run the tests**
 
 Run: `.venv/bin/python -m pytest tests/test_api/test_contract.py tests/test_sqlite_store.py -q -p no:cacheprovider`
 Expected: `test_refresh_requires_taxonomy_fingerprint` fails (no TypeError). Any contract mismatch the comparison finds also fails. Record each mismatch.
 
-- [ ] **Step 3: Fix the mismatches**
+- [x] **Step 3: Fix the mismatches**
 - Remove `= ""` from `refresh_from_snapshot`.
 - For each contract mismatch: if the model is right, fix `openapi.json`. If the contract is right, fix the model. A change to `openapi.json` here is a correction to the frozen v1 meaning, not a new version.
 
-- [ ] **Step 4: Run the full Python suite**
+- [x] **Step 4: Run the full Python suite**
 
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/sqlite_store.py finance_workflow/api/openapi.json finance_workflow/api/schemas.py tests/test_api/test_contract.py tests/test_sqlite_store.py
@@ -196,7 +196,7 @@ git commit -m "test(api): tie frozen openapi to live models; require taxonomy fi
   - `FinanceApiService.monthly_analytics(period: str, food_root_id: str | None, flow_mapping: Mapping[str, str]) -> MonthlyAnalytics`
   - With no root, or no leaves under it, `food_share.suppressed_reason == "Mapping required: choose an active Purpose root for Food."`. Flow-mapping problems pass through `build_food_share`'s existing reasons unchanged.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # tests/test_classification_analytics.py
@@ -229,7 +229,7 @@ def test_taxonomy_offers_only_root_flows_and_tags(tmp_path):
     assert "flow_child" not in ids and "flow_out" in ids
 ```
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
 Run: `.venv/bin/python -m pytest tests/test_api tests/test_classification_analytics.py -q -p no:cacheprovider`
 Expected:
@@ -237,7 +237,7 @@ Expected:
 - an unknown query parameter is ignored, so the share is still computed from names
 - `flow_child` is offered
 
-- [ ] **Step 3: Implement the changes**
+- [x] **Step 3: Implement the changes**
 
 Make the changes listed in Interfaces. Build `flow_mapping` from the four parameters, sending a missing one as `""` so `_validated_flow_mapping` reports it. Then:
 - Delete the display-name matching.
@@ -245,11 +245,11 @@ Make the changes listed in Interfaces. Build `flow_mapping` from the four parame
 - Bump both versions to `0.2.0`.
 - Update the health test to expect `"0.2.0"`.
 
-- [ ] **Step 4: Run the full Python suite and the contract tests from Task 1**
+- [x] **Step 4: Run the full Python suite and the contract tests from Task 1**
 
 Expected: all pass. `test_frozen_query_parameters_match_routes` now covers the new parameters.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/analytics.py finance_workflow/api/services.py finance_workflow/api/app.py finance_workflow/api/__init__.py finance_workflow/api/openapi.json tests/test_api/test_transactions_and_taxonomy.py tests/test_api/test_health_and_security.py tests/test_classification_analytics.py
@@ -276,7 +276,7 @@ git commit -m "fix(api): explicit analytics mapping; root-only flow and tag choi
   - `preview_import(..., include_suggestions: bool = True)`. `RowProposal.classification` is `None` on every new import row until `resolve_import_decisions` sets an owner-approved assignment.
 - Consumes: `build_reviewed_dataset(snapshot)`, `fit_local_classifiers(dataset, random_state=42)` and `recommend_classification(description, *, taxonomy, aliases, model, policy)`. `recommend_classification` always returns `"pending"` since `bee13c8`, so no policy workaround is needed.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # tests/test_import_suggestions.py   (statement rows monkeypatched as in tests/test_workbook_operations.py::_one_statement_row)
@@ -311,12 +311,12 @@ test_that("bridge maps a row suggestion separately from the decision", {
 })
 ```
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
 Run: the Python command on `tests/test_import_suggestions.py`, then the R command.
 Expected: the new fields don't exist yet.
 
-- [ ] **Step 3: Implement the changes**
+- [x] **Step 3: Implement the changes**
 - Fit once per call when `include_suggestions` is set and the dataset is not empty.
 - For each row, call `recommend_classification`. Map its result to a `ClassificationSuggestion` when it has a Purpose or a merchant. Otherwise set `abstention_reason` to its rationale, truncated to 300 characters.
 - Stop assigning `classification=rule_assignment`.
@@ -324,11 +324,11 @@ Expected: the new fields don't exist yet.
 - In R, read `suggestion` where it read `classification` for hints.
 - Add `abstention_reason` to `openapi.json`. This is part of the 0.2.0 contract, so don't bump the version again.
 
-- [ ] **Step 4: Run all three suites and the contract tests**
+- [x] **Step 4: Run all three suites and the contract tests**
 
 Expected: all pass. Existing apply tests still refuse rows that have no owner decision (`purpose_review_required`).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/models.py finance_workflow/operations.py finance_workflow/api/services.py finance_workflow/api/schemas.py finance_workflow/api/openapi.json R/modules/import_review.R R/app.R tests/test_import_suggestions.py R/tests/testthat/test-python-bridge.R
@@ -356,7 +356,7 @@ git commit -m "feat(import): separate pending suggestions from owner decisions"
   - `client.ts` exports `apiClient` with `health()`, `status()`, `refresh()`, `transactions(query)`, `taxonomy()`, `createPreview(file: File)`, `getPreview(id)`, `saveDecisions(id, body)`, `apply(id, body)` and `monthlyAnalytics(query)`. All use relative `/api/v1/...` URLs. A non-2xx response throws `ApiProblem { status: number; code: string; message: string }`.
   - `serve_synthetic_api.py <tmpdir>` writes `create_supported_workbook` into `tmpdir` and runs `finance_workflow.api` on `127.0.0.1:8765` with the SQLite index in `tmpdir`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 // web/tests/api_client.test.ts  (fetch mocked)
@@ -375,29 +375,29 @@ test("refresh through the dev proxy returns 200", async ({ request }) => {      
 });
 ```
 
-- [ ] **Step 2: Scaffold, regenerate the types, and confirm the tests fail**
+- [x] **Step 2: Scaffold, regenerate the types, and confirm the tests fail**
 
 Run: `cd web && npm ci && npm run check:api-types`
 Expected: before regenerating, the diff check fails (missing 400 and 422 codes). After `npm run generate:api-types`, it passes.
 Then run `npm run test:unit`. Expected: fails, because `client.ts` is missing.
 
-- [ ] **Step 3: Implement the client, the app shell and the help disclosure**
+- [x] **Step 3: Implement the client, the app shell and the help disclosure**
 
 Help controls are `<button aria-expanded aria-controls>`. The layout has a visible focus style and works at narrow width. State lives in memory only.
 
-- [ ] **Step 4: Add the `web` CI job**
+- [x] **Step 4: Add the `web` CI job**
 
 On `ubuntu-latest`:
 1. `actions/setup-node@v4` with `node-version: 22` and an npm cache keyed on `web/package-lock.json`.
 2. `npm ci`, `npm run check:api-types`, `npm run typecheck`, `npm run test:unit`, `npm run build`.
 3. Python setup with `requirements-dev.txt`, `npx playwright install --with-deps chromium`, then `npm run test:e2e`.
 
-- [ ] **Step 5: Verify**
+- [x] **Step 5: Verify**
 
 Run: `npm run typecheck && npm run test:unit && npm run build && npm run test:e2e`
 Expected: all pass. Then push and confirm the `web` job is green with `gh run list --limit 1`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add web .github/workflows/tests.yml .gitignore
@@ -424,7 +424,7 @@ git commit -m "feat(web): vite scaffold, generated types, typed client, pinned d
   - `ClassificationForm`: native `<select>` for Purpose (active leaves only, labelled by path), optional Flow, optional Merchant, and multi-select Tags. Each has a persistent label and help text.
 - The ledger page is read-only. It offers no edit control, and it links to the R dashboard for edits.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 // web/tests/money.test.ts
@@ -446,22 +446,22 @@ test("ledger offers no edit control", ...)   // no input/select inside ledger ro
 test("each control keeps its value after mouse and keyboard selection", ...)
 ```
 
-- [ ] **Step 2: Run the unit tests and confirm they fail**
+- [x] **Step 2: Run the unit tests and confirm they fail**
 
 Run: `npm run test:unit`
 Expected: the modules are missing.
 
-- [ ] **Step 3: Implement the pages**
+- [x] **Step 3: Implement the pages**
 - A 25-row paginated ledger with search. Update table rows in place, so a focused control is never replaced.
 - Show loading, empty, error and success states.
 - Use a semantic table with a caption and column headers.
 
-- [ ] **Step 4: Run the unit and e2e tests and the build**
+- [x] **Step 4: Run the unit and e2e tests and the build**
 
 Run: `npm run test:unit && npm run test:e2e -- ledger.spec.ts review-controls.spec.ts && npm run build`
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/src web/tests web/e2e
@@ -485,7 +485,7 @@ git commit -m "feat(web): read-only ledger and classification controls"
   - `ImportRow.suggestion` and `ImportRow.abstention_reason` (Task 3)
 - Produces: `ImportReviewState { previewId; sourceFingerprint; taxonomyFingerprint; rows: Map<string, RowChoice>; selected: Set<string>; phase: "editing" | "staged" | "applying" | "applied" | "stale" | "expired" | "unknown_result" }`. Reducers are `selectRows`, `applyBatch(values)`, `setDuplicate(id, choice)`, `markStale()` and `onApplyResult(result | ApiProblem | NetworkError)`.
 
-- [ ] **Step 1: Write the failing state tests**
+- [x] **Step 1: Write the failing state tests**
 
 ```ts
 // web/tests/bulk_review.test.ts
@@ -500,18 +500,18 @@ test("lost apply response refreshes status and never re-posts", ...)    // Revie
 test("409 preview_consumed shows already-applied guidance", ...)
 ```
 
-- [ ] **Step 2: Run them and confirm they fail**
+- [x] **Step 2: Run them and confirm they fail**
 
 Run: `npm run test:unit`
 
-- [ ] **Step 3: Implement the import screens**
+- [x] **Step 3: Implement the import screens**
 - File picker: send the bytes, then drop them from memory. Show the name and size only.
 - Review table: filters for unresolved, suggested, abstained, duplicate and conflict rows. The suggestion area is visually separate from the decision.
 - Batch: first show the exact row count and the values, then ask for confirmation.
 - Duplicates: each needs Import or Skip. Skipped rows are struck through and counted.
 - Complete-preview screen: included and skipped counts, unresolved blockers, and rule/model/manual counts. The final Apply needs its own confirmation and stays disabled unless `can_apply` is true.
 
-- [ ] **Step 4: Write and run the e2e test**
+- [x] **Step 4: Write and run the e2e test**
 
 ```ts
 // web/e2e/import-review.spec.ts
@@ -522,7 +522,7 @@ test("stale workbook blocks apply and keeps choices", ...)   // Review Focus 4: 
 Run: `npm run test:unit && npm run test:e2e -- import-review.spec.ts`, then the Python suite.
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/src web/tests web/e2e
@@ -543,7 +543,7 @@ git commit -m "feat(web): import review with explicit batch decisions and guarde
 - Consumes: `apiClient.monthlyAnalytics({ period, food_root_id, flow_expense, flow_income, flow_transfer, flow_refund })` (Task 2), and `taxonomy()` for the choices.
 - Produces: a page with a period picker, a Purpose-root picker and four Flow pickers. A Flow may be chosen only once across the four. It shows totals through `formatKes`, classified and unclassified counts, the food share with its denominator and suppressed reason, and an exploratory cluster count labelled "provisional". It never shows rows.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 test("no mapping shows the server's mapping-required reason", ...)
@@ -556,17 +556,17 @@ def test_monthly_sql_for_empty_month_is_zero(tmp_path): ...      # income_minor 
 def test_monthly_sql_matches_python_for_text_dated_rows(tmp_path): ...  # create_period_alias_workbook; SQL totals == money pulse totals in minor units
 ```
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
-- [ ] **Step 3: Implement the page and write `docs/sql-learning.md`**
+- [x] **Step 3: Implement the page and write `docs/sql-learning.md`**
 
 The doc covers parameterized SELECT and WHERE, GROUP BY with sums and counts, and JOIN across `transactions`, `taxonomy_nodes` and `transaction_labels`. It explains `*_minor` and `pending` versus `owner-approved`. Every example builds its own synthetic database with `create_supported_workbook` and `refresh_from_snapshot`.
 
-- [ ] **Step 4: Run the tests and the build**
+- [x] **Step 4: Run the tests and the build**
 
 Run: `npm run test:unit && npm run build`, then the Python suite.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web/src web/tests docs/sql-learning.md tests/test_sqlite_store.py
@@ -588,7 +588,7 @@ git commit -m "feat(web): analytics with explicit mapping; SQL learning path"
   - `/api/...` keeps its Host and Origin checks.
   - The start command is unchanged: `python -m finance_workflow.api --workbook PATH`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_built_app_is_served_from_api_origin(tmp_path):
@@ -598,22 +598,22 @@ def test_api_guards_unchanged_when_ui_is_served(tmp_path):
 def test_cli_still_rejects_non_loopback_bind(): ...
 ```
 
-- [ ] **Step 2: Run the tests and confirm they fail**
+- [x] **Step 2: Run the tests and confirm they fail**
 
 Expected: `create_app` doesn't accept `web_dist` yet.
 
-- [ ] **Step 3: Implement `web_dist` and write the docs**
+- [x] **Step 3: Implement `web_dist` and write the docs**
 - Node prerequisite, then `cd web && npm ci && npm run build`.
 - The start command, then open `http://127.0.0.1:8765/`.
 - Dev mode: run the API, then `npm run dev`, then open `http://127.0.0.1:5173`.
 - Stop with Ctrl-C. Stale-index recovery is Refresh. If needed, delete `local-data/finance.sqlite3`, since it rebuilds.
 - Suggestions are never approvals. Ledger edits stay in the R dashboard. The R dashboard and the preview-only CLI remain available.
 
-- [ ] **Step 4: Run all three suites and the web build**
+- [x] **Step 4: Run all three suites and the web build**
 
 Run: the Python, MCP and R commands, then `cd web && npm run build`, then `git diff --check`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add finance_workflow/api/app.py tests/test_api/test_static_app_and_startup.py README.md docs/quickstart.md docs/cheatsheet.md
@@ -628,25 +628,25 @@ git commit -m "feat(api): serve built UI from the API origin; document start, de
 - Modify: this plan (ticks)
 - Modify: `docs/audits/2026-12-21-ponytail-audit.md` (append "TypeScript app v2": R1–R10, each with its commit)
 
-- [ ] **Step 1: Run every suite**
+- [x] **Step 1: Run every suite**
 
 Run the Python, MCP and R commands, then `cd web && npm ci && npm run check:api-types && npm run typecheck && npm run test:unit && npm run build && npm run test:e2e`.
 Expected: all pass. Record the counts.
 
-- [ ] **Step 2: Check privacy and exposure**
+- [x] **Step 2: Check privacy and exposure**
 - `grep -rn "localStorage\|sessionStorage\|indexedDB\|console\.\(log\|info\|debug\)" web/src` → no hits.
 - Check that a foreign-Host read and a foreign-Origin write both get 403, through both the API origin and the dev proxy.
 - Run `git status --short --ignored web local-data` and confirm the build and data artifacts are ignored.
 
-- [ ] **Step 3: Check Excel preservation on generated fixtures**
+- [x] **Step 3: Check Excel preservation on generated fixtures**
 
 Cancel, a stale preview, a duplicate Skip and a cache-refresh failure must each leave the workbook bytes unchanged. Only a confirmed apply may change them.
 
-- [ ] **Step 4: Check that both UIs still work**
+- [x] **Step 4: Check that both UIs still work**
 
 The R dashboard starts and passes its suite. The TypeScript app supports refresh, browse, preview, explicit and batch acceptance, Import/Skip, apply, analytics, and stale recovery.
 
-- [ ] **Step 5: Run `git diff --check` and inspect the full branch diff**
+- [x] **Step 5: Run `git diff --check` and inspect the full branch diff**
 
 Then append the audit section, commit, and push:
 

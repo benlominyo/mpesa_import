@@ -405,3 +405,31 @@ Verification at close-out:
 - Probe: re-importing a text-dated row gives 1 duplicate candidate (evidence `date, description, income`). Money pulse reports 10.0 for each month.
 
 Still open from the first audit: the "workbook stays open after a read error" detail was lost and never reproduced; `types.ts` regeneration and TypeScript money typing wait for the TypeScript work.
+
+## TypeScript app v2 (2026-12-22)
+
+The v2 plan (`docs/superpowers/plans/2026-12-22-local-typescript-sqlite-review-app-v2.md`) ran on branch `feat/ts-review-app-v2`. It resolved the ten findings from the re-audit of the v1 plan.
+
+| # | Finding | Status | Commit |
+|---|---|---|---|
+| R1 | v1 plan recreated existing Task 3 files and described a mutation-only Host check | Fixed in the v2 plan header and Global Constraints | `c0e6a95` |
+| R2 | Analytics guessed Flow and Food meanings from display names | Fixed: explicit mapping query parameters; food share says "Mapping required" without one (contract 0.2.0) | `542dfd2` |
+| R3 | `types.ts` stale against `openapi.json`; nothing tied `schemas.py` to the contract | Fixed: contract test compares frozen and live models; `types.ts` regenerated and checked in CI with `check:api-types` | `04ff134`, `8cb61a5` |
+| R4 | Vite proxy not pinned, so mutations would fail with 403 | Fixed: proxy targets `127.0.0.1`, `changeOrigin: false`, strict port 5173; e2e round-trip returns 200 | `8cb61a5` |
+| R5 | v1 Review Focus pinned tests to the wrong tasks | Fixed in the v2 plan's Review Focus | `c0e6a95` |
+| R6 | Two suggestion sources: the API read hints from `proposal.classification` | Fixed: `RowProposal.suggestion` and `abstention_reason` are the only source; `classification` holds owner decisions only | `600b882` |
+| R7 | `refresh_from_snapshot` defaulted the taxonomy fingerprint to `""` | Fixed: the argument is required | `04ff134` |
+| R8 | v1 plan restated the contract in prose that drifted | Fixed: v2 points only to `openapi.json` | `c0e6a95` |
+| R9 | `GET /taxonomy` offered nested Flows and Tags that validation rejects | Fixed: root-only choices | `542dfd2` |
+| R10 | No ledger-edit endpoint, but v1 implied ledger editing | Resolved by scope: the TypeScript ledger is read-only and links to the R dashboard | `8709fe8` |
+
+Delivered: Vite/TypeScript app (`8cb61a5`), read-only ledger and classification controls (`8709fe8`), import review with confirmed batch decisions and a single-send Apply (`748c23f`), analytics with explicit mapping plus `docs/sql-learning.md` (`7949e61`), and the built UI served from the API origin, with docs (`23c8f8a`).
+
+### Verification at close-out
+
+- Suites: Python 282 passed (MCP excluded), MCP 4 passed, R 160 passed. Web: `check:api-types`, typecheck and build pass; 40 unit tests and 10 Playwright tests passed (Chrome channel on macOS 12, because Playwright ships no Chromium build for it).
+- Privacy: no `localStorage`, `sessionStorage`, `indexedDB` or `console.log/info/debug` in `web/src`. The client never logs bodies or query values (unit test).
+- Exposure: a foreign Host read and a foreign Origin write get 403 through the API origin (Python) and through the dev proxy (Playwright).
+- Excel bytes: preview, staging a duplicate Skip, a cache-refresh failure and a stale apply leave the workbook bytes unchanged. A cancelled Apply dialog changes nothing (Playwright). Only a confirmed apply changes the bytes.
+- Both UIs: the R dashboard starts on a synthetic workbook and its suite passes. The TypeScript app's refresh, browse, preview, explicit and batch approval, Import/Skip, apply, analytics and stale recovery are covered by unit and e2e tests.
+- Not checked: a real M-Pesa statement; the app driven on Windows; the `web` CI job's Playwright step since the final push.

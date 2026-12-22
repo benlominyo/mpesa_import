@@ -19,3 +19,10 @@ test("app shell loads and shows the index status", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Finance review" })).toBeVisible();
   await expect(page.locator(".status-line")).not.toHaveText("Checking the workbook index…");
 });
+
+test("a foreign Host through the dev proxy is refused", async ({ request }) => {
+  const r = await request.get("http://127.0.0.1:5173/api/v1/transactions", {
+    headers: { Host: "evil.example" },
+  });
+  expect(r.status()).toBe(403);
+});

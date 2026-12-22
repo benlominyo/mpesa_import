@@ -1,4 +1,7 @@
-"""Write a synthetic fixture workbook to DIR/synthetic.xlsx.
+"""Write a synthetic fixture workbook to DIR/workbooks/synthetic.xlsx.
+
+The extra folder keeps the import log (written to <workbook>/../../local-data)
+inside DIR.
 
 Usage: write_workbook.py DIR NAME. Playwright specs call this to swap the
 workbook the running e2e API reads, then refresh the index.
@@ -47,8 +50,10 @@ FIXTURES = {
 
 
 def write_workbook(directory: Path, name: str) -> Path:
-    path = directory / "synthetic.xlsx"
-    tmp = directory / "synthetic.tmp.xlsx"
+    folder = directory / "workbooks"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "synthetic.xlsx"
+    tmp = folder / "synthetic.tmp.xlsx"
     FIXTURES[name](tmp)
     tmp.replace(path)  # atomic, so the API never reads a half-written file
     return path

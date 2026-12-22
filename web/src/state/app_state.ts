@@ -3,8 +3,8 @@ import type { components } from "../api/types";
 export type WorkbookStatus = components["schemas"]["WorkbookStatus"];
 
 /**
- * App-wide state. In memory only: finance data never goes to localStorage,
- * sessionStorage or IndexedDB.
+ * App-wide state. In memory only: finance data is never written to browser
+ * storage.
  */
 export interface AppState {
   status: WorkbookStatus | null;

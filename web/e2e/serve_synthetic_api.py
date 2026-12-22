@@ -2,7 +2,7 @@
 
 Usage: serve_synthetic_api.py [TMPDIR] [--port PORT] [--fixture NAME]
 Without TMPDIR a fresh temporary directory is used. The workbook is always
-TMPDIR/synthetic.xlsx and the bind host is always 127.0.0.1. Only generated
+TMPDIR/workbooks/synthetic.xlsx and the bind host is always 127.0.0.1. Only generated
 fixtures are written; never point this at real finance data.
 """
 
