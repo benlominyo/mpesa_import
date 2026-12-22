@@ -1,5 +1,6 @@
 import "./styles.css";
 import { ApiProblem, apiClient } from "./api/client";
+import { createImportPage } from "./features/import/import_page";
 import { createLedgerPage } from "./features/ledger/ledger_page";
 import { appStore, type AppState } from "./state/app_state";
 
@@ -27,6 +28,7 @@ function lazyPage(id: string, title: string, build: () => { element: HTMLElement
 }
 
 pages.push(lazyPage("ledger", "Ledger", createLedgerPage));
+pages.push(lazyPage("import", "Import", createImportPage));
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
   const node = document.createElement(tag);

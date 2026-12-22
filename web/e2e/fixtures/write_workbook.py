@@ -14,7 +14,36 @@ sys.path.insert(0, str(REPO))
 
 from tests.fixtures.workbooks import create_period_alias_workbook, create_supported_workbook  # noqa: E402
 
-FIXTURES = {"supported": create_supported_workbook, "period_alias": create_period_alias_workbook}
+
+
+def create_import_review_workbook(path: Path) -> Path:
+    """The supported workbook plus a small Purpose tree and one merchant alias."""
+    from openpyxl import load_workbook
+
+    create_supported_workbook(path)
+    book = load_workbook(path)
+    taxonomy = book["Taxonomy"]
+    for row in (
+        ["purpose_household", "purpose", "Household", None, True],
+        ["purpose_groceries", "purpose", "Groceries", "purpose_household", True],
+        ["purpose_transport", "purpose", "Transport", "purpose_household", True],
+    ):
+        taxonomy.append(row)
+    taxonomy.tables["TaxonomyTable"].ref = "A1:E4"
+    book["Merchants"].append(["merchant_market", "Synthetic Market", True])
+    book["Merchants"].tables["MerchantsTable"].ref = "A1:C2"
+    book["Merchant Aliases"].append(["alias_market", "merchant_market", "synthetic market", "prefix", True])
+    book["Merchant Aliases"].tables["MerchantAliasesTable"].ref = "A1:E2"
+    book.save(path)
+    book.close()
+    return path
+
+
+FIXTURES = {
+    "supported": create_supported_workbook,
+    "period_alias": create_period_alias_workbook,
+    "import_review": create_import_review_workbook,
+}
 
 
 def write_workbook(directory: Path, name: str) -> Path:

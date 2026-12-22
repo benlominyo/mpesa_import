@@ -1,0 +1,109 @@
+import { describe, expect, test } from "vitest";
+import { batchSummary, decisionsFor, filterRows, groupBySuggestion, reviewCounts } from "../src/features/import/bulk_review";
+import { applyBatch, createImportState, selectRows, setDuplicate, setRow } from "../src/features/import/import_state";
+import { preview, row, suggestion } from "./import_fixtures";
+
+const values = { purposeLeafId: "rent", flowId: null, tagIds: [], merchantId: null, duplicate: null };
+
+describe("bulk review", () => {
+  test("bulk decision only updates selected rows", () => {
+    let state = createImportState(preview([row("a"), row("b"), row("c")]));
+    state = selectRows(state, ["a", "c"], true);
+    const summary = batchSummary(state, values);
+    expect(summary).toEqual({ count: 2, ids: ["a", "c"], values });
+    state = applyBatch(state, values);
+    expect(state.rows.get("a")).toEqual({ values, approved: true });
+    expect(state.rows.get("c")).toEqual({ values, approved: true });
+    expect(state.rows.get("b")!.approved).toBe(false);
+    expect(state.rows.get("b")!.values.purposeLeafId).toBeNull();
+  });
+
+  test("a batch without a Purpose is refused", () => {
+    let state = selectRows(createImportState(preview([row("a")])), ["a"], true);
+    expect(() => applyBatch(state, { ...values, purposeLeafId: null })).toThrow(/Purpose/);
+  });
+
+  test("a batch never approves a skipped duplicate", () => {
+    let state = createImportState(preview([row("a", { duplicate_candidate: true }), row("b")]));
+    state = setDuplicate(state, "a", "skip");
+    state = applyBatch(selectRows(state, ["a", "b"], true), values);
+    expect(state.rows.get("a")!.approved).toBe(false);
+    expect(state.rows.get("a")!.values.duplicate).toBe("skip");
+    expect(state.rows.get("b")!.approved).toBe(true);
+  });
+
+  test("suggestion never pre-fills an approved decision", () => {
+    const state = createImportState(preview([row("a", { suggestion: suggestion(), abstention_reason: null })]));
+    expect(state.rows.get("a")).toEqual({
+      values: { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null },
+      approved: false,
+    });
+    expect(decisionsFor(state)[0]).toMatchObject({ owner_approved: false, purpose_leaf_id: null });
+  });
+
+  test("an owner decision already staged on the server is kept", () => {
+    const decision = {
+      transaction_id: "a", purpose_leaf_id: "rent", flow_id: null, tag_ids: ["t"], merchant_id: null,
+      owner_approved: true, duplicate_decision: null,
+    };
+    const state = createImportState(preview([row("a", { decision })]));
+    expect(state.rows.get("a")).toEqual({ values: { ...values, tagIds: ["t"] }, approved: true });
+  });
+
+  test("rows with different suggested merchants are not grouped for one batch", () => {
+    const rows = [
+      row("a", { suggestion: suggestion({ merchant_id: "m1" }) }),
+      row("b", { suggestion: suggestion({ merchant_id: "m2" }) }),
+      row("c", { suggestion: suggestion({ merchant_id: "m1" }) }),
+      row("d"),
+    ];
+    const groups = groupBySuggestion(rows);
+    expect(groups.map((g) => g.ids)).toEqual([["a", "c"], ["b"]]);
+    expect(groups[0]!.values).toMatchObject({ merchantId: "m1", purposeLeafId: "groceries" });
+  });
+
+  test("duplicate choices are independent per row", () => {
+    let state = createImportState(preview([
+      row("a", { duplicate_candidate: true }), row("b", { duplicate_candidate: true }),
+    ]));
+    state = setDuplicate(state, "a", "skip");
+    state = setDuplicate(state, "b", "import");
+    expect(state.rows.get("a")!.values.duplicate).toBe("skip");
+    expect(state.rows.get("b")!.values.duplicate).toBe("import");
+    expect(() => setDuplicate(createImportState(preview([row("x")])), "x", "skip")).toThrow();
+  });
+
+  test("decisions send all seven keys, duplicate choice only for candidates", () => {
+    let state = createImportState(preview([row("a", { duplicate_candidate: true }), row("b")]));
+    state = setDuplicate(state, "a", "import");
+    state = setRow(state, "b", values, true);
+    const decisions = decisionsFor(state);
+    for (const d of decisions) expect(Object.keys(d)).toHaveLength(7);
+    expect(decisions[0]!.duplicate_decision).toBe("import");
+    expect(decisions[1]).toMatchObject({ duplicate_decision: null, owner_approved: true, purpose_leaf_id: "rent" });
+  });
+
+  test("approval is dropped when the Purpose is cleared", () => {
+    const state = setRow(createImportState(preview([row("a")])), "a", { ...values, purposeLeafId: null }, true);
+    expect(state.rows.get("a")!.approved).toBe(false);
+  });
+
+  test("filters and counts", () => {
+    const rows = [
+      row("unresolved"),
+      row("suggested", { suggestion: suggestion({ assignment_method: "model", confidence: 0.6 }), abstention_reason: null }),
+      row("dup", { duplicate_candidate: true }),
+      row("conflict", { suggestion: suggestion(), abstention_reason: null }),
+    ];
+    let state = createImportState(preview(rows));
+    state = setRow(state, "suggested", { ...values, purposeLeafId: "groceries", merchantId: "merchant_a" }, true);
+    state = setRow(state, "conflict", values, true);
+    state = setDuplicate(state, "dup", "skip");
+    expect(filterRows(state, "unresolved").map((r) => r.transaction_id)).toEqual(["unresolved"]);
+    expect(filterRows(state, "suggested").map((r) => r.transaction_id)).toEqual(["suggested", "conflict"]);
+    expect(filterRows(state, "abstained").map((r) => r.transaction_id)).toEqual(["unresolved", "dup"]);
+    expect(filterRows(state, "duplicate").map((r) => r.transaction_id)).toEqual(["dup"]);
+    expect(filterRows(state, "conflict").map((r) => r.transaction_id)).toEqual(["conflict"]);
+    expect(reviewCounts(state)).toEqual({ included: 3, skipped: 1, unresolved: 1, rule: 0, model: 1, manual: 1 });
+  });
+});

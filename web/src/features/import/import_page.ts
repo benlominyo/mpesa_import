@@ -1,0 +1,277 @@
+import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
+import type { components } from "../../api/types";
+import { helpDisclosure } from "../../components/help_disclosure";
+import { createClassificationForm } from "../review/classification_form";
+import { activePurposeLeaves } from "../review/review_state";
+import { confirmAction } from "./apply_confirmation";
+import { batchSummary, groupBySuggestion, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
+import { describeValues, createImportTable, type Labels } from "./import_table";
+import {
+  applyAllowed, applyBatch, createImportState, runApply, selectRows, setDuplicate, setRow, stageDecisions,
+  type ImportReviewState,
+} from "./import_state";
+
+type Taxonomy = components["schemas"]["TaxonomyResponse"];
+
+const FILTERS: [RowFilter, string][] = [
+  ["all", "All rows"], ["unresolved", "Needs a decision"], ["suggested", "Has a suggestion"],
+  ["abstained", "No suggestion"], ["duplicate", "Possible duplicates"], ["conflict", "Differs from suggestion"],
+];
+
+function labelsFor(taxonomy: Taxonomy): Labels {
+  const purposes = new Map(activePurposeLeaves(taxonomy.purpose_tree).map((l) => [l.id, l.path]));
+  const byId = (choices: { id: string; display_name: string }[]) => new Map(choices.map((c) => [c.id, c.display_name]));
+  const flows = byId(taxonomy.flow_choices);
+  const merchants = byId(taxonomy.merchant_choices);
+  const tags = byId(taxonomy.tag_choices);
+  return {
+    purpose: (id) => (id ? purposes.get(id) ?? id : "not chosen"),
+    flow: (id) => (id ? flows.get(id) ?? id : "none"),
+    merchant: (id) => (id ? merchants.get(id) ?? id : "none"),
+    tag: (id) => tags.get(id) ?? id,
+  };
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function button(text: string, secondary = false) {
+  const b = el("button", secondary ? "button secondary" : "button", text);
+  b.type = "button";
+  return b;
+}
+
+function formatSize(bytes: number) {
+  return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function createImportPage(client: ApiClient = apiClient) {
+  const element = el("section", "import-page");
+  element.setAttribute("aria-labelledby", "import-heading");
+  const heading = el("h2", undefined, "Import a statement");
+  heading.id = "import-heading";
+
+  // Upload
+  const upload = el("form", "upload-form");
+  const fileLabel = el("label", undefined, "M-Pesa statement (PDF)");
+  const file = el("input");
+  file.type = "file";
+  file.id = "statement-file";
+  file.accept = "application/pdf,.pdf";
+  file.required = true;
+  fileLabel.htmlFor = file.id;
+  const submit = el("button", "button", "Create preview");
+  submit.type = "submit";
+  const uploadHelp = helpDisclosure("statement upload",
+    "The PDF is sent only to the local API on this computer to build a preview. Nothing is written to the workbook until you apply.", file);
+  const fileInfo = el("p", "file-info");
+  upload.append(fileLabel, file, submit, uploadHelp.button, uploadHelp.panel, fileInfo);
+
+  const message = el("p", "load-state");
+  message.setAttribute("role", "status");
+  message.setAttribute("aria-live", "polite");
+  const review = el("div", "review-area");
+  element.append(heading, upload, message, review);
+
+  let taxonomy: Taxonomy | null = null;
+  let state: ImportReviewState | null = null;
+  let filter: RowFilter = "all";
+  let render: (() => void) | null = null;
+
+  const say = (text: string, tone: "ok" | "warn" | "muted") => {
+    message.textContent = text;
+    message.dataset.tone = tone;
+  };
+
+  const showReview = (initial: ImportReviewState, tax: Taxonomy) => {
+    state = initial;
+    filter = "all";
+    const labels = labelsFor(tax);
+
+    const issues = el("ul", "issues");
+    for (const issue of initial.preview.issues) {
+      if (issue.code === "duplicate_review_required") continue;
+      issues.append(el("li", `issue ${issue.severity}`, `${issue.severity === "error" ? "Blocking" : "Note"}: ${issue.message}`));
+    }
+
+    // Summary and actions
+    const summary = el("section", "summary");
+    summary.setAttribute("aria-labelledby", "summary-heading");
+    const summaryHeading = el("h3", undefined, "Review summary");
+    summaryHeading.id = "summary-heading";
+    const counts = el("dl", "counts");
+    const stage = button("Save decisions");
+    const apply = button("Apply reviewed rows");
+    const applyNote = el("p", "help-text");
+    summary.append(summaryHeading, counts, stage, apply, applyNote);
+
+    // Batch tools
+    const batch = el("section", "batch");
+    batch.setAttribute("aria-labelledby", "batch-heading");
+    const batchHeading = el("h3", undefined, "Decide several rows at once");
+    batchHeading.id = "batch-heading";
+    const groups = el("ul", "groups");
+    for (const group of groupBySuggestion(initial.preview.rows)) {
+      const li = el("li");
+      const text = `${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"} with the same suggestion: ${describeValues(labels, group.values)}`;
+      const pick = button("Select these rows", true);
+      pick.addEventListener("click", () => update((s) => selectRows(selectRows(s, s.selected, false), group.ids, true)));
+      const accept = button("Accept this suggestion for these rows", true);
+      accept.disabled = !group.values.purposeLeafId;
+      accept.addEventListener("click", async () => {
+        if (!state) return;
+        const ok = await confirmAction({
+          title: `Approve the suggestion for ${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"}?`,
+          lines: [describeValues(labels, group.values), "This approves the values on each row. Nothing is written until you apply."],
+          confirmLabel: `Approve ${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"}`,
+        });
+        if (ok) update((s) => applyBatch(selectRows(selectRows(s, s.selected, false), group.ids, true), suggestionValues(
+          s.preview.rows.find((r) => r.transaction_id === group.ids[0])!.suggestion!,
+        )));
+      });
+      li.append(text, " ", pick, " ", accept);
+      groups.append(li);
+    }
+    const batchForm = createClassificationForm(tax, { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null });
+    const selectedCount = el("p", "selected-count");
+    const selectShown = button("Select all shown rows", true);
+    const clearSelection = button("Clear selection", true);
+    const setBatch = button("Set these values on selected rows");
+    batch.append(batchHeading, groups, selectedCount, selectShown, clearSelection, batchForm.element, setBatch);
+
+    // Filter
+    const filterWrap = el("div", "filter");
+    const filterLabel = el("label", undefined, "Show");
+    const filterSelect = el("select");
+    filterSelect.id = "row-filter";
+    filterLabel.htmlFor = filterSelect.id;
+    for (const [value, text] of FILTERS) filterSelect.append(new Option(text, value));
+    filterWrap.append(filterLabel, filterSelect);
+
+    const table = createImportTable(initial.preview, tax, labels, {
+      onSelect: (id, selected) => update((s) => selectRows(s, [id], selected), false),
+      onValues: (id, values, approved) => update((s) => setRow(s, id, values, approved)),
+      onDuplicate: (id, choice) => update((s) => setDuplicate(s, id, choice)),
+      onUseSuggestion: (id) => update((s) => {
+        const row = s.preview.rows.find((r) => r.transaction_id === id)!;
+        return setRow(s, id, suggestionValues(row.suggestion!), true);
+      }),
+    });
+
+    review.replaceChildren(issues, summary, batch, filterWrap, table.element);
+
+    render = () => {
+      if (!state) return;
+      const c = reviewCounts(state);
+      counts.replaceChildren();
+      for (const [term, value] of [
+        ["Rows to import", c.included], ["Skipped duplicates", c.skipped], ["Still need a decision", c.unresolved],
+        ["Accepted rule suggestions", c.rule], ["Accepted model suggestions", c.model], ["Chosen by you", c.manual],
+      ] as const) counts.append(el("dt", undefined, term), el("dd", undefined, String(value)));
+      const locked = !(state.phase === "editing" || state.phase === "staged");
+      stage.disabled = locked;
+      apply.disabled = !applyAllowed(state);
+      apply.textContent = `Apply ${c.included} reviewed ${c.included === 1 ? "row" : "rows"}`;
+      applyNote.textContent = state.phase === "editing"
+        ? "Save decisions first. The server then checks that every row is ready."
+        : state.phase === "staged" && !state.canApply
+          ? "Apply stays off until every included row has an approved Purpose and every duplicate has Import or Skip."
+          : "";
+      selectedCount.textContent = `${state.selected.size} selected`;
+      setBatch.disabled = locked || state.selected.size === 0;
+      selectShown.disabled = clearSelection.disabled = locked;
+      batchForm.element.disabled = locked;
+      filterSelect.value = filter;
+      table.sync(state, filter);
+      if (state.message) say(state.message, state.phase === "applied" || state.phase === "staged" ? "ok" : "warn");
+    };
+
+    filterSelect.addEventListener("change", () => {
+      filter = filterSelect.value as RowFilter;
+      render?.();
+    });
+    selectShown.addEventListener("click", () => update((s) => selectRows(s,
+      [...table.element.tBodies[0]!.rows].filter((tr) => !tr.hidden).map((tr) => tr.dataset.transactionId!), true), false));
+    clearSelection.addEventListener("click", () => update((s) => selectRows(s, s.selected, false), false));
+    setBatch.addEventListener("click", async () => {
+      if (!state) return;
+      const values = batchForm.values();
+      const plan = batchSummary(state, values);
+      if (!values.purposeLeafId) {
+        say("Choose a Purpose in the batch form before setting values on selected rows.", "warn");
+        return;
+      }
+      const ok = await confirmAction({
+        title: `Set and approve these values on ${plan.count} ${plan.count === 1 ? "row" : "rows"}?`,
+        lines: [describeValues(labels, values), "Skipped duplicates stay skipped. Nothing is written until you apply."],
+        confirmLabel: `Set on ${plan.count} ${plan.count === 1 ? "row" : "rows"}`,
+      });
+      if (ok) update((s) => applyBatch(s, values));
+    });
+    stage.addEventListener("click", async () => {
+      if (!state) return;
+      stage.disabled = true;
+      say("Saving decisions…", "muted");
+      state = await stageDecisions(state, client);
+      render?.();
+    });
+    apply.addEventListener("click", async () => {
+      if (!state || !applyAllowed(state)) return;
+      const c = reviewCounts(state);
+      const ok = await confirmAction({
+        title: "Write these rows to the workbook?",
+        lines: [
+          `${c.included} ${c.included === 1 ? "row" : "rows"} will be added to the workbook.`,
+          `${c.skipped} skipped ${c.skipped === 1 ? "duplicate is" : "duplicates are"} left out.`,
+          "A backup is taken first. Close the workbook in Excel before you apply.",
+        ],
+        confirmLabel: "Apply to workbook",
+      });
+      if (!ok || !state) return;
+      apply.disabled = stage.disabled = true;
+      say("Applying…", "muted");
+      state = await runApply(state, client);
+      render?.();
+      if (state.phase === "applied") window.dispatchEvent(new CustomEvent("finance:refreshed"));
+    });
+    render();
+  };
+
+  const update = (change: (s: ImportReviewState) => ImportReviewState, clearMessage = true) => {
+    if (!state) return;
+    try {
+      state = change(state);
+      if (clearMessage && state.message === null) say("Unsaved changes. Save decisions before applying.", "muted");
+    } catch (error) {
+      say(error instanceof Error ? error.message : "That change was not allowed.", "warn");
+    }
+    render?.();
+  };
+
+  upload.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const chosen = file.files?.[0];
+    if (!chosen) return;
+    fileInfo.textContent = `${chosen.name} · ${formatSize(chosen.size)}`;
+    submit.disabled = true;
+    say("Reading the statement…", "muted");
+    try {
+      taxonomy = await client.taxonomy();
+      const preview = await client.createPreview(chosen);
+      showReview(createImportState(preview), taxonomy);
+      say(`Preview ready: ${preview.rows.length} ${preview.rows.length === 1 ? "row" : "rows"} to review.`, "ok");
+    } catch (error) {
+      say(error instanceof ApiProblem ? error.message : "The local API could not be reached.", "warn");
+    } finally {
+      // Drop the file reference so the bytes are not kept in the page.
+      upload.reset();
+      submit.disabled = false;
+    }
+  });
+
+  return { element, load: async () => {} };
+}

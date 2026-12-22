@@ -78,6 +78,18 @@ describe("classification controls", () => {
     });
   });
 
+  test("compact help stays available to screen readers", () => {
+    const form = createClassificationForm(taxonomy, empty, undefined, { compactHelp: true });
+    const help = form.element.querySelector(`#${select(form.element, "purpose").getAttribute("aria-describedby")}`)!;
+    expect(help.classList.contains("visually-hidden")).toBe(true);
+    expect(help.textContent).toMatch(/why/i);
+  });
+
+  test("Tags field is hidden when no Tags exist", () => {
+    const form = createClassificationForm({ ...taxonomy, tag_choices: [] }, empty);
+    expect(select(form.element, "tags").closest<HTMLElement>(".field")!.hidden).toBe(true);
+  });
+
   test("help text states each field's meaning", () => {
     const form = createClassificationForm(taxonomy, empty);
     const helpFor = (name: string) => {

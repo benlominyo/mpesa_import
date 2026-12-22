@@ -17,7 +17,7 @@ interface Option {
   text: string;
 }
 
-function field(form: HTMLElement, prefix: string, name: keyof typeof HELP, label: string, options: Option[], empty: string | null, multiple = false) {
+function field(form: HTMLElement, prefix: string, name: keyof typeof HELP, label: string, options: Option[], empty: string | null, compact: boolean, multiple = false) {
   const wrapper = document.createElement("div");
   wrapper.className = "field";
   const select = document.createElement("select");
@@ -30,11 +30,15 @@ function field(form: HTMLElement, prefix: string, name: keyof typeof HELP, label
   labelEl.textContent = label;
   const help = document.createElement("p");
   help.id = `${select.id}-help`;
-  help.className = "help-text";
+  // Compact forms keep the help for screen readers but hide it on screen.
+  help.className = compact ? "help-text visually-hidden" : "help-text";
   help.textContent = HELP[name];
   select.setAttribute("aria-describedby", help.id);
   if (empty !== null) select.append(new Option(empty, ""));
   for (const option of options) select.append(new Option(option.text, option.id));
+  if (multiple) select.size = Math.min(Math.max(options.length, 2), 5);
+  // A field with nothing to choose (no Tags defined) is left out of view.
+  wrapper.hidden = empty === null && options.length === 0;
   wrapper.append(labelEl, select, help);
   form.append(wrapper);
   return select;
@@ -50,7 +54,9 @@ export function createClassificationForm(
   taxonomy: Taxonomy,
   initial: ClassificationValues,
   onChange?: (values: ClassificationValues) => void,
+  options: { compactHelp?: boolean } = {},
 ) {
+  const compact = options.compactHelp ?? false;
   const prefix = `classification-${++formCount}`;
   const element = document.createElement("fieldset");
   element.className = "classification-form";
@@ -59,13 +65,13 @@ export function createClassificationForm(
   element.append(legend);
 
   const purpose = field(element, prefix, "purpose", "Purpose (required)",
-    activePurposeLeaves(taxonomy.purpose_tree).map((leaf) => ({ id: leaf.id, text: leaf.path })), "Choose a Purpose");
+    activePurposeLeaves(taxonomy.purpose_tree).map((leaf) => ({ id: leaf.id, text: leaf.path })), "Choose a Purpose", compact);
   const flow = field(element, prefix, "flow", "Flow (optional)",
-    taxonomy.flow_choices.map((c) => ({ id: c.id, text: c.display_name })), "No Flow");
+    taxonomy.flow_choices.map((c) => ({ id: c.id, text: c.display_name })), "No Flow", compact);
   const merchant = field(element, prefix, "merchant", "Merchant (optional)",
-    taxonomy.merchant_choices.map((c) => ({ id: c.id, text: c.display_name })), "No Merchant");
+    taxonomy.merchant_choices.map((c) => ({ id: c.id, text: c.display_name })), "No Merchant", compact);
   const tags = field(element, prefix, "tags", "Tags (optional)",
-    taxonomy.tag_choices.map((c) => ({ id: c.id, text: c.display_name })), null, true);
+    taxonomy.tag_choices.map((c) => ({ id: c.id, text: c.display_name })), null, compact, true);
 
   let duplicate = initial.duplicate;
   const values = (): ClassificationValues => ({

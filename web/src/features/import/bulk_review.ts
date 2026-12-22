@@ -1,0 +1,98 @@
+import type { components } from "../../api/types";
+import { buildImportDecision, type AssignmentDecision, type ClassificationValues } from "../review/review_state";
+import type { ImportReviewState } from "./import_state";
+
+type Row = components["schemas"]["ImportRow"];
+type Suggestion = components["schemas"]["Suggestion"];
+
+export type RowFilter = "all" | "unresolved" | "suggested" | "abstained" | "duplicate" | "conflict";
+
+export function suggestionValues(s: Suggestion): ClassificationValues {
+  return { purposeLeafId: s.purpose_leaf_id, flowId: s.flow_id, tagIds: [...s.tag_ids], merchantId: s.merchant_id, duplicate: null };
+}
+
+function sameClassification(a: ClassificationValues, b: ClassificationValues): boolean {
+  return a.purposeLeafId === b.purposeLeafId && a.flowId === b.flowId && a.merchantId === b.merchantId
+    && [...a.tagIds].sort().join("\u0000") === [...b.tagIds].sort().join("\u0000");
+}
+
+function isSkipped(state: ImportReviewState, id: string): boolean {
+  return state.rows.get(id)?.values.duplicate === "skip";
+}
+
+/** Needs a decision: an unset duplicate choice, or an included row without an approved Purpose. */
+export function isUnresolved(state: ImportReviewState, row: Row): boolean {
+  const choice = state.rows.get(row.transaction_id);
+  if (!choice) return true;
+  if (row.duplicate_candidate && choice.values.duplicate === null) return true;
+  return choice.values.duplicate !== "skip" && !choice.approved;
+}
+
+/** The owner chose values that differ from the row's suggestion. */
+export function isConflict(state: ImportReviewState, row: Row): boolean {
+  const choice = state.rows.get(row.transaction_id);
+  if (!row.suggestion || !choice || choice.values.purposeLeafId === null) return false;
+  return !sameClassification(choice.values, suggestionValues(row.suggestion));
+}
+
+export function filterRows(state: ImportReviewState, filter: RowFilter): Row[] {
+  const rows = state.preview.rows;
+  switch (filter) {
+    case "all": return rows;
+    case "unresolved": return rows.filter((r) => isUnresolved(state, r));
+    case "suggested": return rows.filter((r) => r.suggestion !== null);
+    case "abstained": return rows.filter((r) => r.suggestion === null);
+    case "duplicate": return rows.filter((r) => r.duplicate_candidate);
+    case "conflict": return rows.filter((r) => isConflict(state, r));
+  }
+}
+
+export interface SuggestionGroup {
+  key: string;
+  values: ClassificationValues;
+  method: Suggestion["assignment_method"];
+  ids: string[];
+}
+
+/** Rows grouped only when every suggested facet, Merchant included, is identical. */
+export function groupBySuggestion(rows: Row[]): SuggestionGroup[] {
+  const groups = new Map<string, SuggestionGroup>();
+  for (const row of rows) {
+    if (!row.suggestion) continue;
+    const values = suggestionValues(row.suggestion);
+    const key = JSON.stringify([values.purposeLeafId, values.flowId, values.merchantId, [...values.tagIds].sort(), row.suggestion.assignment_method]);
+    const group = groups.get(key) ?? { key, values, method: row.suggestion.assignment_method, ids: [] };
+    group.ids.push(row.transaction_id);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+export function batchSummary(state: ImportReviewState, values: ClassificationValues) {
+  const ids = state.preview.rows.map((r) => r.transaction_id).filter((id) => state.selected.has(id));
+  return { count: ids.length, ids, values };
+}
+
+/** One decision per preview row, every key present; duplicate choice only on candidates. */
+export function decisionsFor(state: ImportReviewState): AssignmentDecision[] {
+  return state.preview.rows.map((row) => {
+    const choice = state.rows.get(row.transaction_id)!;
+    const values = { ...choice.values, duplicate: row.duplicate_candidate ? choice.values.duplicate : null };
+    return buildImportDecision(row.transaction_id, values, choice.approved);
+  });
+}
+
+export function reviewCounts(state: ImportReviewState) {
+  const counts = { included: 0, skipped: 0, unresolved: 0, rule: 0, model: 0, manual: 0 };
+  for (const row of state.preview.rows) {
+    if (isSkipped(state, row.transaction_id)) counts.skipped += 1;
+    else counts.included += 1;
+    if (isUnresolved(state, row)) counts.unresolved += 1;
+    const choice = state.rows.get(row.transaction_id)!;
+    if (!choice.approved) continue;
+    if (row.suggestion && sameClassification(choice.values, suggestionValues(row.suggestion))) {
+      counts[row.suggestion.assignment_method === "approved_rule" ? "rule" : "model"] += 1;
+    } else counts.manual += 1;
+  }
+  return counts;
+}

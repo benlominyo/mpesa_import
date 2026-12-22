@@ -1,0 +1,204 @@
+import { ApiProblem, type ApiClient } from "../../api/client";
+import type { components } from "../../api/types";
+import type { ClassificationValues, DuplicateChoice } from "../review/review_state";
+import { decisionsFor } from "./bulk_review";
+
+type Preview = components["schemas"]["ImportPreview"];
+type ApplyResponse = components["schemas"]["ApplyResponse"];
+
+export type Phase = "editing" | "staged" | "applying" | "applied" | "stale" | "expired" | "unknown_result";
+
+export interface RowChoice {
+  values: ClassificationValues;
+  approved: boolean;
+}
+
+/** Review state for one preview. In memory only, and never written to browser storage. */
+export interface ImportReviewState {
+  previewId: string;
+  sourceFingerprint: string;
+  taxonomyFingerprint: string;
+  preview: Preview;
+  rows: Map<string, RowChoice>;
+  selected: Set<string>;
+  phase: Phase;
+  canApply: boolean;
+  message: string | null;
+}
+
+const EMPTY: ClassificationValues = { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null };
+
+/** Rows start from the owner's staged decision only. A suggestion never pre-fills a choice. */
+export function createImportState(preview: Preview): ImportReviewState {
+  const rows = new Map<string, RowChoice>();
+  for (const row of preview.rows) {
+    const d = row.decision;
+    rows.set(row.transaction_id, {
+      values: d
+        ? { purposeLeafId: d.purpose_leaf_id, flowId: d.flow_id, tagIds: [...d.tag_ids], merchantId: d.merchant_id, duplicate: row.duplicate_decision }
+        : { ...EMPTY, duplicate: row.duplicate_decision },
+      approved: Boolean(d?.owner_approved && d.purpose_leaf_id),
+    });
+  }
+  return {
+    previewId: preview.preview_id,
+    sourceFingerprint: preview.source_fingerprint,
+    taxonomyFingerprint: preview.taxonomy_fingerprint,
+    preview,
+    rows,
+    selected: new Set(),
+    phase: "editing",
+    canApply: preview.can_apply,
+    message: null,
+  };
+}
+
+const LOCKED: ReadonlySet<Phase> = new Set(["applying", "applied", "stale", "expired", "unknown_result"]);
+
+function assertEditable(state: ImportReviewState) {
+  if (LOCKED.has(state.phase)) throw new Error("This preview can no longer be edited.");
+}
+
+/** Any edit means the server's staged copy is out of date until staged again. */
+function edited(state: ImportReviewState, rows: Map<string, RowChoice>): ImportReviewState {
+  return { ...state, rows, phase: "editing", canApply: false, message: null };
+}
+
+function choice(values: ClassificationValues, approved: boolean): RowChoice {
+  // Approval needs a Purpose, and a skipped duplicate is never approved.
+  return { values, approved: approved && values.purposeLeafId !== null && values.duplicate !== "skip" };
+}
+
+export function selectRows(state: ImportReviewState, ids: Iterable<string>, selected: boolean): ImportReviewState {
+  const next = new Set(state.selected);
+  for (const id of ids) {
+    if (!state.rows.has(id)) continue;
+    if (selected) next.add(id);
+    else next.delete(id);
+  }
+  return { ...state, selected: next };
+}
+
+export function setRow(state: ImportReviewState, id: string, values: ClassificationValues, approved: boolean): ImportReviewState {
+  assertEditable(state);
+  const current = state.rows.get(id);
+  if (!current) throw new Error("Unknown preview row.");
+  const rows = new Map(state.rows);
+  rows.set(id, choice({ ...values, duplicate: current.values.duplicate }, approved));
+  return edited(state, rows);
+}
+
+/** Sets Purpose, Flow, Tags and Merchant on the selected rows and approves them. */
+export function applyBatch(state: ImportReviewState, values: ClassificationValues): ImportReviewState {
+  assertEditable(state);
+  if (!values.purposeLeafId) throw new Error("Choose a Purpose before applying a batch.");
+  const rows = new Map(state.rows);
+  for (const id of state.selected) {
+    const current = rows.get(id);
+    if (!current) continue;
+    rows.set(id, choice({ ...values, tagIds: [...values.tagIds], duplicate: current.values.duplicate }, true));
+  }
+  return edited(state, rows);
+}
+
+export function setDuplicate(state: ImportReviewState, id: string, duplicate: DuplicateChoice): ImportReviewState {
+  assertEditable(state);
+  const row = state.preview.rows.find((r) => r.transaction_id === id);
+  const current = state.rows.get(id);
+  if (!row?.duplicate_candidate || !current) throw new Error("Only a duplicate candidate takes Import or Skip.");
+  const rows = new Map(state.rows);
+  rows.set(id, choice({ ...current.values, duplicate }, current.approved || duplicate === "import" ? current.approved : false));
+  return edited(state, rows);
+}
+
+export function markStale(state: ImportReviewState): ImportReviewState {
+  return {
+    ...state,
+    phase: "stale",
+    canApply: false,
+    message: "The workbook or taxonomy changed after this preview. Your choices are kept on screen. Create a new preview to apply them.",
+  };
+}
+
+export function applyAllowed(state: ImportReviewState): boolean {
+  return state.phase === "staged" && state.canApply;
+}
+
+export type NetworkError = TypeError;
+
+export function onApplyResult(state: ImportReviewState, result: ApplyResponse | ApiProblem | NetworkError): ImportReviewState {
+  if (result instanceof ApiProblem) {
+    switch (result.code) {
+      case "stale_preview":
+        return markStale(state);
+      case "preview_not_found":
+        return { ...state, phase: "expired", canApply: false, message: "This preview expired. Upload the statement again to review it." };
+      case "preview_consumed":
+        return {
+          ...state, phase: "unknown_result", canApply: false,
+          message: "This preview has already had an apply attempt. It may already be in the workbook. Check the ledger before importing this statement again.",
+        };
+      default:
+        return { ...state, phase: "staged", canApply: false, message: result.message };
+    }
+  }
+  if (result instanceof Error) {
+    return {
+      ...state, phase: "unknown_result", canApply: false,
+      message: "The apply response was lost. The rows may have been applied. Check the ledger before importing this statement again. The app will not retry.",
+    };
+  }
+  const rows = result.included_count === 1 ? "1 row" : `${result.included_count} rows`;
+  const refresh = result.refresh_required ? " The local index needs a refresh." : "";
+  return {
+    ...state, phase: "applied", canApply: false,
+    message: `Applied ${rows} to the workbook and skipped ${result.skipped_count}.${refresh}`,
+  };
+}
+
+type StageClient = Pick<ApiClient, "saveDecisions">;
+type ApplyClient = Pick<ApiClient, "apply" | "status">;
+
+export async function stageDecisions(state: ImportReviewState, client: StageClient): Promise<ImportReviewState> {
+  assertEditable(state);
+  try {
+    const updated = await client.saveDecisions(state.previewId, {
+      source_fingerprint: state.sourceFingerprint,
+      taxonomy_fingerprint: state.taxonomyFingerprint,
+      decisions: decisionsFor(state),
+    });
+    return {
+      ...state, preview: updated, phase: "staged", canApply: updated.can_apply,
+      message: updated.can_apply ? "Decisions staged. Review the summary, then apply." : "Decisions staged. Some rows still need a decision.",
+    };
+  } catch (error) {
+    if (error instanceof ApiProblem) {
+      if (error.code === "stale_preview") return markStale(state);
+      if (error.code === "preview_not_found") return onApplyResult(state, error);
+      return { ...state, message: error.message };
+    }
+    return { ...state, message: "The local API could not be reached. Your choices are kept; try staging again." };
+  }
+}
+
+/**
+ * Sends Apply exactly once. A lost response or a consumed preview is never
+ * retried: the result is unknown, so the status is read once and the owner
+ * checks the ledger.
+ */
+export async function runApply(state: ImportReviewState, client: ApplyClient): Promise<ImportReviewState> {
+  if (!applyAllowed(state)) return state;
+  let outcome: ApplyResponse | ApiProblem | NetworkError;
+  try {
+    outcome = await client.apply(state.previewId, {
+      confirmed: true,
+      source_fingerprint: state.sourceFingerprint,
+      taxonomy_fingerprint: state.taxonomyFingerprint,
+    });
+  } catch (error) {
+    outcome = error instanceof ApiProblem ? error : error instanceof TypeError ? error : new TypeError("Apply failed.");
+  }
+  const next = onApplyResult({ ...state, phase: "applying" }, outcome);
+  if (next.phase === "unknown_result") await client.status().catch(() => undefined);
+  return next;
+}

@@ -132,3 +132,48 @@ input[type="search"], select {
   .ledger-table td:nth-child(8)::before { content: "Expense"; }
   .ledger-table td:nth-child(9)::before { content: "Review"; }
 }
+
+h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
+.upload-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.upload-form .help-text { flex-basis: 100%; }
+.file-info { flex-basis: 100%; margin: 0; color: var(--muted); }
+.issues { padding-left: 1.2rem; }
+.issue.error { color: var(--warn); font-weight: 600; }
+.summary, .batch { border: 1px solid var(--rule); border-radius: 4px; padding: 0.5rem 0.75rem; margin: 0.75rem 0; }
+.counts { display: grid; grid-template-columns: max-content max-content; gap: 0.15rem 1rem; margin: 0 0 0.5rem; }
+.counts dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+.summary .button, .batch .button { margin: 0.25rem 0.4rem 0.25rem 0; }
+.groups { padding-left: 1.2rem; }
+.groups li { margin-bottom: 0.3rem; }
+.button.small { font-size: 0.85rem; padding: 0.2rem 0.5rem; margin-top: 0.3rem; }
+.filter { display: flex; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
+
+.import-table { width: 100%; border-collapse: collapse; }
+.import-table caption { text-align: left; color: var(--muted); padding: 0.25rem 0; }
+.import-table th, .import-table td { padding: 0.5rem; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+.import-table td.amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.import-table tr.skipped td.description, .import-table tr.skipped td.amount { text-decoration: line-through; color: var(--muted); }
+.suggestion { border-left: 3px solid var(--suggest); padding: 0.2rem 0.5rem; color: var(--suggest); font-size: 0.92rem; }
+.suggestion.abstained { border-left-color: var(--rule); color: var(--muted); }
+.row-state { margin: 0 0 0.3rem; font-weight: 600; }
+.row-state[data-tone="ok"] { color: var(--action); }
+.row-state[data-tone="warn"] { color: var(--warn); }
+.row-state[data-tone="muted"] { color: var(--muted); }
+.duplicate-choice { border: 1px solid var(--warn); border-radius: 4px; margin: 0 0 0.4rem; }
+.duplicate-choice label { margin-right: 1rem; }
+.approve { display: block; margin-top: 0.3rem; font-weight: 600; }
+
+.confirm-dialog { border: 1px solid var(--rule); border-radius: 6px; max-width: 32rem; color: var(--ink); }
+.confirm-dialog::backdrop { background: rgb(0 0 0 / 0.35); }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
+
+@media (max-width: 720px) {
+  .import-table thead { position: absolute; left: -9999px; }
+  .import-table tr, .import-table td { display: block; }
+  .import-table td.amount { text-align: left; }
+}
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
