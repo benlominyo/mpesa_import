@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import re
-import shutil
-import tempfile
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -14,7 +11,6 @@ from typing import Callable, Iterable, Mapping, Sequence
 
 from openpyxl import load_workbook
 from openpyxl.cell import MergedCell
-from openpyxl.utils.cell import get_column_letter, range_boundaries
 
 from .categories import CategoryRule, suggest_category
 from .models import (
@@ -38,9 +34,10 @@ from .taxonomy import (
     TransactionLabel,
     taxonomy_fingerprint,
 )
+from .guarded_write import append_table_rows, guarded_workbook_write
 from .labels import approve_classification, validate_import_assignment
 from .schema import inspect_schema, parse_ledger_date
-from .workbook import is_workbook_locked, read_snapshot, workbook_fingerprint, writer_lock
+from .workbook import is_workbook_locked, read_snapshot, workbook_fingerprint
 
 
 def _issue(code: str, message: str, sheet: str | None = None, coordinate: str | None = None) -> ValidationIssue:
@@ -484,44 +481,6 @@ def _prepare_import_metadata(
     return tuple(issues), tuple(labels), tuple(aliases_to_write), tuple(expected_aliases)
 
 
-def _append_table_rows(
-    workbook,
-    sheet_name: str,
-    table_name: str,
-    headers: Sequence[str],
-    rows: Sequence[Mapping[str, object]],
-) -> None:
-    if not rows:
-        return
-    if sheet_name not in workbook.sheetnames or table_name not in workbook[sheet_name].tables:
-        raise ValueError("Required classification table is unavailable")
-    sheet = workbook[sheet_name]
-    table = sheet.tables[table_name]
-    min_col, header_row, max_col, table_end_row = range_boundaries(table.ref)
-    expected_headers = tuple(headers)
-    actual_headers = tuple(sheet.cell(header_row, column).value for column in range(min_col, max_col + 1))
-    if actual_headers != expected_headers or len(actual_headers) != len(expected_headers):
-        raise ValueError("Classification table headers do not match the supported schema")
-
-    first_row = table_end_row + 1
-    last_row = first_row + len(rows) - 1
-    used_columns = max(sheet.max_column, max_col)
-    if any(
-        sheet.cell(row_index, column).value is not None
-        for row_index in range(first_row, last_row + 1)
-        for column in range(1, used_columns + 1)
-    ):
-        raise ValueError("Classification table cannot be safely extended")
-
-    for row_index, record in enumerate(rows, start=first_row):
-        for column, header in enumerate(expected_headers, start=min_col):
-            sheet.cell(row_index, column).value = record[header]
-    table.ref = (
-        f"{get_column_letter(min_col)}{header_row}:"
-        f"{get_column_letter(max_col)}{last_row}"
-    )
-
-
 @dataclass(frozen=True)
 class _ApplyPlan:
     """Decisions made before any file is touched; the write and swap steps only carry them out."""
@@ -761,14 +720,14 @@ def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan:
             }
             for alias in aliases_to_write
         )
-        _append_table_rows(
+        append_table_rows(
             workbook,
             "Transaction Labels",
             "TransactionLabelsTable",
             ("Transaction ID", "Dimension", "Label ID", "Assignment Method", "Review Status"),
             label_rows,
         )
-        _append_table_rows(
+        append_table_rows(
             workbook,
             "Merchant Aliases",
             "MerchantAliasesTable",
@@ -780,62 +739,6 @@ def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan:
     finally:
         workbook.close()
 
-
-
-def _validate_swap_and_log(workbook_path: Path, preview: ChangePreview, temp_path: Path,
-                          plan: _ApplyPlan, backup_path: Path) -> ApplyResult:
-    """Validate the temporary workbook, swap it in, and append the audit record."""
-    applicable_rows = plan.applicable_rows
-    new_labels = plan.new_labels
-    expected_aliases = plan.expected_aliases
-    post_schema = read_snapshot(temp_path)
-    post_write_issues = list(post_schema.issues)
-    from .excel import validate_excel_classification
-    post_write_issues.extend(
-        issue for issue in validate_excel_classification(post_schema)
-        if issue.severity == "error"
-    )
-    written_label_set = set(post_schema.transaction_labels)
-    if any(label not in written_label_set for label in new_labels):
-        post_write_issues.append(_issue(
-            "label_round_trip_failed",
-            "Approved classification links did not survive temporary workbook validation",
-        ))
-    written_alias_set = set(post_schema.merchant_aliases)
-    if any(alias not in written_alias_set for alias in expected_aliases):
-        post_write_issues.append(_issue(
-            "alias_round_trip_failed",
-            "Approved merchant aliases did not survive temporary workbook validation",
-        ))
-    if post_write_issues:
-        temp_path.unlink(missing_ok=True)
-        return ApplyResult(False, "Temporary workbook failed validation", tuple(post_write_issues), str(backup_path))
-
-    os_replace = getattr(__import__("os"), "replace")
-    os_replace(temp_path, workbook_path)
-
-    log_issues: tuple[ValidationIssue, ...] = ()
-    try:
-        log_dir = workbook_path.parent.parent / "local-data"
-        log_dir.mkdir(parents=True, exist_ok=True)
-        log_path = log_dir / "import-log.jsonl"
-        record = {
-            "timestamp": datetime.now().isoformat(timespec="seconds"),
-            "source_basename": source_pdf_name(preview),
-            "row_count": len(applicable_rows),
-            "duplicate_count": len(preview.duplicate_candidates),
-            "result": "success",
-        }
-        with log_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record, sort_keys=True) + "\n")
-    except OSError:
-        log_issues = (ValidationIssue(
-            code="audit_log_failed",
-            message="The workbook was updated, but the audit log could not be written.",
-            severity="warning",
-        ),)
-
-    return ApplyResult(True, "Workbook updated successfully", issues=log_issues, backup_path=str(backup_path))
 
 
 def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: bool) -> ApplyResult:
@@ -852,40 +755,33 @@ def apply_preview(workbook_path: Path, preview: ChangePreview, *, confirmed: boo
         return blocked
     assert plan is not None
 
-    backup_dir = workbook_path.parent / "backups" / workbook_path.stem
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    temp_path: Path | None = None
+    def verify(post_schema) -> list[ValidationIssue]:
+        issues: list[ValidationIssue] = []
+        written_label_set = set(post_schema.transaction_labels)
+        if any(label not in written_label_set for label in plan.new_labels):
+            issues.append(_issue(
+                "label_round_trip_failed",
+                "Approved classification links did not survive temporary workbook validation",
+            ))
+        written_alias_set = set(post_schema.merchant_aliases)
+        if any(alias not in written_alias_set for alias in plan.expected_aliases):
+            issues.append(_issue(
+                "alias_round_trip_failed",
+                "Approved merchant aliases did not survive temporary workbook validation",
+            ))
+        return issues
 
-    try:
-        with writer_lock(workbook_path):
-            if workbook_fingerprint(workbook_path) != preview.source_fingerprint:
-                return ApplyResult(False, "Workbook changed during apply", (
-                    _issue("stale_fingerprint", "Workbook changed after preview"),
-                ))
-
-            timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-            backup_path = backup_dir / f"{workbook_path.stem}-{timestamp}.xlsx"
-            shutil.copy2(workbook_path, backup_path)
-
-            temp_handle = tempfile.NamedTemporaryFile(
-                prefix=".finance-preview-",
-                suffix=".xlsx",
-                dir=workbook_path.parent,
-                delete=False,
-            )
-            temp_path = Path(temp_handle.name)
-            temp_handle.close()
-            _write_temporary_workbook(workbook_path, preview, plan, temp_path)
-            return _validate_swap_and_log(workbook_path, preview, temp_path, plan, backup_path)
-    except Exception as exc:
-        if temp_path is not None:
-            try:
-                temp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-        return ApplyResult(False, f"Write failed safely: {exc}", (
-            _issue("write_failed", f"Original workbook was retained. Backup location: {backup_dir}"),
-        ), str(backup_dir) if backup_dir.exists() else None)
+    return guarded_workbook_write(
+        workbook_path,
+        preview.source_fingerprint,
+        write=lambda source, temp: _write_temporary_workbook(source, preview, plan, temp),
+        verify=verify,
+        audit={
+            "source_basename": source_pdf_name(preview),
+            "row_count": len(plan.applicable_rows),
+            "duplicate_count": len(preview.duplicate_candidates),
+        },
+    )
 
 
 def source_pdf_name(preview: ChangePreview) -> str:
