@@ -681,3 +681,9 @@ def test_v3_index_upgrades_to_v4_and_forces_refresh(tmp_path: Path) -> None:
     with sqlite3.connect(str(db)) as conn:
         assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 4
     assert wb.read_bytes() == before
+
+
+def test_refresh_requires_taxonomy_fingerprint(tmp_path: Path) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    with pytest.raises(TypeError):
+        _refresh_from_snapshot(tmp_path / "i.sqlite3", _read_snapshot(wb))
