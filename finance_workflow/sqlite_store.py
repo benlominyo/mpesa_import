@@ -12,10 +12,11 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .models import LedgerTransaction, WorkbookSnapshot
+from .schema import parse_ledger_date
 from .taxonomy import TaxonomyNode
 
 DEFAULT_SQLITE_PATH = Path(__file__).resolve().parents[1] / "local-data" / "finance.sqlite3"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 CacheStatus = Literal["current", "stale", "missing"]
 
@@ -149,6 +150,11 @@ def _migrate_v2_to_v3(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE IF EXISTS workbook_state")
 
 
+def _migrate_v3_to_v4(conn: sqlite3.Connection) -> None:
+    """v4 stores date_iso as real ISO dates; drop cached state so every index is rebuilt."""
+    conn.execute("DROP TABLE IF EXISTS workbook_state")
+
+
 def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
     """Upgrade a v1 SQLite index to v2 (composite FK and OpenAPI-aligned enums)."""
     conn.execute(
@@ -232,7 +238,7 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
         current_version = int(row["max_version"]) if row and row["max_version"] is not None else 0
         if current_version >= SCHEMA_VERSION:
             return
-        if current_version in (1, 2):
+        if current_version in (1, 2, 3):
             # SQLite DDL is transactional, but only after an explicit BEGIN.
             # Disable FK enforcement before the transaction because the table
             # rebuild temporarily drops and recreates referenced tables.
@@ -242,7 +248,10 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
                 if current_version == 1:
                     _migrate_v1_to_v2(conn)
                     _record_version(conn, 2)
-                _migrate_v2_to_v3(conn)
+                if current_version <= 2:
+                    _migrate_v2_to_v3(conn)
+                    _record_version(conn, 3)
+                _migrate_v3_to_v4(conn)
                 _record_version(conn, SCHEMA_VERSION)
                 conn.commit()
             except BaseException:
@@ -369,11 +378,8 @@ def cache_status(
 def _format_date_iso(value: date | datetime | str | None) -> str | None:
     if value is None:
         return None
-    if isinstance(value, datetime):
-        return value.date().isoformat()
-    if isinstance(value, date):
-        return value.isoformat()
-    return str(value)
+    parsed = parse_ledger_date(value)
+    return parsed.isoformat() if parsed else str(value)
 
 
 def _tx_id(tx: LedgerTransaction) -> str:

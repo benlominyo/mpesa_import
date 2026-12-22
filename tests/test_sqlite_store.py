@@ -196,7 +196,7 @@ def test_initialize_database_creates_schema_and_migrations(tmp_path) -> None:
 
     with sqlite3.connect(db_path) as conn:
         versions = conn.execute("SELECT version FROM schema_migrations").fetchall()
-        assert versions == [(3,)]
+        assert versions == [(4,)]
 
         tables = {
             row[0]
@@ -477,7 +477,7 @@ def test_v1_to_v2_migration_upgrades_existing_db(tmp_path) -> None:
     with sqlite3.connect(db_path) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
         versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
-        assert versions == [1, 2, 3]
+        assert versions == [1, 2, 3, 4]
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
                 """
@@ -534,7 +534,7 @@ def test_v1_to_v2_migration_failure_rolls_back_and_can_retry(tmp_path, monkeypat
             "SELECT transaction_id, label_id, assignment_method, review_status "
             "FROM transaction_labels WHERE transaction_id = 'tx-existing'"
         ).fetchall()
-    assert versions == [1, 2, 3]
+    assert versions == [1, 2, 3, 4]
     assert labels == [("tx-existing", "purpose:food", "approved_rule", "owner-approved")]
 
 
@@ -601,7 +601,7 @@ def test_v2_index_upgrades_and_forces_refresh(tmp_path: Path) -> None:
     tfp = _taxonomy_fingerprint(snap.taxonomy_nodes, snap.merchant_aliases)
     assert _cache_status(db, snap.fingerprint_sha256, tfp) != "current"
     with _connect(db) as check:
-        assert check.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 3
+        assert check.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 4
         assert check.execute("SELECT COUNT(*) FROM merchant_aliases WHERE alias_id = 'a1'").fetchone()[0] == 1
         check.execute(
             "INSERT INTO merchant_aliases VALUES ('a2', 'm1', 'shop', 'prefix', 1)"
@@ -654,3 +654,30 @@ def test_chmod_failure_raises_on_posix(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(os, "chmod", refuse)
     with pytest.raises(OSError):
         _connect(tmp_path / "new-dir" / "index.sqlite3")
+
+
+def test_text_dates_are_indexed_as_iso_and_sorted(tmp_path: Path) -> None:
+    wb = create_period_alias_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    db, _snap, _tfp = _refreshed_index(tmp_path, wb)
+
+    items = query_transactions(
+        db, TransactionFilters(page=1, page_size=100, period=None, review_status=None, q=None)
+    ).items
+
+    assert [item["date_iso"] for item in items] == ["2026-01-05", "2026-02-02"]
+
+
+def test_v3_index_upgrades_to_v4_and_forces_refresh(tmp_path: Path) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    db, snap, tfp = _refreshed_index(tmp_path, wb)
+    with sqlite3.connect(str(db)) as conn:
+        conn.execute("DELETE FROM schema_migrations")
+        conn.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (3, '2026-12-21T00:00:00+00:00')")
+    before = wb.read_bytes()
+
+    initialize_database(db)
+
+    assert _cache_status(db, snap.fingerprint_sha256, tfp) != "current"
+    with sqlite3.connect(str(db)) as conn:
+        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 4
+    assert wb.read_bytes() == before
