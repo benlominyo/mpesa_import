@@ -8,9 +8,10 @@ type Dimension = NewEntry["dimension"];
 
 const fold = (text: string) => text.trim().toLocaleLowerCase("en");
 
-/** Mirror of the server name rule, for immediate feedback only. */
-function validName(name: string): boolean {
-  return name.length > 0 && name.length <= 120 && !/^[=+\-@]/.test(name);
+/** Mirror of the server name rule, for immediate feedback; the server still validates. */
+export function validDraftName(name: string): boolean {
+  const n = name.trim();
+  return n.length > 0 && n.length <= 120 && !/[\u0000-\u001f\u007f-\u009f]/.test(n) && !/^[=+\-@]/.test(n);
 }
 
 /** Page-level store of entries the owner invented; they travel with the next write. */
@@ -20,6 +21,7 @@ export function createDraftStore() {
   const notify = () => listeners.forEach((fn) => fn());
 
   function add(dimension: Dimension, displayName: string, parentId: string | null): NewEntry {
+    if (!validDraftName(displayName)) throw new RangeError("Invalid display name.");
     const entry: NewEntry = {
       id: `${dimension}-${crypto.randomUUID().replaceAll("-", "")}`,
       dimension,
@@ -41,6 +43,7 @@ export function createDraftStore() {
     };
     tree.forEach(index);
     for (const d of drafts.filter((e) => e.dimension === "purpose")) {
+      if (d.parent_id && !byId.has(d.parent_id)) continue; // orphan: parent gone
       const node: Node = { label_id: d.id, display_name: d.display_name, parent_id: d.parent_id, active: true, children: [] };
       byId.set(d.id, node);
       const parent = d.parent_id ? byId.get(d.parent_id) : undefined;
@@ -61,7 +64,7 @@ export function createDraftStore() {
 
   function resolvePurposePath(text: string, t: Taxonomy): string | null {
     const parts = text.split(/[>›]/).map((p) => p.trim());
-    if (!parts.every(validName)) return null;
+    if (!parts.every(validDraftName)) return null;
     let parentId: string | null = null;
     let existing: Node[] = t.purpose_tree;
     for (const part of parts) {
@@ -85,7 +88,17 @@ export function createDraftStore() {
     entries: () => [...drafts],
     add,
     remove(id: string) {
-      drafts = drafts.filter((e) => e.id !== id);
+      const gone = new Set([id]);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const e of drafts) {
+          if (e.parent_id && gone.has(e.parent_id) && !gone.has(e.id)) {
+            gone.add(e.id);
+            grew = true;
+          }
+        }
+      }
+      drafts = drafts.filter((e) => !gone.has(e.id));
       notify();
     },
     clear() {

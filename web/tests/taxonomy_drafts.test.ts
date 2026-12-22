@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { createDraftStore } from "../src/state/taxonomy_drafts";
+import { createDraftStore, validDraftName } from "../src/state/taxonomy_drafts";
 import type { components } from "../src/api/types";
 
 type Taxonomy = components["schemas"]["TaxonomyResponse"];
@@ -79,5 +79,30 @@ describe("draft store", () => {
     off();
     s.add("tag", "y", null);
     expect(fn).toHaveBeenCalledTimes(3);
+  });
+
+  test("remove cascades to descendants with one notify", () => {
+    const s = createDraftStore();
+    s.resolvePurposePath("Food > A > B", tax());
+    const other = s.add("tag", "T", null);
+    const fn = vi.fn();
+    s.subscribe(fn);
+    s.remove(s.entries()[0]!.id);
+    expect(s.entries().map((e) => e.id)).toEqual([other.id]);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  test("withDrafts drops drafts with a missing parent", () => {
+    const s = createDraftStore();
+    s.add("purpose", "Orphan", "purpose-" + "0".repeat(32));
+    expect(s.withDrafts(tax()).purpose_tree.map((n) => n.display_name)).toEqual(["Food", "Old"]);
+  });
+
+  test("name validation and trimmed storage", () => {
+    for (const bad of ["a\tb", "a\u0000b", "a\u007fb", "a\u0085b", "=x", "x".repeat(121), "  "]) {
+      expect(validDraftName(bad)).toBe(false);
+      expect(() => createDraftStore().add("tag", bad, null)).toThrow(RangeError);
+    }
+    expect(createDraftStore().add("tag", "  Ok  ", null).display_name).toBe("Ok");
   });
 });

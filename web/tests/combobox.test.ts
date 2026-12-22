@@ -108,7 +108,8 @@ describe("combobox", () => {
   });
 
   test("multi: adds chips and removes by button", () => {
-    const multi = createMultiCombobox({ id: "m1", label: "Tags", help: "h", options: () => base, allowCreate: false });
+    const onChange = vi.fn();
+    const multi = createMultiCombobox({ id: "m1", label: "Tags", help: "h", options: () => base, allowCreate: false, onChange });
     document.body.replaceChildren(multi.element);
     const input = multi.element.querySelector("input") as HTMLInputElement;
     input.value = "rent";
@@ -116,11 +117,13 @@ describe("combobox", () => {
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(multi.value()).toEqual(["b"]);
+    expect(onChange).toHaveBeenLastCalledWith(["b"]);
     expect(input.value).toBe("");
     const remove = multi.element.querySelector("button[aria-label='Remove Rent']") as HTMLButtonElement;
     expect(remove).not.toBeNull();
     remove.click();
     expect(multi.value()).toEqual([]);
+    expect(onChange).toHaveBeenLastCalledWith([]);
     multi.setValue(["a", "b"]);
     expect(multi.element.querySelectorAll(".chip").length).toBe(2);
   });

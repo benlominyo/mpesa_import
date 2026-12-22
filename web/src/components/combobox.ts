@@ -5,7 +5,7 @@ export interface ComboOption {
   text: string;
 }
 
-export interface ComboboxOptions {
+interface BaseOptions {
   id: string;
   label: string;
   help: string;
@@ -15,15 +15,23 @@ export interface ComboboxOptions {
   createLabel?: (text: string) => string;
   /** Returns the new option id, or null to refuse. */
   onCreate?: (text: string) => string | null;
-  onChange?: (id: string | null) => void;
   required?: boolean;
+}
+
+export interface ComboboxOptions extends BaseOptions {
+  onChange?: (id: string | null) => void;
+}
+
+export interface MultiComboboxOptions extends BaseOptions {
+  /** Receives the full current selection on every add and remove. */
+  onChange?: (ids: string[]) => void;
 }
 
 type Item = { kind: "option"; option: ComboOption } | { kind: "create"; text: string };
 
 const fold = (text: string) => text.trim().toLocaleLowerCase("en");
 
-function build(opts: ComboboxOptions, multi: boolean) {
+function build(opts: BaseOptions, multi: boolean, emit: (selected: string[]) => void) {
   const { id } = opts;
   const root = document.createElement("div");
   root.className = "combobox";
@@ -81,7 +89,7 @@ function build(opts: ComboboxOptions, multi: boolean) {
         button.addEventListener("click", () => {
           selected = selected.filter((s) => s !== sel);
           renderChips();
-          opts.onChange?.(null);
+          emit(selected);
         });
         li.append(span, button);
         return li;
@@ -138,7 +146,7 @@ function build(opts: ComboboxOptions, multi: boolean) {
     } else selected = [optionId];
     restoreText();
     close();
-    opts.onChange?.(optionId);
+    emit(selected);
   }
 
   function pick(item: Item) {
@@ -188,7 +196,7 @@ function build(opts: ComboboxOptions, multi: boolean) {
 }
 
 export function createCombobox(opts: ComboboxOptions) {
-  const c = build(opts, false);
+  const c = build(opts, false, (sel) => opts.onChange?.(sel[0] ?? null));
   return {
     element: c.element,
     focus: c.focus,
@@ -197,8 +205,8 @@ export function createCombobox(opts: ComboboxOptions) {
   };
 }
 
-export function createMultiCombobox(opts: ComboboxOptions) {
-  const c = build(opts, true);
+export function createMultiCombobox(opts: MultiComboboxOptions) {
+  const c = build(opts, true, (sel) => opts.onChange?.([...sel]));
   return {
     element: c.element,
     focus: c.focus,
