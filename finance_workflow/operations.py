@@ -661,6 +661,22 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
     )
 
 
+_LEDGER_COLUMNS = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID")
+
+
+def _write_row_values(sheet, target_row: int, after: Mapping[str, object]) -> None:
+    """Write the named ledger cells of one row and restore its Balance formula."""
+    for column, name in enumerate(_LEDGER_COLUMNS, start=1):
+        if name in after:
+            value = after[name]
+            cell = sheet.cell(target_row, column)
+            if not isinstance(cell, MergedCell) and (value is None or isinstance(value, (bool, int, float, str, date, datetime))):
+                cell.value = value
+    balance_cell = sheet.cell(target_row, 7)
+    if not isinstance(balance_cell, MergedCell):
+        balance_cell.value = f"=SUM($E$4:E{target_row})-SUM($F$4:F{target_row})"
+
+
 def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan: _ApplyPlan, temp_path: Path) -> None:
     """Write approved rows, labels, aliases and the summary into temp_path. The workbook is not replaced here."""
     applicable_rows = plan.applicable_rows
@@ -684,16 +700,7 @@ def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan:
                 else:
                     target_row = sheet.max_row + 1
 
-            for column, name in enumerate(("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID"), start=1):
-                if name in proposal.after:
-                    value = proposal.after[name]
-                    cell = sheet.cell(target_row, column)
-                    if not isinstance(cell, MergedCell) and (value is None or isinstance(value, (bool, int, float, str, date, datetime))):
-                        cell.value = value
-            fact_headers = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID")
-            balance_cell = sheet.cell(target_row, 7)
-            if not isinstance(balance_cell, MergedCell):
-                balance_cell.value = f"=SUM($E$4:E{target_row})-SUM($F$4:F{target_row})"
+            _write_row_values(sheet, target_row, proposal.after)
 
             if proposal.destination_row == 0 and not proposal.after.get("Transaction ID"):
                 sheet.cell(target_row, 8).value = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{preview.source_fingerprint}|{target_row}|{proposal.after.get('Description', '')}"))
