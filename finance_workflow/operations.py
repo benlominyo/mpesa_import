@@ -37,7 +37,7 @@ from .taxonomy import (
     taxonomy_fingerprint,
 )
 from .labels import approve_classification, validate_import_assignment
-from .schema import inspect_schema
+from .schema import inspect_schema, parse_ledger_date
 from .workbook import is_workbook_locked, read_snapshot, workbook_fingerprint, writer_lock
 
 
@@ -104,11 +104,8 @@ def preview_edits(workbook_path: Path, edits: Sequence[LedgerEdit]) -> ChangePre
 
 
 def _ledger_date_text(value: object) -> str:
-    if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d")
-    if isinstance(value, date):
-        return value.isoformat()
-    return str(value or "")
+    parsed = parse_ledger_date(value)
+    return parsed.isoformat() if parsed else ""
 
 
 def preview_import(
@@ -301,7 +298,6 @@ def resolve_import_decisions(preview: ChangePreview, decisions: Sequence[ImportD
         duplicate_candidates=tuple(duplicates),
         issues=preview.issues,
         taxonomy_fingerprint=preview.taxonomy_fingerprint,
-        table_proposals=preview.table_proposals,
     )
 
 
@@ -613,7 +609,7 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
                 ))
             return (ApplyResult(False, "Classification review is invalid", tuple(result_issues)), None)
 
-    if not preview.row_proposals and not preview.table_proposals:
+    if not preview.row_proposals:
         return (ApplyResult(False, "No changes to apply", (
             _issue("no_changes", "The preview contains no ledger changes"),
         )), None)
@@ -740,22 +736,6 @@ def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan:
             ("Alias ID", "Merchant ID", "Normalized Pattern", "Match Type", "Active"),
             alias_rows,
         )
-
-        for table_proposal in preview.table_proposals:
-            if table_proposal.sheet_name != "Monthly Analysis" or table_proposal.table_name != "MonthlyAnalysisTable":
-                continue
-            sheet = workbook[table_proposal.sheet_name]
-            headers = ("Period", "Income", "Expenses", "Net", "Unknown Purpose Expense", "Purpose Coverage", "Notes", "Generated At", "Taxonomy Version")
-            for column, header in enumerate(headers, start=1):
-                sheet.cell(1, column).value = header
-            for row in range(2, sheet.max_row + 1):
-                for column in range(1, 10):
-                    sheet.cell(row, column).value = None
-            for row_index, row in enumerate(table_proposal.rows, start=2):
-                for column, header in enumerate(headers, start=1):
-                    sheet.cell(row_index, column).value = row.get(header)
-            if table_proposal.rows:
-                sheet.tables[table_proposal.table_name].ref = f"A1:I{len(table_proposal.rows) + 1}"
 
         workbook.save(temp_path)
     finally:

@@ -66,6 +66,26 @@ def _read_formula_category_choices(workbook, formula: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(values))
 
 
+LEDGER_DATE_FORMATS: tuple[str, ...] = ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%d/%m/%Y")
+
+
+def parse_ledger_date(value: date | datetime | str | None) -> date | None:
+    """Parse a ledger Date cell. Every reader uses this so they agree on the day."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    for fmt in LEDGER_DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
 def period_for_transaction(sheet_name: str, date_value: date | datetime | str | None) -> str | None:
     """Return a validated YYYY-MM period for a supported ledger sheet."""
     sheet_name = sheet_name.strip()
@@ -81,22 +101,8 @@ def period_for_transaction(sheet_name: str, date_value: date | datetime | str | 
 
         if date_value is None:
             return parsed_period
-        if isinstance(date_value, datetime):
-            actual = date_value.date()
-        elif isinstance(date_value, date):
-            actual = date_value
-        elif isinstance(date_value, str):
-            text = date_value.strip()
-            actual = None
-            for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%d/%m/%Y"):
-                try:
-                    actual = datetime.strptime(text, fmt).date()
-                    break
-                except ValueError:
-                    continue
-            if actual is None:
-                return None
-        else:
+        actual = parse_ledger_date(date_value)
+        if actual is None:
             return None
         if actual.year != year_i or actual.month != month_i:
             return None
@@ -117,21 +123,8 @@ def period_for_transaction(sheet_name: str, date_value: date | datetime | str | 
         year_i = int(year_text)
         if date_value is None:
             return f"{year_i}-{sheet_month:02d}"
-        if isinstance(date_value, datetime):
-            actual = date_value.date()
-        elif isinstance(date_value, date):
-            actual = date_value
-        elif isinstance(date_value, str):
-            actual = None
-            for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%d/%m/%Y"):
-                try:
-                    actual = datetime.strptime(date_value.strip(), fmt).date()
-                    break
-                except ValueError:
-                    continue
-            if actual is None:
-                return None
-        else:
+        actual = parse_ledger_date(date_value)
+        if actual is None:
             return None
         if actual.year != year_i or actual.month != sheet_month:
             return None
@@ -145,21 +138,8 @@ def period_for_transaction(sheet_name: str, date_value: date | datetime | str | 
 
     if date_value is None:
         return None
-    if isinstance(date_value, datetime):
-        actual = date_value.date()
-    elif isinstance(date_value, date):
-        actual = date_value
-    elif isinstance(date_value, str):
-        actual = None
-        for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%d/%m/%Y"):
-            try:
-                actual = datetime.strptime(date_value.strip(), fmt).date()
-                break
-            except ValueError:
-                continue
-        if actual is None:
-            return None
-    else:
+    actual = parse_ledger_date(date_value)
+    if actual is None:
         return None
     if actual.month != sheet_month:
         return None

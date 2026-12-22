@@ -106,3 +106,15 @@ test_that("blank purpose segment renders the same in both modules", {
   expect_equal(classification_node_path("purpose_blank", nodes), "")
   expect_equal(.analytics_purpose_path(nodes[["purpose_blank"]], nodes), "")
 })
+
+test_that("text-dated rows take their month from the snapshot period", {
+  snapshot <- list(transactions = list(list(source_sheet = "2026-01", source_row = 2, date = "01/05/26",
+    period = "2026-01", description = "a", category = NULL, income = 10, expenses = NULL)))
+  expect_equal(normalize_ledger_rows(snapshot)$month, "2026-01")
+})
+
+test_that("month falls back to date when period missing", {
+  snapshot <- list(transactions = list(list(source_sheet = "January", source_row = 5, date = "2026-01-05",
+    description = "a", category = NULL, income = 10, expenses = NULL)))
+  expect_equal(normalize_ledger_rows(snapshot)$month, "2026-01")
+})

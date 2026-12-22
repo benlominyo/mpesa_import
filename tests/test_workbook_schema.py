@@ -110,20 +110,32 @@ def test_non_finite_amount_text_is_malformed(tmp_path: Path, text: str) -> None:
     assert all(t.expenses is None or math.isfinite(t.expenses) for t in snap.transactions)
 
 
-def test_snapshot_of_3000_rows_reads_quickly(tmp_path: Path) -> None:
-    wb = create_supported_workbook(tmp_path / "big.xlsx")
+def _ledger_with_rows(path: Path, rows: int) -> Path:
+    wb = create_supported_workbook(path)
     book = load_workbook(wb)
     sheet = book["January"]
-    for index in range(3000):
+    for index in range(rows):
         sheet.append(["January", "2026-01-05", f"Synthetic {index}", "Food", None, 1.0, None, f"tx-bulk-{index}"])
     book.save(wb)
+    return wb
 
-    started = time.perf_counter()
-    snap = read_snapshot(wb)
 
-    assert len(snap.transactions) >= 3000
-    assert time.perf_counter() - started < 3.0
+def _best_read_seconds(workbook: Path, runs: int = 2) -> float:
+    timings = []
+    for _ in range(runs):
+        started = time.perf_counter()
+        read_snapshot(workbook)
+        timings.append(time.perf_counter() - started)
+    return min(timings)
 
+
+def test_snapshot_read_time_scales_linearly(tmp_path: Path) -> None:
+    # A ratio, not a fixed limit: machine load slows both reads alike.
+    # Linear reads give about 2; the old per-row header lookup gave about 4.
+    small = _best_read_seconds(_ledger_with_rows(tmp_path / "small.xlsx", 1500))
+    large = _best_read_seconds(_ledger_with_rows(tmp_path / "large.xlsx", 3000))
+
+    assert large / small < 3.0
 
 def test_workbook_is_closed_when_row_parsing_raises(tmp_path: Path, monkeypatch) -> None:
     wb = create_supported_workbook(tmp_path / "finance.xlsx")
@@ -151,3 +163,20 @@ def test_workbook_is_closed_when_row_parsing_raises(tmp_path: Path, monkeypatch)
     with pytest.raises(RuntimeError, match="synthetic parse failure"):
         read_snapshot(wb)
     assert opened and opened[-1] in closed
+
+
+from datetime import date as _date, datetime as _datetime
+
+from finance_workflow.schema import period_for_transaction
+
+
+def test_parse_ledger_date_agrees_with_period() -> None:
+    from finance_workflow.schema import parse_ledger_date
+
+    assert parse_ledger_date("03/04/26") == _date(2026, 3, 4)
+    assert period_for_transaction("2026-03", "03/04/26") == "2026-03"
+    assert parse_ledger_date("2026-01-05") == _date(2026, 1, 5)
+    assert parse_ledger_date(_datetime(2026, 1, 5, 9, 0)) == _date(2026, 1, 5)
+    assert parse_ledger_date(_date(2026, 1, 5)) == _date(2026, 1, 5)
+    assert parse_ledger_date("not a date") is None
+    assert parse_ledger_date(None) is None

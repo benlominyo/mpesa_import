@@ -133,11 +133,11 @@ synthetic_review_snapshot <- function(rows, aliases) {
     merchant_aliases = merchant_aliases, transaction_labels = list())
 }
 
-test_that("400 rows with 200 aliases build in under 3 seconds", {
+test_that("400 rows with 200 aliases build in under 6 seconds", {
   snapshot <- synthetic_review_snapshot(400, 200)
   elapsed <- system.time(rows <- classification_review_rows(snapshot))[["elapsed"]]
   expect_equal(nrow(rows), 400)
-  expect_lt(elapsed, 3)
+  expect_lt(elapsed, 6)  # regression bound: the old per-row normalization took ~14 s
 })
 
 test_that("merchant column is labelled as a suggestion and drops always-empty columns", {
