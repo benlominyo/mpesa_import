@@ -21,6 +21,8 @@ and its current limits.
   Migration is therefore not a supported user workflow yet. In particular,
   `--source` and `--candidate` arguments are not accepted by the current
   script entry point.
+- The TypeScript review app (section 8) can review and apply imports and
+  show analytics. Its ledger view is read-only: edit rows in the R dashboard.
 - Keep statements, workbooks, previews, and the dashboard on your machine.
   The app and CLI print or display transaction details.
 
@@ -200,6 +202,38 @@ verify the resulting row.
 - Stop on an invalid schema, missing month sheet, unsupported workbook
   feature, unresolved duplicate, missing Purpose approval, or other blocking
   issue. Do not bypass the guard or edit the workbook behind an open preview.
+
+## 8. Optional: the browser review app
+
+This needs Node.js 22 or newer. From the repository root, build the app once:
+
+```bash
+cd web && npm ci && npm run build && cd ..
+```
+
+Close the workbook in Excel, then start the local API:
+
+```bash
+python -m finance_workflow.api --workbook data/workbooks/finance.xlsx
+```
+
+Open <http://127.0.0.1:8765/> and select **Refresh from workbook**.
+
+1. **Ledger** shows the indexed rows, read-only. Edit rows in the R dashboard.
+2. **Import**: choose a PDF and select **Create preview**. Suggestions appear
+   in blue beside each row. They are not approvals. For each row, choose a
+   Purpose and tick **I approve this classification**, or select rows and use
+   **Set these values on selected rows**. Choose Import or Skip for each
+   possible duplicate. Select **Save decisions**, check the summary, then
+   select **Apply** and confirm.
+3. **Analytics** shows monthly totals. Choose a Food Purpose group and four
+   different Flows to see the food share.
+
+Stop the API with Ctrl-C. If the index is stale, select **Refresh from
+workbook**. If that fails, stop the API and delete `local-data/finance.sqlite3`.
+It rebuilds from the workbook on the next refresh. If an Apply response is
+lost, do not import the statement again until the ledger shows whether it was
+applied.
 
 For fast commands and the recovery checklist, see the
 [cheatsheet](cheatsheet.md).

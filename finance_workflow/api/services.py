@@ -11,9 +11,9 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import BinaryIO, Iterable, Mapping
 
-from ..analytics import build_food_share, discover_clusters
+from ..analytics import _suppressed_food_report, active_purpose_leaves_under, build_food_share, discover_clusters
 from ..labels import validate_import_assignment
-from ..models import ChangePreview, ImportDecision
+from ..models import ChangePreview, ClassificationSuggestion, ImportDecision
 from ..operations import apply_preview, preview_import, resolve_import_decisions
 from ..sqlite_store import (
     DEFAULT_SQLITE_PATH,
@@ -214,8 +214,9 @@ class FinanceApiService:
         ]
         return TaxonomyResponse(
             purpose_tree=roots,
-            flow_choices=[Choice(id=node.label_id, display_name=node.display_name) for node in sorted(active, key=lambda item: item.display_name.casefold()) if node.dimension == "flow"],
-            tag_choices=[Choice(id=node.label_id, display_name=node.display_name) for node in sorted(active, key=lambda item: item.display_name.casefold()) if node.dimension == "tag"],
+            # Only root Flows and Tags: label validation rejects nested ones.
+            flow_choices=[Choice(id=node.label_id, display_name=node.display_name) for node in sorted(active, key=lambda item: item.display_name.casefold()) if node.dimension == "flow" and node.parent_id is None],
+            tag_choices=[Choice(id=node.label_id, display_name=node.display_name) for node in sorted(active, key=lambda item: item.display_name.casefold()) if node.dimension == "tag" and node.parent_id is None],
             merchant_choices=[Choice(id=item.merchant_id, display_name=item.display_name) for item in sorted(snapshot.merchants, key=lambda item: item.display_name.casefold()) if item.active],
             taxonomy_fingerprint=self._snapshot_taxonomy_fingerprint(snapshot),
         )
@@ -275,6 +276,10 @@ class FinanceApiService:
             session = self.previews.get(preview_id)
         except PreviewUnavailable as exc:
             raise ApiServiceError(404, "preview_not_found", "This preview is unavailable or has expired.") from exc
+        # Before the fingerprint checks: a successful apply changes the workbook
+        # fingerprint, and "stale" would wrongly invite a re-import.
+        if session.consumed or session.applying:
+            raise ApiServiceError(409, "preview_consumed", "This preview has expired or has already had an apply attempt.")
         if session.preview.source_fingerprint != source_fingerprint or session.preview.taxonomy_fingerprint != taxonomy_fp:
             raise ApiServiceError(409, "stale_preview", "The reviewed source or taxonomy fingerprint does not match this preview.")
         snapshot = self.snapshot()
@@ -362,18 +367,19 @@ class FinanceApiService:
             tx_id = str(values.get("Transaction ID") or "")
             assignment = proposal.classification
             duplicate = duplicate_by_index.get(index)
+            hint = proposal.suggestion
             suggestion = None
-            if isinstance(assignment, ClassificationAssignment) and assignment.assignment_method in {"approved_rule", "model"}:
+            if isinstance(hint, ClassificationSuggestion):
                 suggestion = Suggestion(
-                    purpose_leaf_id=assignment.purpose_leaf_id,
-                    flow_id=assignment.flow_id,
-                    tag_ids=list(assignment.tag_ids),
-                    merchant_id=assignment.merchant_id,
-                    assignment_method=assignment.assignment_method,
-                    confidence=assignment.confidence,
-                    rationale=assignment.rationale[:300],
-                    support_by_facet={},
-                    evaluation_by_facet={},
+                    purpose_leaf_id=hint.purpose_leaf_id,
+                    flow_id=hint.flow_id,
+                    tag_ids=list(hint.tag_ids),
+                    merchant_id=hint.merchant_id,
+                    assignment_method=hint.assignment_method,
+                    confidence=hint.confidence,
+                    rationale=hint.rationale[:300],
+                    support_by_facet=dict(hint.support_by_facet),
+                    evaluation_by_facet=dict(hint.evaluation_by_facet),
                     pending=True,
                 )
             rows.append(ImportRow(
@@ -384,6 +390,7 @@ class FinanceApiService:
                 expense_minor=to_minor_units(values.get("Expenses")),
                 destination_sheet=proposal.destination_sheet[:80],
                 suggestion=suggestion,
+                abstention_reason=(proposal.abstention_reason or None) and proposal.abstention_reason[:300],
                 decision=_assignment_decision(tx_id, assignment, duplicate.decision if duplicate else None),
                 duplicate_candidate=bool(proposal.duplicate_candidate),
                 duplicate_evidence=[part.strip()[:80] for part in duplicate.evidence.split(",") if part.strip()] if duplicate else [],
@@ -444,27 +451,22 @@ class FinanceApiService:
         except PreviewUnavailable as exc:
             raise ApiServiceError(409, "preview_consumed", "This preview has expired or has already had an apply attempt.") from exc
 
-    def monthly_analytics(self, period: str) -> MonthlyAnalytics:
+    def monthly_analytics(
+        self, period: str, food_root_id: str | None, flow_mapping: Mapping[str, str],
+    ) -> MonthlyAnalytics:
         snapshot = self.snapshot()
         self._require_current_cache(snapshot)
         sql = query_monthly_sql(self.sqlite_path, period)
-        semantic_flow: dict[str, str] = {}
-        flow_nodes = [node for node in snapshot.taxonomy_nodes if node.active and node.dimension == "flow"]
-        for semantic in ("expense", "income", "transfer", "refund"):
-            matches = [node for node in flow_nodes if node.display_name.strip().casefold() == semantic]
-            if len(matches) == 1:
-                semantic_flow[semantic] = matches[0].label_id
-        food_ids = frozenset(
-            node.label_id for node in snapshot.taxonomy_nodes
-            if node.active and node.dimension == "purpose" and node.display_name.strip().casefold() == "food"
-            and not any(child.active and child.dimension == "purpose" and child.parent_id == node.label_id for child in snapshot.taxonomy_nodes)
-        )
-        try:
-            food = build_food_share(snapshot, period=period, food_purpose_ids=food_ids, flow_mapping=semantic_flow)
-        except Exception as exc:
-            # Log the error type only: the message and payload can carry ledger amounts.
-            logger.warning("Food share unavailable: %s", type(exc).__name__)
-            food = None
+        food_ids = active_purpose_leaves_under(snapshot.taxonomy_nodes, food_root_id) if food_root_id else frozenset()
+        if not food_ids:
+            food = _suppressed_food_report(period, "Mapping required: choose an active Purpose root for Food.")
+        else:
+            try:
+                food = build_food_share(snapshot, period=period, food_purpose_ids=food_ids, flow_mapping=flow_mapping)
+            except Exception as exc:
+                # Log the error type only: the message and payload can carry ledger amounts.
+                logger.warning("Food share unavailable: %s", type(exc).__name__)
+                food = None
         try:
             clusters = discover_clusters(snapshot, period=period, n_clusters=2)
             cluster_summary = ClusterSummary(

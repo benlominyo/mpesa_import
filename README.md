@@ -151,6 +151,51 @@ migration workflow needs a dedicated, verified entry point before use.
 
 The shared Python package, R modules, and Python/R test suites are implemented.
 
+## Local review app (TypeScript)
+
+A browser review app runs on top of a local Python API. It can refresh the
+index from the workbook, browse the ledger (read-only), preview and review a
+statement import, approve rows one at a time or in confirmed batches, choose
+Import or Skip for each duplicate, apply, and show monthly analytics. Excel
+stays canonical. The SQLite file `local-data/finance.sqlite3` is a read index
+rebuilt from the workbook, never a second copy to edit.
+
+Requirements: Python packages from `requirements.txt` (the API uses
+`requirements-api.txt`) and Node.js 22 or newer.
+
+Build the app once, and again after pulling changes:
+
+```sh
+cd web && npm ci && npm run build && cd ..
+```
+
+Start the API, which also serves the built app:
+
+```sh
+python -m finance_workflow.api --workbook data/workbooks/finance.xlsx
+```
+
+Open <http://127.0.0.1:8765/> and select **Refresh from workbook**. The API
+binds only to `127.0.0.1:8765`. It refuses requests whose Host is not loopback,
+and changes whose Origin is not the app itself. Stop it with Ctrl-C.
+
+Development mode with live reload: start the API as above, then run
+`cd web && npm run dev` and open <http://127.0.0.1:5173/>. The dev server
+forwards `/api` to the API on 8765.
+
+- Suggestions from approved rules or the local model are shown beside each row
+  and are never approvals. Every imported row needs an owner-approved Purpose,
+  and every duplicate needs Import or Skip.
+- Apply asks for confirmation and is sent once. If the response is lost, the
+  app does not retry: check the ledger before importing that statement again.
+- If the workbook changes after a preview, Apply is refused, and your choices
+  stay on screen. Create a new preview.
+- If the index looks stale, select **Refresh from workbook**. If it still
+  fails, stop the API, delete `local-data/finance.sqlite3`, and start again:
+  the index rebuilds from the workbook.
+- Ledger row edits stay in the R dashboard for now. The R dashboard and the
+  preview-only CLI remain available.
+
 ## Local R dashboard
 
 Start the dashboard from the repository root and pass the canonical workbook

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Mapping, Sequence
+from typing import TYPE_CHECKING, Literal, Mapping, Sequence
 
 if TYPE_CHECKING:
     from .taxonomy import Merchant, MerchantAlias, TaxonomyNode, TransactionLabel
@@ -214,6 +214,21 @@ class ImportDecision:
 
 
 @dataclass(frozen=True)
+class ClassificationSuggestion:
+    """A pending rule or model hint for one import row. Never an owner decision."""
+
+    purpose_leaf_id: str | None
+    flow_id: str | None
+    tag_ids: tuple[str, ...]
+    merchant_id: str | None
+    assignment_method: Literal["approved_rule", "model"]
+    confidence: float | None
+    rationale: str
+    support_by_facet: Mapping[str, int] = field(default_factory=dict)
+    evaluation_by_facet: Mapping[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class RowProposal:
     """One proposed ledger row change with source traceability."""
 
@@ -224,7 +239,10 @@ class RowProposal:
     category_rationale: str = ""
     duplicate_candidate: bool = False
     approved: bool | None = None
+    # Owner-approved assignment only; set by resolve_import_decisions.
     classification: object | None = None
+    suggestion: ClassificationSuggestion | None = None
+    abstention_reason: str | None = None
 
 
 @dataclass(frozen=True)

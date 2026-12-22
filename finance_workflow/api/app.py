@@ -118,10 +118,17 @@ def _is_loopback_host(host: str | None) -> bool:
         return False
 
 
+DEFAULT_WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
+
+
 def create_app(
     workbook_path: Path | str,
     sqlite_path: Path | str = DEFAULT_SQLITE_PATH,
+    *,
+    web_dist: Path | None = None,
 ) -> FastAPI:
+    """Build the app. ``web_dist=None`` means the repo's ``web/dist``; the UI is
+    served from ``/`` only when that folder has an ``index.html``."""
     service = FinanceApiService(workbook_path, sqlite_path)
     app = FastAPI(
         title="Local Finance Review API",
@@ -232,11 +239,24 @@ def create_app(
         return service.apply(preview_id, body)
 
     @app.get("/api/v1/analytics/monthly", response_model=MonthlyAnalytics)
-    def monthly_analytics(period: str = Query(..., pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")) -> MonthlyAnalytics:
-        return service.monthly_analytics(period)
+    def monthly_analytics(
+        period: str = Query(..., pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$"),
+        food_root_id: str | None = Query(None, max_length=128),
+        flow_expense: str | None = Query(None, max_length=128),
+        flow_income: str | None = Query(None, max_length=128),
+        flow_transfer: str | None = Query(None, max_length=128),
+        flow_refund: str | None = Query(None, max_length=128),
+    ) -> MonthlyAnalytics:
+        # A missing semantic is sent as "" so build_food_share reports it by name.
+        flow_mapping = {
+            "expense": flow_expense or "", "income": flow_income or "",
+            "transfer": flow_transfer or "", "refund": flow_refund or "",
+        }
+        return service.monthly_analytics(period, food_root_id, flow_mapping)
 
-    dist = Path(__file__).resolve().parents[2] / "web" / "dist"
-    if dist.is_dir():
+    dist = DEFAULT_WEB_DIST if web_dist is None else Path(web_dist)
+    if (dist / "index.html").is_file():
+        # Mounted last so every /api route above, and its Host/Origin checks, wins.
         app.mount("/", StaticFiles(directory=dist, html=True), name="web")
 
     return app

@@ -391,7 +391,7 @@ def _tx_id(tx: LedgerTransaction) -> str:
 def refresh_from_snapshot(
     db_path: Path | str,
     snapshot: WorkbookSnapshot,
-    taxonomy_fingerprint: str = "",
+    taxonomy_fingerprint: str,
 ) -> CacheRefreshResult:
     """Rebuild the SQLite query index transactionally from a validated snapshot."""
     initialize_database(db_path)

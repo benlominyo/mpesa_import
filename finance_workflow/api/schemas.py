@@ -26,8 +26,8 @@ class HealthResponse(ApiModel):
 
 class WorkbookStatus(ApiModel):
     ready: bool
-    fingerprint: Optional[str]
-    taxonomy_fingerprint: Optional[str]
+    fingerprint: Optional[str] = Field(...)
+    taxonomy_fingerprint: Optional[str] = Field(...)
     transaction_count: conint(ge=0)
     cache_status: Literal["current", "stale", "missing", "rebuild_required"]
 
@@ -44,14 +44,14 @@ class TransactionRow(ApiModel):
     period: constr(regex=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
     date_iso: str
     description: constr(max_length=1000)
-    income_minor: Optional[StrictInt]
-    expense_minor: Optional[StrictInt]
-    purpose_path: Optional[str]
-    flow: Optional[str]
-    merchant: Optional[str]
+    income_minor: Optional[StrictInt] = Field(...)
+    expense_minor: Optional[StrictInt] = Field(...)
+    purpose_path: Optional[str] = Field(...)
+    flow: Optional[str] = Field(...)
+    merchant: Optional[str] = Field(...)
     tag_names: List[str]
     review_status: Literal["pending", "owner-approved"]
-    assignment_method: Optional[Literal["manual", "approved_rule", "model", "legacy"]]
+    assignment_method: Optional[Literal["manual", "approved_rule", "model", "legacy"]] = Field(...)
     exception_reason: constr(max_length=300)
 
 
@@ -65,9 +65,9 @@ class TransactionPage(ApiModel):
 class TaxonomyNodeResponse(ApiModel):
     label_id: constr(min_length=1, max_length=128)
     display_name: constr(min_length=1, max_length=120)
-    parent_id: Optional[str]
+    parent_id: Optional[str] = Field(...)
     active: bool
-    children: List["TaxonomyNodeResponse"] = Field(default_factory=list)
+    children: List["TaxonomyNodeResponse"] = Field(...)
 
 
 TaxonomyNodeResponse.update_forward_refs()
@@ -87,12 +87,12 @@ class TaxonomyResponse(ApiModel):
 
 
 class Suggestion(ApiModel):
-    purpose_leaf_id: Optional[str]
-    flow_id: Optional[str]
+    purpose_leaf_id: Optional[str] = Field(...)
+    flow_id: Optional[str] = Field(...)
     tag_ids: List[str]
-    merchant_id: Optional[str]
+    merchant_id: Optional[str] = Field(...)
     assignment_method: Literal["approved_rule", "model"]
-    confidence: Optional[confloat(ge=0, le=1)]
+    confidence: Optional[confloat(ge=0, le=1)] = Field(...)
     rationale: constr(max_length=300)
     support_by_facet: Dict[str, conint(ge=0)]
     evaluation_by_facet: Dict[str, confloat(ge=0, le=1)]
@@ -113,14 +113,15 @@ class ImportRow(ApiModel):
     transaction_id: constr(min_length=1, max_length=128)
     date_iso: str
     description: constr(max_length=1000)
-    income_minor: Optional[StrictInt]
-    expense_minor: Optional[StrictInt]
+    income_minor: Optional[StrictInt] = Field(...)
+    expense_minor: Optional[StrictInt] = Field(...)
     destination_sheet: constr(max_length=80)
-    suggestion: Optional[Suggestion]
-    decision: Optional[AssignmentDecision]
+    suggestion: Optional[Suggestion] = Field(...)
+    abstention_reason: Optional[constr(max_length=300)] = Field(...)
+    decision: Optional[AssignmentDecision] = Field(...)
     duplicate_candidate: bool
     duplicate_evidence: List[constr(max_length=80)]
-    duplicate_decision: Optional[Literal["import", "skip"]]
+    duplicate_decision: Optional[Literal["import", "skip"]] = Field(...)
 
 
 class PreviewIssue(ApiModel):
@@ -160,18 +161,18 @@ class ApplyResponse(ApiModel):
 
 
 class FoodShareResponse(ApiModel):
-    gross_amount_share: Optional[confloat(ge=0, le=1)]
-    gross_count_share: Optional[confloat(ge=0, le=1)]
-    classified_only_amount_share: Optional[confloat(ge=0, le=1)]
+    gross_amount_share: Optional[confloat(ge=0, le=1)] = Field(...)
+    gross_count_share: Optional[confloat(ge=0, le=1)] = Field(...)
+    classified_only_amount_share: Optional[confloat(ge=0, le=1)] = Field(...)
     purpose_coverage_count: confloat(ge=0, le=1)
     purpose_coverage_amount: confloat(ge=0, le=1)
-    suppressed_reason: Optional[constr(max_length=240)]
+    suppressed_reason: Optional[constr(max_length=240)] = Field(...)
 
 
 class ClusterSummary(ApiModel):
     provisional: Literal[True]
     cluster_count: conint(ge=0)
-    suppressed_reason: Optional[constr(max_length=240)]
+    suppressed_reason: Optional[constr(max_length=240)] = Field(...)
 
 
 class MonthlyAnalytics(ApiModel):
@@ -181,5 +182,5 @@ class MonthlyAnalytics(ApiModel):
     transaction_count: conint(ge=0)
     classified_count: conint(ge=0)
     unclassified_count: conint(ge=0)
-    food_share: Optional[FoodShareResponse]
+    food_share: Optional[FoodShareResponse] = Field(...)
     clusters: ClusterSummary

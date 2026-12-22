@@ -1,0 +1,121 @@
+import { describe, expect, test, vi } from "vitest";
+import { ApiProblem } from "../src/api/client";
+import {
+  applyAllowed, createImportState, markStale, onApplyResult, runApply, setRow, stageDecisions,
+} from "../src/features/import/import_state";
+import { preview, row } from "./import_fixtures";
+
+const values = { purposeLeafId: "rent", flowId: null, tagIds: [], merchantId: null, duplicate: null };
+const applied = { workbook_applied: true, cache_status: "current" as const, included_count: 1, skipped_count: 0, refresh_required: false };
+const status = { ready: true, fingerprint: "f2", taxonomy_fingerprint: "tf", transaction_count: 4, cache_status: "current" as const };
+
+function stagedState() {
+  return { ...setRow(createImportState(preview([row("a")])), "a", values, true), phase: "staged" as const, canApply: true };
+}
+
+function fakeClient(apply: () => Promise<typeof applied>) {
+  return {
+    apply: vi.fn(apply),
+    status: vi.fn(async () => status),
+    saveDecisions: vi.fn(async () => preview([row("a")], { can_apply: true })),
+  };
+}
+
+describe("import state", () => {
+  test("stale or expired preview disables Apply", () => {
+    expect(applyAllowed(stagedState())).toBe(true);
+    expect(applyAllowed(markStale(stagedState()))).toBe(false);
+    expect(applyAllowed(onApplyResult(stagedState(), new ApiProblem(404, "preview_not_found", "gone")))).toBe(false);
+    expect(onApplyResult(stagedState(), new ApiProblem(404, "preview_not_found", "gone")).phase).toBe("expired");
+    expect(applyAllowed({ ...stagedState(), canApply: false })).toBe(false);
+    expect(applyAllowed({ ...stagedState(), phase: "editing" })).toBe(false);
+  });
+
+  test("an edit after staging needs staging again", () => {
+    const edited = setRow(stagedState(), "a", { ...values, purposeLeafId: "groceries" }, true);
+    expect(edited.phase).toBe("editing");
+    expect(applyAllowed(edited)).toBe(false);
+  });
+
+  test("stale result keeps the reviewer's choices", () => {
+    const stale = onApplyResult(stagedState(), new ApiProblem(409, "stale_preview", "changed"));
+    expect(stale.phase).toBe("stale");
+    expect(stale.rows.get("a")).toEqual({ values, approved: true });
+  });
+
+  test("lost apply response refreshes status and never re-posts", async () => {
+    const client = fakeClient(async () => { throw new TypeError("Failed to fetch"); });
+    const result = await runApply(stagedState(), client);
+    expect(result.phase).toBe("unknown_result");
+    expect(client.apply).toHaveBeenCalledTimes(1);
+    expect(client.status).toHaveBeenCalledTimes(1);
+    expect(applyAllowed(result)).toBe(false);
+    expect(result.message).toMatch(/may have been applied/i);
+  });
+
+  test("409 preview_consumed shows already-applied guidance", async () => {
+    const client = fakeClient(async () => { throw new ApiProblem(409, "preview_consumed", "x"); });
+    const result = await runApply(stagedState(), client);
+    expect(result.phase).toBe("unknown_result");
+    expect(result.message).toMatch(/already/i);
+    expect(client.apply).toHaveBeenCalledTimes(1);
+    expect(client.status).toHaveBeenCalledTimes(1);
+  });
+
+  test("a 5xx from apply is an unknown result, never recoverable", async () => {
+    const client = fakeClient(async () => { throw new ApiProblem(500, "internal_error", "The request could not be completed."); });
+    const result = await runApply(stagedState(), client);
+    expect(result.phase).toBe("unknown_result");
+    expect(result.message).toMatch(/may have been applied/i);
+    expect(client.apply).toHaveBeenCalledTimes(1);
+    expect(client.status).toHaveBeenCalledTimes(1);
+  });
+
+  test("an unreadable 2xx apply body is an unknown result", async () => {
+    const client = fakeClient(async () => null as unknown as typeof applied);
+    const result = await runApply(stagedState(), client);
+    expect(result.phase).toBe("unknown_result");
+  });
+
+  test("the status read after apply is handed to the caller", async () => {
+    const seen: unknown[] = [];
+    await runApply(stagedState(), fakeClient(async () => { throw new TypeError("Failed to fetch"); }), (s) => seen.push(s));
+    await runApply(stagedState(), fakeClient(async () => applied), (s) => seen.push(s));
+    expect(seen).toEqual([status, status]);
+  });
+
+  test("a 409 business refusal stays recoverable", async () => {
+    const result = await runApply(stagedState(), fakeClient(async () => { throw new ApiProblem(409, "preview_incomplete", "Resolve rows."); }));
+    expect(result.phase).toBe("staged");
+    expect(result.message).toBe("Resolve rows.");
+  });
+
+  test("a successful apply reports the counts and locks the preview", async () => {
+    const result = await runApply(stagedState(), fakeClient(async () => applied));
+    expect(result.phase).toBe("applied");
+    expect(result.message).toMatch(/1 row/);
+    expect(applyAllowed(result)).toBe(false);
+  });
+
+  test("apply is not sent when not allowed", async () => {
+    const client = fakeClient(async () => applied);
+    await runApply({ ...stagedState(), phase: "editing" }, client);
+    expect(client.apply).not.toHaveBeenCalled();
+  });
+
+  test("staging stores the server's can_apply and keeps local choices", async () => {
+    const client = fakeClient(async () => applied);
+    const state = setRow(createImportState(preview([row("a")])), "a", values, true);
+    const staged = await stageDecisions(state, client);
+    expect(client.saveDecisions).toHaveBeenCalledWith("p1", expect.objectContaining({ source_fingerprint: "sf", taxonomy_fingerprint: "tf" }));
+    expect(staged.phase).toBe("staged");
+    expect(staged.canApply).toBe(true);
+    expect(staged.rows.get("a")).toEqual({ values, approved: true });
+  });
+
+  test("staging a stale preview marks it stale", async () => {
+    const client = { ...fakeClient(async () => applied), saveDecisions: vi.fn(async () => { throw new ApiProblem(409, "stale_preview", "x"); }) };
+    const staged = await stageDecisions(setRow(createImportState(preview([row("a")])), "a", values, true), client);
+    expect(staged.phase).toBe("stale");
+  });
+});

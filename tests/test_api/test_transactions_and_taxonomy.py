@@ -9,7 +9,7 @@ from finance_workflow.api.app import create_app
 from tests.fixtures.workbooks import create_supported_workbook
 
 
-def _taxonomy_workbook(path: Path) -> Path:
+def _taxonomy_workbook(path: Path, extra_rows: tuple = ()) -> Path:
     workbook_path = create_supported_workbook(path)
     workbook = load_workbook(workbook_path)
     sheet = workbook["Taxonomy"]
@@ -18,11 +18,11 @@ def _taxonomy_workbook(path: Path) -> Path:
         ("purpose_food", "purpose", "Food", "purpose_root", True),
         ("flow_expense", "flow", "Expense", None, True),
         ("tag_essential", "tag", "Essential", None, True),
-    )
+    ) + tuple(extra_rows)
     for row_index, values in enumerate(rows, start=2):
         for column, value in enumerate(values, start=1):
             sheet.cell(row_index, column, value)
-    sheet.tables["TaxonomyTable"].ref = "A1:E5"
+    sheet.tables["TaxonomyTable"].ref = f"A1:E{len(rows) + 1}"
     workbook["Merchants"].append(["merchant_market", "Synthetic Market", True])
     workbook["Merchants"].tables["MerchantsTable"].ref = "A1:C2"
     workbook.save(workbook_path)
@@ -91,3 +91,80 @@ def test_api_cluster_count_is_clusters_found(tmp_path: Path) -> None:
     body = client.get("/api/v1/analytics/monthly", params={"period": "2026-01"}).json()
 
     assert body["clusters"]["cluster_count"] == 1
+
+
+# Flow names deliberately avoid "Expense"/"Income"/... so nothing can be guessed from names.
+_MAPPING_ROWS = (
+    ("flow_out", "flow", "Outflow", None, True),
+    ("flow_in", "flow", "Money in", None, True),
+    ("flow_move", "flow", "Moved", None, True),
+    ("flow_back", "flow", "Returned", None, True),
+    ("flow_child", "flow", "Nested outflow", "flow_out", True),
+    ("tag_child", "tag", "Nested tag", "tag_essential", True),
+)
+_MAPPING_PARAMS = {
+    "period": "2026-01", "food_root_id": "purpose_root", "flow_expense": "flow_out",
+    "flow_income": "flow_in", "flow_transfer": "flow_move", "flow_refund": "flow_back",
+}
+
+
+def _mapping_client(tmp_path: Path) -> TestClient:
+    workbook = _taxonomy_workbook(tmp_path / "ledger.xlsx", _MAPPING_ROWS)
+    client = TestClient(create_app(workbook, tmp_path / "cache.sqlite3"), base_url="http://127.0.0.1")
+    assert client.post("/api/v1/workbook/refresh", headers={"Origin": "http://127.0.0.1"}).status_code == 200
+    return client
+
+
+def test_monthly_analytics_requires_explicit_mapping(tmp_path: Path) -> None:
+    # Review Focus 2: no mapping means no share, never one guessed from names.
+    client = _mapping_client(tmp_path)
+
+    body = client.get("/api/v1/analytics/monthly", params={"period": "2026-01"}).json()
+
+    assert body["food_share"]["suppressed_reason"] == "Mapping required: choose an active Purpose root for Food."
+    assert body["food_share"]["gross_amount_share"] is None
+
+
+def test_monthly_analytics_uses_selected_mapping(tmp_path: Path) -> None:
+    client = _mapping_client(tmp_path)
+
+    body = client.get("/api/v1/analytics/monthly", params=_MAPPING_PARAMS).json()
+
+    assert body["food_share"]["suppressed_reason"] is None
+    assert body["food_share"]["gross_amount_share"] is not None
+
+
+def test_monthly_analytics_rejects_unknown_flow(tmp_path: Path) -> None:
+    client = _mapping_client(tmp_path)
+
+    body = client.get("/api/v1/analytics/monthly", params={**_MAPPING_PARAMS, "flow_refund": "flow_nope"}).json()
+
+    assert body["food_share"]["suppressed_reason"] == "Every cash-flow semantic must map to an active Flow taxonomy node."
+
+
+def test_monthly_analytics_missing_flow_is_reported(tmp_path: Path) -> None:
+    client = _mapping_client(tmp_path)
+    params = {key: value for key, value in _MAPPING_PARAMS.items() if key != "flow_income"}
+
+    body = client.get("/api/v1/analytics/monthly", params=params).json()
+
+    assert body["food_share"]["suppressed_reason"] == "Every cash-flow semantic must map to a non-empty active Flow ID."
+
+
+def test_monthly_analytics_rejects_overlong_mapping_value(tmp_path: Path) -> None:
+    client = _mapping_client(tmp_path)
+
+    response = client.get("/api/v1/analytics/monthly", params={**_MAPPING_PARAMS, "food_root_id": "x" * 129})
+
+    assert response.status_code == 422
+
+
+def test_taxonomy_offers_only_root_flows_and_tags(tmp_path: Path) -> None:
+    client = _mapping_client(tmp_path)
+
+    body = client.get("/api/v1/taxonomy").json()
+
+    flow_ids = [choice["id"] for choice in body["flow_choices"]]
+    tag_ids = [choice["id"] for choice in body["tag_choices"]]
+    assert "flow_child" not in flow_ids and "flow_out" in flow_ids
+    assert "tag_child" not in tag_ids and "tag_essential" in tag_ids

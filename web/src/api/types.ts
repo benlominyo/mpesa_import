@@ -307,6 +307,8 @@ export interface components {
             expense_minor: number | null;
             destination_sheet: string;
             suggestion: components["schemas"]["Suggestion"] | null;
+            /** @description Why no rule or model suggestion is offered. Exactly one of suggestion and abstention_reason is set on a new preview. */
+            abstention_reason: string | null;
             decision: components["schemas"]["AssignmentDecision"] | null;
             duplicate_candidate: boolean;
             duplicate_evidence: string[];
@@ -532,6 +534,7 @@ export interface operations {
                     "application/json": components["schemas"]["ImportPreview"];
                 };
             };
+            400: components["responses"]["SafeError"];
             413: components["responses"]["SafeError"];
             422: components["responses"]["SafeError"];
             default: components["responses"]["SafeError"];
@@ -559,6 +562,7 @@ export interface operations {
             };
             404: components["responses"]["SafeError"];
             409: components["responses"]["SafeError"];
+            422: components["responses"]["SafeError"];
             default: components["responses"]["SafeError"];
         };
     };
@@ -624,6 +628,16 @@ export interface operations {
         parameters: {
             query: {
                 period: string;
+                /** @description Active Purpose node whose active leaves form the Food group. Without it, food share is suppressed. */
+                food_root_id?: string;
+                /** @description Active Flow ID that means an expense purchase. */
+                flow_expense?: string;
+                /** @description Active Flow ID that means income. */
+                flow_income?: string;
+                /** @description Active Flow ID that means a transfer. */
+                flow_transfer?: string;
+                /** @description Active Flow ID that means a refund. */
+                flow_refund?: string;
             };
             header?: never;
             path?: never;

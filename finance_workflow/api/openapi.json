@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Local Finance Review API",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "summary": "Owner-approved local-only API contract for the TypeScript finance review app.",
     "description": "Excel is the canonical ledger and SQLite is its rebuildable local query index. FastAPI/Pydantic and Vite with framework-free TypeScript are the approved stack. KES is the working currency and all *_minor amounts are integer KES cents. Endpoint and DTO meanings were approved on 2026-12-20. The Python finance_workflow package remains the authority for validation and workbook writes. No endpoint exposes the configured workbook path."
   },
@@ -192,7 +192,12 @@
         "operationId": "getMonthlyAnalytics",
         "summary": "Read local monthly SQL and classification summaries",
         "parameters": [
-          {"name": "period", "in": "query", "required": true, "schema": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"}}
+          {"name": "period", "in": "query", "required": true, "schema": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"}},
+          {"name": "food_root_id", "in": "query", "required": false, "description": "Active Purpose node whose active leaves form the Food group. Without it, food share is suppressed.", "schema": {"type": "string", "maxLength": 128}},
+          {"name": "flow_expense", "in": "query", "required": false, "description": "Active Flow ID that means an expense purchase.", "schema": {"type": "string", "maxLength": 128}},
+          {"name": "flow_income", "in": "query", "required": false, "description": "Active Flow ID that means income.", "schema": {"type": "string", "maxLength": 128}},
+          {"name": "flow_transfer", "in": "query", "required": false, "description": "Active Flow ID that means a transfer.", "schema": {"type": "string", "maxLength": 128}},
+          {"name": "flow_refund", "in": "query", "required": false, "description": "Active Flow ID that means a refund.", "schema": {"type": "string", "maxLength": 128}}
         ],
         "responses": {
           "200": {
@@ -352,7 +357,7 @@
       },
       "ImportRow": {
         "type": "object",
-        "required": ["transaction_id", "date_iso", "description", "income_minor", "expense_minor", "destination_sheet", "suggestion", "decision", "duplicate_candidate", "duplicate_evidence", "duplicate_decision"],
+        "required": ["transaction_id", "date_iso", "description", "income_minor", "expense_minor", "destination_sheet", "suggestion", "abstention_reason", "decision", "duplicate_candidate", "duplicate_evidence", "duplicate_decision"],
         "properties": {
           "transaction_id": {"type": "string", "minLength": 1, "maxLength": 128},
           "date_iso": {"type": "string", "format": "date"},
@@ -361,6 +366,7 @@
           "expense_minor": {"type": ["integer", "null"], "description": "Expense in KES minor units (cents)."},
           "destination_sheet": {"type": "string", "maxLength": 80},
           "suggestion": {"anyOf": [{"$ref": "#/components/schemas/Suggestion"}, {"type": "null"}]},
+          "abstention_reason": {"type": ["string", "null"], "maxLength": 300, "description": "Why no rule or model suggestion is offered. Exactly one of suggestion and abstention_reason is set on a new preview."},
           "decision": {"anyOf": [{"$ref": "#/components/schemas/AssignmentDecision"}, {"type": "null"}]},
           "duplicate_candidate": {"type": "boolean"},
           "duplicate_evidence": {"type": "array", "items": {"type": "string", "maxLength": 80}},

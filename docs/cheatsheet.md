@@ -14,6 +14,9 @@ repository root. The default local ledger is
 | Create a new blank workbook | `python scripts/create_finance_template.py` | `python .\scripts\create_finance_template.py` |
 | Preview one private PDF | `python mpesa_import.py --statement "/private/path/statement.pdf" --workbook data/workbooks/finance.xlsx` | `python .\mpesa_import.py --statement "C:\Users\you\Documents\statement.pdf" --workbook .\data\workbooks\finance.xlsx` |
 | Start the dashboard | `Rscript R/app.R data/workbooks/finance.xlsx` | `Rscript .\R\app.R .\data\workbooks\finance.xlsx` |
+| Build the browser review app (Node 22+) | `cd web && npm ci && npm run build && cd ..` | `cd web; npm ci; npm run build; cd ..` |
+| Start the review API and app | `python -m finance_workflow.api --workbook data/workbooks/finance.xlsx`, then open `http://127.0.0.1:8765/` | `python -m finance_workflow.api --workbook .\data\workbooks\finance.xlsx`, then open `http://127.0.0.1:8765/` |
+| Review app dev mode | API as above, then `cd web && npm run dev`, open `http://127.0.0.1:5173/` | API as above, then `cd web; npm run dev`, open `http://127.0.0.1:5173/` |
 | Check the default workbook is ignored | `git check-ignore -v data/workbooks/finance.xlsx` | `git check-ignore -v data/workbooks/finance.xlsx` |
 
 Setup details and first-use workflow are in the
@@ -31,6 +34,9 @@ shell that launches the dashboard.
 - **R dashboard:** review and apply imports with explicit classifications and
   duplicate decisions; view the ledger and local analytics; stage supported
   row edits. Keep the screen private.
+- **Browser review app:** review and apply imports with explicit approvals,
+  confirmed batches and duplicate Import/Skip; read-only ledger; monthly
+  analytics. Suggestions are never approvals. Row edits stay in the R dashboard.
 - **`/money_pulse`:** optional aggregate-only report when the local OpenClaw
   direct MCP command is configured. It is not a transaction search tool; see
   the setup instructions in the [README](../README.md#openclaw-money-pulse-command).
@@ -99,6 +105,8 @@ preview. Do not bypass a blocked or stale preview.
 | Workbook or taxonomy changed | Refresh and create a new preview; old decisions are stale. |
 | Workbook locked | Close Excel and other applications using the workbook; restart from a new preview. |
 | Unsupported schema/feature | Keep the original unchanged and get the workbook contract reviewed; do not convert or force the write. |
+| Review app shows a stale index | Select **Refresh from workbook**. If it fails, stop the API (Ctrl-C), delete `local-data/finance.sqlite3`, and start again; it rebuilds from the workbook. |
+| Review app Apply response lost | Do not retry or re-import. Check the ledger to see whether the rows were applied. |
 | `/money_pulse` unavailable | Check local MCP/direct-command configuration as described in the [README](../README.md#openclaw-money-pulse-command); do not send the workbook elsewhere. |
 
 Import backups are stored under `data/workbooks/backups/finance/`;

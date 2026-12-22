@@ -681,3 +681,41 @@ def test_v3_index_upgrades_to_v4_and_forces_refresh(tmp_path: Path) -> None:
     with sqlite3.connect(str(db)) as conn:
         assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 4
     assert wb.read_bytes() == before
+
+
+def test_refresh_requires_taxonomy_fingerprint(tmp_path: Path) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    with pytest.raises(TypeError):
+        _refresh_from_snapshot(tmp_path / "i.sqlite3", _read_snapshot(wb))
+
+
+def test_monthly_sql_for_empty_month_is_zero(tmp_path: Path) -> None:
+    db, _snap, _tfp = _refreshed_index(tmp_path, create_supported_workbook(tmp_path / "w.xlsx"))
+
+    summary = query_monthly_sql(db, "2026-07")
+
+    assert (summary.income_minor, summary.expense_minor, summary.transaction_count) == (0, 0, 0)
+    assert (summary.classified_count, summary.unclassified_count) == (0, 0)
+
+
+def test_monthly_sql_unsupported_period_is_bound_not_interpolated(tmp_path: Path) -> None:
+    db, _snap, _tfp = _refreshed_index(tmp_path, create_supported_workbook(tmp_path / "w.xlsx"))
+
+    for period in ("2026-13", "January", "2026-01' OR '1'='1"):
+        assert query_monthly_sql(db, period).transaction_count == 0
+
+
+def test_monthly_sql_matches_python_for_text_dated_rows(tmp_path: Path) -> None:
+    from finance_workflow.report import build_money_pulse
+
+    wb = create_period_alias_workbook(tmp_path / "w.xlsx")
+    db, snap, _tfp = _refreshed_index(tmp_path, wb)
+    pulse = {p.period: p for p in build_money_pulse(snap, as_of=date(2026, 3, 1), completed_months=2).periods}
+
+    for period in ("2026-01", "2026-02"):
+        summary = query_monthly_sql(db, period)
+        assert summary.transaction_count == 1
+        assert summary.income_minor == to_minor_units(pulse[period].income_total)
+        assert summary.expense_minor == to_minor_units(pulse[period].expense_total)
+    assert query_monthly_sql(db, "2026-01").classified_count == 1
+    assert query_monthly_sql(db, "2026-02").classified_count == 0
