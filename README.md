@@ -124,8 +124,6 @@ use internal Python functions or attempt this workflow with a real workbook.
 The source remains unchanged by the current supported application; a public
 migration workflow needs a dedicated, verified entry point before use.
 
-The `Monthly Analysis` summary refresh is not yet exposed as a user command. The code builds it from validated owner-approved labels and records a Generated At / Taxonomy Version marker; it is tested only. Direct workbook edits require a fresh preview and should not be treated as refreshed until the marker is updated.
-
 ## Sample
 
 `data/samples/mpesa_sample.csv` is retained as synthetic test data. It is not used by the PDF preview CLI as statement input. Use a generated synthetic PDF fixture only for parser tests and do not place real statements under tracked directories.

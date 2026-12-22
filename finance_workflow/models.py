@@ -238,13 +238,6 @@ class DuplicateCandidate:
 
 
 @dataclass(frozen=True)
-class WorkbookTableProposal:
-    sheet_name: str
-    table_name: str
-    rows: tuple[Mapping[str, object], ...] = ()
-
-
-@dataclass(frozen=True)
 class ChangePreview:
     """A read-only preview that can become applicable only after review."""
 
@@ -253,7 +246,6 @@ class ChangePreview:
     duplicate_candidates: tuple[DuplicateCandidate, ...] = ()
     issues: tuple[ValidationIssue, ...] = ()
     taxonomy_fingerprint: str = ""
-    table_proposals: tuple[WorkbookTableProposal, ...] = ()
 
 
 @dataclass(frozen=True)
