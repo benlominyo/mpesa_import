@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { ApiProblem } from "../src/api/client";
 import {
-  applyAllowed, createImportState, markStale, onApplyResult, runApply, setRow, stageDecisions,
+  applyAllowed, createImportState, markStale, onApplyResult, pruneDrafts, runApply, setRow, stageDecisions,
 } from "../src/features/import/import_state";
 import { preview, row } from "./import_fixtures";
 
@@ -144,5 +144,20 @@ describe("import drafts", () => {
     const state = setRow(createImportState(preview([row("a")])), "a", values, true);
     const out = await stageDecisions(state, { saveDecisions: vi.fn(async () => { throw new ApiProblem(422, "invalid_new_entry", "That name is not allowed."); }) });
     expect(out.message).toBe("That name is not allowed.");
+  });
+
+  test("removing a chosen draft clears the choice and it is never sent", async () => {
+    const base = createImportState(preview([row("a")]));
+    const draft = base.drafts.add("flow", "Gift out", null);
+    const state = setRow(base, "a", { ...values, flowId: draft.id }, true);
+    base.drafts.remove(draft.id);
+    const pruned = pruneDrafts(state);
+    expect(pruned.rows.get("a")!.values.flowId).toBeNull();
+    expect(pruneDrafts(pruned)).toBe(pruned);
+    const client = fakeClient(async () => applied);
+    await stageDecisions(pruned, client);
+    const body = (client.saveDecisions.mock.calls[0] as unknown[])[1] as { decisions: { flow_id: string | null }[]; new_entries: unknown[] };
+    expect(body.decisions[0]!.flow_id).toBeNull();
+    expect(body.new_entries).toEqual([]);
   });
 });

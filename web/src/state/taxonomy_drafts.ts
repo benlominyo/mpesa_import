@@ -84,7 +84,40 @@ export function createDraftStore() {
     return parentId;
   }
 
+  /** True when creating this path would add a level under a node that is a leaf today. */
+  function purposePathAddsUnderLeaf(text: string, t: Taxonomy): boolean {
+    const parts = text.split(/[>›]/).map((p) => p.trim());
+    if (!parts.every(validDraftName)) return false;
+    let parentId: string | null = null;
+    let parent: Node | null = null;
+    let existing: Node[] = t.purpose_tree;
+    for (const part of parts) {
+      const key = fold(part);
+      const sameName = existing.filter((n) => fold(n.display_name) === key);
+      const live = sameName.find((n) => n.active);
+      if (live) {
+        parentId = live.label_id;
+        parent = live;
+        existing = live.children;
+        continue;
+      }
+      if (sameName.length > 0) return false;
+      const draft = drafts.find((d) => d.dimension === "purpose" && d.parent_id === parentId && fold(d.display_name) === key);
+      if (draft) {
+        parentId = draft.id;
+        parent = null;
+        existing = [];
+        continue;
+      }
+      if (parentId === null) return false;
+      const id = parentId;
+      return !(parent?.children.some((c) => c.active) || drafts.some((d) => d.parent_id === id));
+    }
+    return false;
+  }
+
   return {
+    purposePathAddsUnderLeaf,
     entries: () => [...drafts],
     add,
     remove(id: string) {

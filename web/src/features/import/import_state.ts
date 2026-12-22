@@ -74,6 +74,29 @@ function choice(values: ClassificationValues, approved: boolean): RowChoice {
   return { values, approved: approved && values.purposeLeafId !== null && values.duplicate !== "skip" };
 }
 
+const DRAFT_ID = /^(purpose|flow|tag|merchant)-[0-9a-f]{32}$/;
+
+/** Clears any chosen draft the owner has since removed, so its ID is never sent. */
+export function pruneDrafts(state: ImportReviewState): ImportReviewState {
+  const live = new Set(state.drafts.entries().map((e) => e.id));
+  const gone = (id: string | null) => id !== null && DRAFT_ID.test(id) && !live.has(id);
+  let changed = false;
+  const rows = new Map(state.rows);
+  for (const [id, row] of state.rows) {
+    const v = row.values;
+    if (!gone(v.purposeLeafId) && !gone(v.flowId) && !gone(v.merchantId) && !v.tagIds.some(gone)) continue;
+    changed = true;
+    rows.set(id, choice({
+      ...v,
+      purposeLeafId: gone(v.purposeLeafId) ? null : v.purposeLeafId,
+      flowId: gone(v.flowId) ? null : v.flowId,
+      merchantId: gone(v.merchantId) ? null : v.merchantId,
+      tagIds: v.tagIds.filter((t) => !gone(t)),
+    }, row.approved));
+  }
+  return changed ? edited(state, rows) : state;
+}
+
 export function selectRows(state: ImportReviewState, ids: Iterable<string>, selected: boolean): ImportReviewState {
   const next = new Set(state.selected);
   for (const id of ids) {

@@ -138,4 +138,31 @@ describe("classification controls", () => {
     expect(v.merchantId).toMatch(/^merchant-/);
     expect(v.tagIds).toHaveLength(1);
   });
+
+  test("Create on an existing parent or under a leaf is refused with a message", () => {
+    const drafts = createDraftStore();
+    const f = createClassificationForm(() => taxonomy, empty, undefined, { drafts });
+    document.body.replaceChildren(f.element);
+    const notice = () => f.element.querySelector<HTMLElement>('[data-field="purpose"] [role="status"]')!;
+    choose(f.element, "purpose", "Household");
+    expect(f.values().purposeLeafId).toBeNull();
+    expect(input(f.element, "purpose").value).toBe("");
+    expect(notice().textContent).toContain("no sub-categories");
+    choose(f.element, "purpose", "Household > Rent > Deposit");
+    expect(f.values().purposeLeafId).toBeNull();
+    expect(drafts.entries()).toHaveLength(0);
+    choose(f.element, "purpose", "Household › Rent");
+    expect(f.values().purposeLeafId).toBe("rent");
+    expect(notice().textContent).toBe("");
+  });
+
+  test("an invalid name shows the name message, cleared by the next pick", () => {
+    const drafts = createDraftStore();
+    const f = createClassificationForm(() => taxonomy, empty, undefined, { drafts });
+    choose(f.element, "flow", "=bad");
+    const notice = f.element.querySelector<HTMLElement>('[data-field="flow"] [role="status"]')!;
+    expect(notice.textContent).toBe("Names must be 1–120 characters and cannot start with =, +, - or @.");
+    choose(f.element, "flow", "Outflow");
+    expect(notice.textContent).toBe("");
+  });
 });

@@ -9,6 +9,9 @@ const HELP = {
   tags: "Optional extra context, such as a trip or an event. Choose as many as you like.",
 } as const;
 
+const LEAF_RULE = "Choose a category that has no sub-categories, or add the new one at the top level.";
+const BAD_NAME = "Names must be 1–120 characters and cannot start with =, +, - or @.";
+
 let formCount = 0;
 
 const choiceOptions = (choices: { id: string; display_name: string }[]): ComboOption[] =>
@@ -41,14 +44,30 @@ export function createClassificationForm(
   const tagOptions = () => choiceOptions(current().tag_choices);
 
   let duplicate = initial.duplicate;
-  const emit = () => onChange?.(values());
+  const notices = new Map<string, HTMLElement>();
+  const refuse = (name: string, message: string) => {
+    notices.get(name)!.textContent = message;
+    return null;
+  };
+  const emit = () => {
+    for (const n of notices.values()) n.textContent = "";
+    onChange?.(values());
+  };
   const draftCreate = (dimension: "flow" | "merchant" | "tag") => (text: string) =>
-    drafts && validDraftName(text) ? drafts.add(dimension, text, null).id : null;
+    drafts && validDraftName(text) ? drafts.add(dimension, text, null).id : refuse(dimension === "tag" ? "tags" : dimension, BAD_NAME);
+  const createPurpose = (text: string) => {
+    if (!drafts) return null;
+    if (drafts.purposePathAddsUnderLeaf(text, taxonomy())) return refuse("purpose", LEAF_RULE);
+    const id = drafts.resolvePurposePath(text, taxonomy());
+    if (id === null) return refuse("purpose", BAD_NAME);
+    // A path naming an existing parent resolves to a non-leaf: never commit it.
+    return purposeOptions().some((o) => o.id === id) ? id : refuse("purpose", LEAF_RULE);
+  };
   const common = { allowCreate: !!drafts, onChange: emit };
 
   const purpose = createCombobox({
     ...common, id: `${prefix}-purpose`, label: "Purpose (required)", help: HELP.purpose, required: true,
-    options: purposeOptions, onCreate: (text) => (drafts ? drafts.resolvePurposePath(text, taxonomy()) : null),
+    options: purposeOptions, onCreate: createPurpose,
   });
   const flow = createCombobox({
     ...common, id: `${prefix}-flow`, label: "Flow (optional)", help: HELP.flow, options: flowOptions, onCreate: draftCreate("flow"),
@@ -64,7 +83,11 @@ export function createClassificationForm(
     const wrapper = document.createElement("div");
     wrapper.className = "field";
     wrapper.dataset.field = name;
-    wrapper.append(combo.element);
+    const notice = document.createElement("p");
+    notice.className = "help-text";
+    notice.setAttribute("role", "status");
+    notices.set(name, notice);
+    wrapper.append(combo.element, notice);
     element.append(wrapper);
   }
   // With nothing to choose and nothing creatable, Tags is left out of view.

@@ -4,11 +4,12 @@ import { helpDisclosure } from "../../components/help_disclosure";
 import { appStore } from "../../state/app_state";
 import { createClassificationForm } from "../review/classification_form";
 import { activePurposeLeaves } from "../review/review_state";
+import { createDraftList } from "../../components/draft_list";
 import { confirmAction } from "./apply_confirmation";
 import { batchSummary, groupBySuggestion, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
 import { describeValues, createImportTable, type Labels } from "./import_table";
 import {
-  applyAllowed, applyBatch, createImportState, runApply, selectRows, setDuplicate, setRow, stageDecisions,
+  applyAllowed, applyBatch, createImportState, pruneDrafts, runApply, selectRows, setDuplicate, setRow, stageDecisions,
   type ImportReviewState,
 } from "./import_state";
 
@@ -28,6 +29,22 @@ function labelsFor(taxonomy: () => Taxonomy): Labels {
     flow: (id) => (id ? name((t) => t.flow_choices, id) : "none"),
     merchant: (id) => (id ? name((t) => t.merchant_choices, id) : "none"),
     tag: (id) => name((t) => t.tag_choices, id),
+  };
+}
+
+/** "Flow: Gift" or "Purpose: Household › Food", walking draft parents up through the tree. */
+function describeEntry(tax: Taxonomy, entries: { id: string; dimension: string; display_name: string; parent_id: string | null }[]) {
+  const names = new Map<string, { name: string; parent: string | null }>();
+  const walk = (nodes: Taxonomy["purpose_tree"]) => nodes.forEach((n) => {
+    names.set(n.label_id, { name: n.display_name, parent: n.parent_id });
+    walk(n.children);
+  });
+  walk(tax.purpose_tree);
+  for (const e of entries) names.set(e.id, { name: e.display_name, parent: e.parent_id });
+  return (e: { id: string; dimension: string }) => {
+    const path: string[] = [];
+    for (let id: string | null = e.id; id && names.has(id) && path.length < 20; id = names.get(id)!.parent) path.unshift(names.get(id)!.name);
+    return `${e.dimension[0]!.toUpperCase()}${e.dimension.slice(1)}: ${path.join(" › ")}`;
   };
 }
 
@@ -80,6 +97,7 @@ export function createImportPage(client: ApiClient = apiClient) {
   let state: ImportReviewState | null = null;
   let filter: RowFilter = "all";
   let render: (() => void) | null = null;
+  let unsubscribeDrafts: (() => void) | null = null;
 
   const say = (text: string, tone: "ok" | "warn" | "muted") => {
     message.textContent = text;
@@ -163,7 +181,16 @@ export function createImportPage(client: ApiClient = apiClient) {
       }),
     });
 
-    review.replaceChildren(issues, summary, batch, filterWrap, table.element);
+    const draftList = createDraftList(drafts, (e) => describeEntry(tax, drafts.entries())(e));
+    review.replaceChildren(issues, draftList.element, summary, batch, filterWrap, table.element);
+    unsubscribeDrafts?.();
+    // A removed draft must leave every form and the saved choices, so its ID is never sent.
+    unsubscribeDrafts = drafts.subscribe(() => {
+      if (!state || state.drafts !== drafts) return;
+      batchForm.setValues(batchForm.values());
+      const next = pruneDrafts(state);
+      if (next !== state) update(() => next);
+    });
 
     render = () => {
       if (!state) return;

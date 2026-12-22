@@ -116,3 +116,24 @@ describe("draft store replace", () => {
     expect(s.entries()).toEqual([e]);
   });
 });
+
+describe("purposePathAddsUnderLeaf", () => {
+  const t = (): Taxonomy => ({
+    ...tax(),
+    purpose_tree: [{ label_id: "h", display_name: "Household", parent_id: null, active: true, children: [
+      { label_id: "rent", display_name: "Rent", parent_id: "h", active: true, children: [] },
+    ] }],
+  });
+  test("detects new levels under an existing or draft leaf only", () => {
+    const s = createDraftStore();
+    expect(s.purposePathAddsUnderLeaf("Household > Rent > Deposit", t())).toBe(true);
+    expect(s.purposePathAddsUnderLeaf("Household > Fares", t())).toBe(false);
+    expect(s.purposePathAddsUnderLeaf("Household", t())).toBe(false);
+    expect(s.purposePathAddsUnderLeaf("Transport", t())).toBe(false);
+    s.resolvePurposePath("Transport", t());
+    expect(s.purposePathAddsUnderLeaf("Transport > Matatu", t())).toBe(true);
+    s.resolvePurposePath("Transport > Matatu", t()); // draft now has a child
+    expect(s.purposePathAddsUnderLeaf("Transport > Bus", t())).toBe(false);
+    expect(s.entries()).toHaveLength(2);
+  });
+});
