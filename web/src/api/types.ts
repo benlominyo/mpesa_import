@@ -418,6 +418,7 @@ export interface components {
             mixed: boolean;
             suggestion: components["schemas"]["Suggestion"] | null;
             abstention_reason: string | null;
+            bulk_labelable: boolean;
         };
         LabelGroupPage: {
             items: components["schemas"]["LabelGroupOut"][];

@@ -131,3 +131,69 @@ def test_macro_enabled_workbook_is_reported_on_check_and_apply(tmp_path: Path) -
     assert r.status_code == 409
     assert r.json() == {"code": "unsupported_feature", "message": "Macro-enabled workbooks (.xlsm) are not supported."}
     assert path.read_bytes() == before
+
+
+def test_workbook_changed_inside_the_writer_lock_returns_409_stale_change(tmp_path: Path, monkeypatch) -> None:
+    client, path = _client(tmp_path)
+    body = _body(client, "apply")
+    real_evaluate = label_changes_module._evaluate
+
+    def evaluate_then_excel_saves(*args, **kwargs):
+        result = real_evaluate(*args, **kwargs)
+        book = load_workbook(path)
+        book["January"]["C4"] = "Edited in Excel"
+        book.save(path)
+        return result
+
+    monkeypatch.setattr(label_changes_module, "_evaluate", evaluate_then_excel_saves)
+    r = client.post("/api/v1/ledger/changes", json=body)
+    assert r.status_code == 409 and r.json()["code"] == "stale_change"
+    assert load_workbook(path)["January"]["C4"].value == "Edited in Excel"
+
+
+def test_needs_review_hides_labelled_groups_and_all_shows_them(tmp_path: Path) -> None:
+    client, _ = _client(tmp_path)
+    assert client.post("/api/v1/ledger/changes", json=_body(client, "apply")).status_code == 200
+    needs = client.get("/api/v1/ledger/groups").json()
+    every = client.get("/api/v1/ledger/groups", params={"status": "all"}).json()
+    assert needs["total"] == 2 and "labeled" not in {g["status"] for g in needs["items"]}
+    assert every["total"] == 3 and [g["status"] for g in every["items"]].count("labeled") == 1
+
+
+def test_ledger_apply_cache_refresh_failure_reports_rebuild_required(tmp_path: Path, monkeypatch) -> None:
+    client, path = _client(tmp_path)
+    body = _body(client, "apply")
+    monkeypatch.setattr(
+        "finance_workflow.api.services.refresh_from_snapshot",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("private cache path")),
+    )
+    r = client.post("/api/v1/ledger/changes", json=body)
+    assert r.status_code == 200
+    assert r.json()["applied"] is True and r.json()["cache_status"] == "rebuild_required"
+    assert "private cache path" not in r.text
+    assert client.get("/api/v1/workbook/status").json()["cache_status"] == "rebuild_required"
+
+
+def test_groups_response_carries_every_transaction_id(tmp_path: Path, monkeypatch) -> None:
+    client, _ = _client(tmp_path)
+    ids = tuple(f"tx-{n}" for n in range(5003))
+    big = LabelGroup(
+        group_key="g" * 16, sample_description="Synthetic big", transaction_ids=ids, count=len(ids),
+        income_minor=0, expense_minor=0, first_date_iso="", last_date_iso="", status="unlabeled",
+        purpose_leaf_id=None, flow_id=None, merchant_id=None, tag_ids=(), mixed=False,
+        suggestion=None, abstention_reason=None, bulk_labelable=True,
+    )
+    monkeypatch.setattr("finance_workflow.api.services.build_label_groups", lambda snapshot: ((big,), 0))
+    r = client.get("/api/v1/ledger/groups")
+    assert r.status_code == 200
+    assert r.json()["items"][0]["transaction_ids"] == list(ids)
+
+
+def test_groups_mark_the_no_description_group_not_bulk_labelable(tmp_path: Path) -> None:
+    client, path = _client(tmp_path)
+    book = load_workbook(path)
+    book["January"]["C4"] = "***"  # no letters or digits: normalizes to empty
+    book.save(path)
+    items = client.get("/api/v1/ledger/groups").json()["items"]
+    assert {g["sample_description"]: g["bulk_labelable"] for g in items}[""] is False
+    assert all(g["bulk_labelable"] for g in items if g["sample_description"])

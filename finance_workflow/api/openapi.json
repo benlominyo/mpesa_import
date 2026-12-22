@@ -573,7 +573,8 @@
           "tag_ids",
           "mixed",
           "suggestion",
-          "abstention_reason"
+          "abstention_reason",
+          "bulk_labelable"
         ],
         "properties": {
           "group_key": {
@@ -587,7 +588,6 @@
           },
           "transaction_ids": {
             "type": "array",
-            "maxItems": 5000,
             "items": {
               "type": "string",
               "minLength": 1,
@@ -661,6 +661,9 @@
               "null"
             ],
             "maxLength": 300
+          },
+          "bulk_labelable": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false

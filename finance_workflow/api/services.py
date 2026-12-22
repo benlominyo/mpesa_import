@@ -38,13 +38,14 @@ from .schemas import (
     ClusterSummary,
     FoodShareResponse,
     ImportPreview,
-    NewEntry,
     ImportRow,
     LabelGroupOut,
     LabelGroupPage,
+    LedgerChangeRequest,
     LedgerChangeResponse,
     LedgerIssue,
     MonthlyAnalytics,
+    NewEntry,
     PreviewIssue,
     Suggestion,
     TaxonomyNodeResponse,
@@ -490,12 +491,13 @@ class FinanceApiService:
                 )
             items.append(LabelGroupOut(
                 group_key=g.group_key, sample_description=g.sample_description[:1000],
-                transaction_ids=list(g.transaction_ids[:5000]), count=g.count,
+                transaction_ids=list(g.transaction_ids), count=g.count,
                 income_minor=g.income_minor, expense_minor=g.expense_minor,
                 first_date_iso=g.first_date_iso, last_date_iso=g.last_date_iso, status=g.status,
                 purpose_leaf_id=g.purpose_leaf_id, flow_id=g.flow_id, merchant_id=g.merchant_id,
                 tag_ids=list(g.tag_ids), mixed=g.mixed, suggestion=suggestion,
-                abstention_reason=(g.abstention_reason or None) and g.abstention_reason[:300],
+                abstention_reason=(g.abstention_reason or "")[:300] or None,
+                bulk_labelable=g.bulk_labelable,
             ))
         return LabelGroupPage(
             items=items, page=page, page_size=page_size, total=len(groups),
@@ -503,7 +505,7 @@ class FinanceApiService:
             taxonomy_fingerprint=self._snapshot_taxonomy_fingerprint(snapshot),
         )
 
-    def submit_ledger_changes(self, request) -> LedgerChangeResponse:
+    def submit_ledger_changes(self, request: LedgerChangeRequest) -> LedgerChangeResponse:
         change_set = LabelChangeSet(
             request.source_fingerprint, request.taxonomy_fingerprint,
             additions_from_entries(request.new_entries),

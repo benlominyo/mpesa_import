@@ -10,10 +10,10 @@ from typing import Literal
 from .classification import recommend_classification
 from .models import ClassificationSuggestion, WorkbookSnapshot
 from .operations import (
-    _alias_matches_description,
-    _ledger_date_text,
-    _normalized_alias_pattern,
+    alias_matches_description,
     fit_review_model,
+    ledger_date_text,
+    normalized_alias_pattern,
     row_suggestion,
 )
 from .sqlite_store import to_minor_units
@@ -40,6 +40,20 @@ class LabelGroup:
     mixed: bool
     suggestion: ClassificationSuggestion | None
     abstention_reason: str | None
+    # False for the group of rows with no usable description: it is listed, never labelled as one group.
+    bulk_labelable: bool
+
+
+@dataclass(frozen=True)
+class _Pending:
+    norm: str
+    rows: list
+    status: Literal["unlabeled", "partial", "labeled"]
+    purpose: str | None
+    flow: str | None
+    tags: tuple[str, ...]
+    mixed: bool
+    merchant: str | None
 
 
 def build_label_groups(
@@ -56,7 +70,7 @@ def build_label_groups(
         if not row.transaction_id:
             skipped += 1
             continue
-        rows_by_norm.setdefault(_normalized_alias_pattern(row.description), []).append(row)
+        rows_by_norm.setdefault(normalized_alias_pattern(row.description), []).append(row)
 
     def uniform(rows, dimension):
         found = [approved[r.transaction_id][dimension] for r in rows]
@@ -64,26 +78,29 @@ def build_label_groups(
             return found[0][0]
         return None
 
-    partial: list[tuple[str, list, str, str | None, str | None, tuple[str, ...], bool, str | None]] = []
+    pending: list[_Pending] = []
     for norm, rows in rows_by_norm.items():
         purposes = [approved[r.transaction_id]["purpose"] for r in rows]
         with_purpose = sum(1 for ids in purposes if ids)
         status = "labeled" if with_purpose == len(rows) else "partial" if with_purpose else "unlabeled"
         tag_sets = [set(approved[r.transaction_id]["tag"]) for r in rows]
-        merchants = {a.merchant_id for a in snapshot.merchant_aliases if _alias_matches_description(a, norm)}
-        partial.append((norm, rows, status, uniform(rows, "purpose"), uniform(rows, "flow"),
-                        tuple(sorted(set.intersection(*tag_sets))),
-                        len({i for ids in purposes for i in ids}) > 1,
-                        next(iter(merchants)) if len(merchants) == 1 else None))
+        merchants = {a.merchant_id for a in snapshot.merchant_aliases if alias_matches_description(a, norm)}
+        pending.append(_Pending(
+            norm, rows, status, uniform(rows, "purpose"), uniform(rows, "flow"),
+            tuple(sorted(set.intersection(*tag_sets))),
+            len({i for ids in purposes for i in ids}) > 1,
+            next(iter(merchants)) if len(merchants) == 1 else None,
+        ))
 
     # Fit at most once, and only when some group will actually be suggested for.
     model = None
-    if include_suggestions and any(p[2] != "labeled" for p in partial):
+    if include_suggestions and any(p.status != "labeled" for p in pending):
         model = fit_review_model(snapshot)
     policy = ClassifierPolicy()
 
     groups = []
-    for norm, rows, status, purpose, flow, tags, mixed, merchant in partial:
+    for p in pending:
+        norm, rows, status = p.norm, p.rows, p.status
         sample = rows[0].description if norm and isinstance(rows[0].description, str) else ""
         suggestion = reason = None
         if include_suggestions and status != "labeled":
@@ -91,7 +108,7 @@ def build_label_groups(
                 sample, taxonomy=snapshot.taxonomy_nodes, aliases=snapshot.merchant_aliases,
                 model=model, policy=policy,
             ), model)
-        dates = [d for d in (_ledger_date_text(r.date) for r in rows) if d]
+        dates = [d for d in (ledger_date_text(r.date) for r in rows) if d]
         groups.append(LabelGroup(
             group_key=hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16],
             sample_description=sample,
@@ -101,8 +118,9 @@ def build_label_groups(
             expense_minor=sum(to_minor_units(r.expenses) or 0 for r in rows),
             first_date_iso=min(dates, default=""),
             last_date_iso=max(dates, default=""),
-            status=status, purpose_leaf_id=purpose, flow_id=flow, merchant_id=merchant,
-            tag_ids=tags, mixed=mixed, suggestion=suggestion, abstention_reason=reason,
+            status=status, purpose_leaf_id=p.purpose, flow_id=p.flow, merchant_id=p.merchant,
+            tag_ids=p.tags, mixed=p.mixed, suggestion=suggestion, abstention_reason=reason,
+            bulk_labelable=bool(norm),
         ))
     groups.sort(key=lambda g: (_STATUS_ORDER[g.status], -g.count, g.sample_description.casefold()))
     return tuple(groups), skipped

@@ -250,3 +250,38 @@ def test_apply_requires_confirmation(tmp_path):
     assert not result.success
     assert _codes(result.issues) == ["confirmation_required"]
     assert workbook_fingerprint(path) == fingerprint
+
+
+def test_same_description_with_different_merchants_conflicts(tmp_path):
+    path = _workbook(tmp_path)
+    book = load_workbook(path)
+    book["February"]["C4"] = "Synthetic Groceries!"
+    book.save(path)
+    before = workbook_fingerprint(path)
+    change_set = _set(path, [
+        _change("tx-jan-groceries", "dining", merchant="m1"),
+        _change("tx-feb-rent", "dining", merchant="m2"),
+    ])
+
+    assert "merchant_alias_conflict" in _codes(check_label_changes(path, change_set))
+    result = apply_label_changes(path, change_set, confirmed=True)
+    assert not result.success and workbook_fingerprint(path) == before
+
+
+def test_purpose_that_gains_a_draft_child_is_no_longer_a_leaf(tmp_path):
+    path = _workbook(tmp_path)
+    child = f"purpose-{uuid.uuid4().hex}"
+    additions = TaxonomyAdditions(nodes=(TaxonomyNode(child, "purpose", "Snacks", "dining", True),))
+    # tx-feb-rent holds dining, so dining keeps its labels: the server refuses the child.
+    blocked = _set(path, [_change("tx-jan-groceries", "dining")], additions)
+    assert "parent_has_labels" in _codes(check_label_changes(path, blocked))
+
+    # A leaf without labels that gains a draft child cannot itself be chosen in the same request.
+    book = load_workbook(path)
+    append_table_rows(book, "Taxonomy", "TaxonomyTable", TAX, [dict(zip(TAX, ("misc", "purpose", "Misc", None, True)))])
+    book.save(path)
+    additions = TaxonomyAdditions(nodes=(TaxonomyNode(child, "purpose", "Snacks", "misc", True),))
+    onto_parent = _set(path, [_change("tx-jan-groceries", "misc")], additions)
+    assert "purpose_not_leaf" in _codes(check_label_changes(path, onto_parent))
+    onto_child = _set(path, [_change("tx-jan-groceries", child)], additions)
+    assert check_label_changes(path, onto_child) == ()

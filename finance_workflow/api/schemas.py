@@ -172,7 +172,7 @@ class ApplyResponse(ApiModel):
 class LabelGroupOut(ApiModel):
     group_key: constr(min_length=1, max_length=64)
     sample_description: constr(max_length=1000)
-    transaction_ids: List[constr(min_length=1, max_length=128)] = Field(max_items=5000)
+    transaction_ids: List[constr(min_length=1, max_length=128)]
     count: conint(ge=0)
     income_minor: StrictInt
     expense_minor: StrictInt
@@ -186,6 +186,7 @@ class LabelGroupOut(ApiModel):
     mixed: bool
     suggestion: Optional[Suggestion] = Field(...)
     abstention_reason: Optional[constr(max_length=300)] = Field(...)
+    bulk_labelable: bool
 
 
 class LabelGroupPage(ApiModel):

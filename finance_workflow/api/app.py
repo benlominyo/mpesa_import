@@ -5,10 +5,9 @@ from __future__ import annotations
 import ipaddress
 import json
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
-
-from typing import Literal
 
 from fastapi import FastAPI, File, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -23,17 +22,17 @@ from .schemas import (
     ApplyResponse,
     DecisionRequest,
     HealthResponse,
+    ImportPreview,
     LabelGroupPage,
     LedgerChangeRequest,
     LedgerChangeResponse,
-    ImportPreview,
     MonthlyAnalytics,
     RefreshResponse,
     TaxonomyResponse,
     TransactionPage,
     WorkbookStatus,
 )
-from .services import ApiServiceError, FinanceApiService, MAX_PDF_BYTES
+from .services import MAX_PDF_BYTES, ApiServiceError, FinanceApiService
 
 MAX_MULTIPART_OVERHEAD = 1024 * 1024
 LOOPBACK_NAMES = {"localhost"}

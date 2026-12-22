@@ -129,3 +129,5 @@ def test_empty_descriptions_form_one_group():
     groups, _ = build_label_groups(s, include_suggestions=False)
     empty = [g for g in groups if g.count == 2]
     assert len(empty) == 1 and empty[0].sample_description == ""
+    assert empty[0].bulk_labelable is False
+    assert all(g.bulk_labelable for g in groups if g.count == 1)

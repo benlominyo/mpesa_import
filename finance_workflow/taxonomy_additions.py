@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
+from openpyxl import Workbook
+
 from .guarded_write import append_table_rows
 from .models import ValidationIssue, WorkbookSnapshot
 from .taxonomy import Merchant, TaxonomyNode
@@ -50,7 +52,7 @@ def _key(dimension: str, parent: str | None, name: str) -> tuple:
     return (dimension, parent, name.strip().casefold())
 
 
-def _draft_chain_ok(start: str, draft_parent: dict, active: set) -> bool:
+def _draft_chain_ok(start: str, draft_parent: dict[str, str | None], active: set[str]) -> bool:
     """True if the parent chain from a draft ends at an active Purpose (or a root draft) with no loop."""
     cursor, visited = draft_parent[start], {start}
     while cursor is not None and cursor not in active:
@@ -78,7 +80,7 @@ def validate_additions(
     active_purposes = {
         n.label_id for n in snapshot.taxonomy_nodes if n.dimension == "purpose" and n.active
     }
-    labelled = {l.label_id for l in snapshot.transaction_labels if l.dimension == "purpose"}
+    labelled = {label.label_id for label in snapshot.transaction_labels if label.dimension == "purpose"}
     draft_parent = {i: p for i, d, _, p in drafts if d == "purpose"}
 
     for draft_id, dimension, name, parent in drafts:
@@ -119,7 +121,8 @@ def merged_registries(
     )
 
 
-def write_additions(workbook, additions: TaxonomyAdditions) -> None:
+def write_additions(workbook: Workbook, additions: TaxonomyAdditions) -> None:
+    """Append the drafts to the Taxonomy and Merchants tables; callers must run validate_additions first."""
     append_table_rows(
         workbook, "Taxonomy", "TaxonomyTable", TAXONOMY_HEADERS,
         [

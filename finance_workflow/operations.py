@@ -114,6 +114,9 @@ def _ledger_date_text(value: object) -> str:
     return parsed.isoformat() if parsed else ""
 
 
+ledger_date_text = _ledger_date_text
+
+
 def fit_review_model(snapshot: WorkbookSnapshot) -> ModelBundle | None:
     """Refit the local model in memory from owner-approved labels; None if there are none."""
     dataset = build_reviewed_dataset(snapshot)
@@ -139,6 +142,9 @@ def _row_suggestion(
         rationale=recommendation.rationale[:300],
         support_by_facet=support,
     ), None
+
+
+row_suggestion = _row_suggestion
 
 
 def preview_import(
@@ -353,13 +359,13 @@ def resolve_import_decisions(
     )
 
 
-row_suggestion = _row_suggestion
-
-
 def _normalized_alias_pattern(description: object) -> str:
     if not isinstance(description, str):
         return ""
     return re.sub(r"[^a-z0-9]+", " ", description.casefold()).strip()
+
+
+normalized_alias_pattern = _normalized_alias_pattern
 
 
 def _alias_matches_description(alias: MerchantAlias, normalized_description: str) -> bool:
@@ -373,6 +379,9 @@ def _alias_matches_description(alias: MerchantAlias, normalized_description: str
     if alias.match_type == "prefix":
         return normalized_description.startswith(pattern)
     return False
+
+
+alias_matches_description = _alias_matches_description
 
 
 def _prepare_import_metadata(

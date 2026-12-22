@@ -14,7 +14,7 @@ function group(key: string, ids: string[], status: Group["status"] = "unlabeled"
     group_key: key, sample_description: `Synthetic ${key}`, transaction_ids: ids, count: ids.length,
     income_minor: 0, expense_minor: 100, first_date_iso: "2026-01-01", last_date_iso: "2026-01-02",
     status, purpose_leaf_id: null, flow_id: null, merchant_id: null, tag_ids: [], mixed: false,
-    suggestion: null, abstention_reason: null,
+    suggestion: null, abstention_reason: null, bulk_labelable: true,
   };
 }
 
