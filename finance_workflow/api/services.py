@@ -276,6 +276,10 @@ class FinanceApiService:
             session = self.previews.get(preview_id)
         except PreviewUnavailable as exc:
             raise ApiServiceError(404, "preview_not_found", "This preview is unavailable or has expired.") from exc
+        # Before the fingerprint checks: a successful apply changes the workbook
+        # fingerprint, and "stale" would wrongly invite a re-import.
+        if session.consumed or session.applying:
+            raise ApiServiceError(409, "preview_consumed", "This preview has expired or has already had an apply attempt.")
         if session.preview.source_fingerprint != source_fingerprint or session.preview.taxonomy_fingerprint != taxonomy_fp:
             raise ApiServiceError(409, "stale_preview", "The reviewed source or taxonomy fingerprint does not match this preview.")
         snapshot = self.snapshot()

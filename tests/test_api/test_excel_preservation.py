@@ -92,3 +92,27 @@ def test_confirmed_apply_is_the_only_write(tmp_path: Path, monkeypatch) -> None:
     assert response.json()["included_count"] == 1
     assert response.json()["skipped_count"] == 1
     assert _workbook(tmp_path).read_bytes() != before
+
+
+def test_second_apply_and_restage_report_consumed_not_stale(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    _stage(client, body, "skip")
+    apply_body = {
+        "confirmed": True, "source_fingerprint": body["source_fingerprint"],
+        "taxonomy_fingerprint": body["taxonomy_fingerprint"],
+    }
+    assert client.post(f"/api/v1/imports/{body['preview_id']}/apply", json=apply_body).status_code == 200
+    after_first = _workbook(tmp_path).read_bytes()
+
+    again = client.post(f"/api/v1/imports/{body['preview_id']}/apply", json=apply_body)
+    restage = client.put(f"/api/v1/imports/{body['preview_id']}/decisions", json={
+        "source_fingerprint": body["source_fingerprint"],
+        "taxonomy_fingerprint": body["taxonomy_fingerprint"], "decisions": [],
+    })
+
+    assert again.status_code == 409
+    assert again.json()["code"] == "preview_consumed"
+    assert restage.status_code == 409
+    assert restage.json()["code"] == "preview_consumed"
+    assert _workbook(tmp_path).read_bytes() == after_first

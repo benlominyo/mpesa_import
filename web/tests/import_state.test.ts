@@ -62,6 +62,34 @@ describe("import state", () => {
     expect(client.status).toHaveBeenCalledTimes(1);
   });
 
+  test("a 5xx from apply is an unknown result, never recoverable", async () => {
+    const client = fakeClient(async () => { throw new ApiProblem(500, "internal_error", "The request could not be completed."); });
+    const result = await runApply(stagedState(), client);
+    expect(result.phase).toBe("unknown_result");
+    expect(result.message).toMatch(/may have been applied/i);
+    expect(client.apply).toHaveBeenCalledTimes(1);
+    expect(client.status).toHaveBeenCalledTimes(1);
+  });
+
+  test("an unreadable 2xx apply body is an unknown result", async () => {
+    const client = fakeClient(async () => null as unknown as typeof applied);
+    const result = await runApply(stagedState(), client);
+    expect(result.phase).toBe("unknown_result");
+  });
+
+  test("the status read after apply is handed to the caller", async () => {
+    const seen: unknown[] = [];
+    await runApply(stagedState(), fakeClient(async () => { throw new TypeError("Failed to fetch"); }), (s) => seen.push(s));
+    await runApply(stagedState(), fakeClient(async () => applied), (s) => seen.push(s));
+    expect(seen).toEqual([status, status]);
+  });
+
+  test("a 409 business refusal stays recoverable", async () => {
+    const result = await runApply(stagedState(), fakeClient(async () => { throw new ApiProblem(409, "preview_incomplete", "Resolve rows."); }));
+    expect(result.phase).toBe("staged");
+    expect(result.message).toBe("Resolve rows.");
+  });
+
   test("a successful apply reports the counts and locks the preview", async () => {
     const result = await runApply(stagedState(), fakeClient(async () => applied));
     expect(result.phase).toBe("applied");

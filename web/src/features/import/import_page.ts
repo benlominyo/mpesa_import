@@ -1,6 +1,7 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
 import type { components } from "../../api/types";
 import { helpDisclosure } from "../../components/help_disclosure";
+import { appStore } from "../../state/app_state";
 import { createClassificationForm } from "../review/classification_form";
 import { activePurposeLeaves } from "../review/review_state";
 import { confirmAction } from "./apply_confirmation";
@@ -214,9 +215,13 @@ export function createImportPage(client: ApiClient = apiClient) {
     });
     stage.addEventListener("click", async () => {
       if (!state) return;
-      stage.disabled = true;
+      // Lock every control while saving, so no edit is made and then lost
+      // when the server's answer replaces the state.
+      const pending = state;
+      state = { ...state, phase: "saving", message: null };
+      render?.();
       say("Saving decisions…", "muted");
-      state = await stageDecisions(state, client);
+      state = await stageDecisions(pending, client);
       render?.();
     });
     apply.addEventListener("click", async () => {
@@ -231,12 +236,16 @@ export function createImportPage(client: ApiClient = apiClient) {
         ],
         confirmLabel: "Apply to workbook",
       });
-      if (!ok || !state) return;
-      apply.disabled = stage.disabled = true;
-      say("Applying…", "muted");
-      state = await runApply(state, client);
+      if (!ok || !state || !applyAllowed(state)) return;
+      const pending = state;
+      state = { ...state, phase: "applying", message: null };
       render?.();
-      if (state.phase === "applied") window.dispatchEvent(new CustomEvent("finance:refreshed"));
+      say("Applying…", "muted");
+      state = await runApply(pending, client, (status) => appStore.set({ status, statusError: null }));
+      render?.();
+      if (state.phase === "applied" || state.phase === "unknown_result") {
+        window.dispatchEvent(new CustomEvent("finance:refreshed"));
+      }
     });
     render();
   };

@@ -6,7 +6,7 @@ import { decisionsFor } from "./bulk_review";
 type Preview = components["schemas"]["ImportPreview"];
 type ApplyResponse = components["schemas"]["ApplyResponse"];
 
-export type Phase = "editing" | "staged" | "applying" | "applied" | "stale" | "expired" | "unknown_result";
+export type Phase = "editing" | "saving" | "staged" | "applying" | "applied" | "stale" | "expired" | "unknown_result";
 
 export interface RowChoice {
   values: ClassificationValues;
@@ -53,7 +53,7 @@ export function createImportState(preview: Preview): ImportReviewState {
   };
 }
 
-const LOCKED: ReadonlySet<Phase> = new Set(["applying", "applied", "stale", "expired", "unknown_result"]);
+const LOCKED: ReadonlySet<Phase> = new Set(["saving", "applying", "applied", "stale", "expired", "unknown_result"]);
 
 function assertEditable(state: ImportReviewState) {
   if (LOCKED.has(state.phase)) throw new Error("This preview can no longer be edited.");
@@ -107,7 +107,7 @@ export function setDuplicate(state: ImportReviewState, id: string, duplicate: Du
   const current = state.rows.get(id);
   if (!row?.duplicate_candidate || !current) throw new Error("Only a duplicate candidate takes Import or Skip.");
   const rows = new Map(state.rows);
-  rows.set(id, choice({ ...current.values, duplicate }, current.approved || duplicate === "import" ? current.approved : false));
+  rows.set(id, choice({ ...current.values, duplicate }, current.approved));
   return edited(state, rows);
 }
 
@@ -126,7 +126,15 @@ export function applyAllowed(state: ImportReviewState): boolean {
 
 export type NetworkError = TypeError;
 
-export function onApplyResult(state: ImportReviewState, result: ApplyResponse | ApiProblem | NetworkError): ImportReviewState {
+const LOST_RESULT =
+  "The apply response was lost. The rows may have been applied. Check the ledger before importing this statement again. The app will not retry.";
+
+export function onApplyResult(state: ImportReviewState, result: ApplyResponse | ApiProblem | NetworkError | null): ImportReviewState {
+  // A 5xx means the server may have consumed the preview mid-write, so the
+  // outcome is unknown, exactly like a lost response.
+  if (result === null || (result instanceof ApiProblem && result.status >= 500)) {
+    return { ...state, phase: "unknown_result", canApply: false, message: LOST_RESULT };
+  }
   if (result instanceof ApiProblem) {
     switch (result.code) {
       case "stale_preview":
@@ -143,10 +151,7 @@ export function onApplyResult(state: ImportReviewState, result: ApplyResponse | 
     }
   }
   if (result instanceof Error) {
-    return {
-      ...state, phase: "unknown_result", canApply: false,
-      message: "The apply response was lost. The rows may have been applied. Check the ledger before importing this statement again. The app will not retry.",
-    };
+    return { ...state, phase: "unknown_result", canApply: false, message: LOST_RESULT };
   }
   const rows = result.included_count === 1 ? "1 row" : `${result.included_count} rows`;
   const refresh = result.refresh_required ? " The local index needs a refresh." : "";
@@ -158,6 +163,7 @@ export function onApplyResult(state: ImportReviewState, result: ApplyResponse | 
 
 type StageClient = Pick<ApiClient, "saveDecisions">;
 type ApplyClient = Pick<ApiClient, "apply" | "status">;
+type WorkbookStatus = components["schemas"]["WorkbookStatus"];
 
 export async function stageDecisions(state: ImportReviewState, client: StageClient): Promise<ImportReviewState> {
   assertEditable(state);
@@ -186,19 +192,28 @@ export async function stageDecisions(state: ImportReviewState, client: StageClie
  * retried: the result is unknown, so the status is read once and the owner
  * checks the ledger.
  */
-export async function runApply(state: ImportReviewState, client: ApplyClient): Promise<ImportReviewState> {
+export async function runApply(
+  state: ImportReviewState,
+  client: ApplyClient,
+  onStatus?: (status: WorkbookStatus) => void,
+): Promise<ImportReviewState> {
   if (!applyAllowed(state)) return state;
-  let outcome: ApplyResponse | ApiProblem | NetworkError;
+  let outcome: ApplyResponse | ApiProblem | NetworkError | null;
   try {
-    outcome = await client.apply(state.previewId, {
+    outcome = (await client.apply(state.previewId, {
       confirmed: true,
       source_fingerprint: state.sourceFingerprint,
       taxonomy_fingerprint: state.taxonomyFingerprint,
-    });
+    })) ?? null;
   } catch (error) {
     outcome = error instanceof ApiProblem ? error : error instanceof TypeError ? error : new TypeError("Apply failed.");
   }
   const next = onApplyResult({ ...state, phase: "applying" }, outcome);
-  if (next.phase === "unknown_result") await client.status().catch(() => undefined);
+  // Whenever the workbook may have changed, read the status once so the
+  // header shows the real index state. Never retry the apply itself.
+  if (next.phase === "unknown_result" || next.phase === "applied") {
+    const status = await client.status().catch(() => null);
+    if (status && onStatus) onStatus(status);
+  }
   return next;
 }
