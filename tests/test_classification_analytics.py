@@ -1,12 +1,10 @@
 import pytest
-import io
 from dataclasses import replace
 
 from finance_workflow.analytics import (
     build_food_share,
     cluster_members,
     discover_clusters,
-    render_cluster_diagnostic,
 )
 from tests.fixtures.analytics import (
     ANALYTICS_FLOW_MAPPING,
@@ -72,14 +70,6 @@ def test_report_omits_transaction_details() -> None:
 
     assert "Synthetic" not in serialized
     assert "tx-" not in serialized
-
-
-def test_cluster_diagnostic_is_in_memory_png() -> None:
-    report = discover_clusters(synthetic_analytics_snapshot(), period="2026-01", n_clusters=2)
-    image = render_cluster_diagnostic(report)
-
-    assert isinstance(image, bytes)
-    assert image.startswith(b"\x89PNG")
 
 
 def test_food_share_uses_owner_defined_flow_ids() -> None:
@@ -348,3 +338,14 @@ def test_cluster_random_state_must_be_an_integer() -> None:
 
     with pytest.raises(ValueError):
         discover_clusters(snapshot, period="2026-01", n_clusters=2, random_state=None)
+
+
+def test_package_imports_without_matplotlib(monkeypatch) -> None:
+    import importlib
+    import sys
+
+    monkeypatch.setitem(sys.modules, "matplotlib", None)
+    for name in [module for module in sys.modules if module.startswith("finance_workflow")]:
+        monkeypatch.delitem(sys.modules, name)
+
+    importlib.import_module("finance_workflow")
