@@ -7,6 +7,7 @@ from datetime import date, datetime
 from typing import TYPE_CHECKING, Literal, Mapping, Sequence
 
 if TYPE_CHECKING:
+    from .taxonomy_additions import TaxonomyAdditions
     from .taxonomy import Merchant, MerchantAlias, TaxonomyNode, TransactionLabel
 
 
@@ -264,6 +265,8 @@ class ChangePreview:
     duplicate_candidates: tuple[DuplicateCandidate, ...] = ()
     issues: tuple[ValidationIssue, ...] = ()
     taxonomy_fingerprint: str = ""
+    # None means no additions; consumers use `preview.taxonomy_additions or TaxonomyAdditions()`.
+    taxonomy_additions: "TaxonomyAdditions | None" = None
 
 
 @dataclass(frozen=True)

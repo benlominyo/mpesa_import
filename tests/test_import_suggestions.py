@@ -198,3 +198,88 @@ def test_api_row_suggestion_comes_only_from_suggestion_field(tmp_path: Path, mon
     assert abstained_row["suggestion"] is None
     assert abstained_row["abstention_reason"]
     assert abstained_row["decision"] is None
+
+
+def _draft_preview(workbook: Path, purpose_name: str = "Transport"):
+    from finance_workflow.models import ChangePreview, ImportDecision, RowProposal
+    from finance_workflow.operations import resolve_import_decisions
+    from finance_workflow.taxonomy import Merchant, TaxonomyNode, taxonomy_fingerprint
+    from finance_workflow.taxonomy_additions import TaxonomyAdditions
+
+    snapshot = read_snapshot(workbook)
+    preview = ChangePreview(
+        source_fingerprint=snapshot.fingerprint_sha256,
+        taxonomy_fingerprint=taxonomy_fingerprint(snapshot.taxonomy_nodes, snapshot.merchant_aliases),
+        row_proposals=(RowProposal("January", 0, after={
+            "Date": datetime(2026, 1, 20), "Description": "Synthetic bus fare",
+            "Income": None, "Expenses": 7.5, "Transaction ID": "draft-row-1",
+        }),),
+    )
+    pid, mid = "purpose-" + "a" * 32, "merchant-" + "b" * 32
+    additions = TaxonomyAdditions(
+        nodes=(TaxonomyNode(pid, "purpose", purpose_name, None, True),),
+        merchants=(Merchant(mid, "Synthetic Bus Co", True),),
+    )
+    return resolve_import_decisions(
+        preview,
+        [ImportDecision(transaction_id="draft-row-1", proposal_index=0, purpose_leaf_id=pid,
+                        merchant_id=mid, owner_approved=True)],
+        additions,
+    ), pid, mid
+
+
+def test_import_apply_writes_drafts_and_labels_atomically(tmp_path: Path) -> None:
+    from finance_workflow.operations import apply_preview
+
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    preview, pid, mid = _draft_preview(workbook)
+    result = apply_preview(workbook, preview, confirmed=True)
+    assert result.success, result.issues
+    snap = read_snapshot(workbook)
+    assert any(n.label_id == pid and n.display_name == "Transport" for n in snap.taxonomy_nodes)
+    assert any(m.merchant_id == mid for m in snap.merchants)
+    assert any(l.transaction_id == "draft-row-1" and l.label_id == pid for l in snap.transaction_labels)
+    assert any(a.merchant_id == mid for a in snap.merchant_aliases)
+
+
+def test_import_apply_rejects_invalid_draft_without_writing(tmp_path: Path) -> None:
+    from finance_workflow.operations import apply_preview
+
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    preview, _, _ = _draft_preview(workbook, purpose_name="=1+1")
+    before = read_snapshot(workbook).fingerprint_sha256
+    result = apply_preview(workbook, preview, confirmed=True)
+    assert not result.success
+    assert "invalid_name" in {i.code for i in result.issues}
+    assert read_snapshot(workbook).fingerprint_sha256 == before
+
+
+def _legacy_append_preview(workbook: Path, purpose_name: str):
+    from finance_workflow.models import ChangePreview, RowProposal
+    from finance_workflow.taxonomy import TaxonomyNode
+    from finance_workflow.taxonomy_additions import TaxonomyAdditions
+
+    return ChangePreview(
+        source_fingerprint=read_snapshot(workbook).fingerprint_sha256,
+        row_proposals=(RowProposal("January", 0, after={
+            "Date": datetime(2026, 1, 20), "Description": "Synthetic legacy row",
+            "Income": None, "Expenses": 7.5,
+        }),),
+        taxonomy_additions=TaxonomyAdditions(
+            nodes=(TaxonomyNode("purpose-" + "f" * 32, "purpose", purpose_name, None, True),),
+        ),
+    )
+
+
+def test_unclassified_apply_still_validates_staged_drafts(tmp_path: Path) -> None:
+    from finance_workflow.operations import apply_preview
+
+    workbook = create_supported_workbook(tmp_path / "ledger.xlsx")
+    before = read_snapshot(workbook).fingerprint_sha256
+    result = apply_preview(workbook, _legacy_append_preview(workbook, "=1+1"), confirmed=True)
+    assert not result.success
+    assert "invalid_name" in {i.code for i in result.issues}
+    assert read_snapshot(workbook).fingerprint_sha256 == before
+
+    ok = apply_preview(workbook, _legacy_append_preview(workbook, "Transport"), confirmed=True)
+    assert ok.success, ok.issues

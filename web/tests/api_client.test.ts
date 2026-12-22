@@ -24,6 +24,17 @@ describe("apiClient", () => {
     expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe("/api/v1/transactions?page=1&page_size=25");
   });
 
+  test("labelGroups builds its query string and leaves out unset values", async () => {
+    const fetchMock = mockFetch(200, {});
+    await apiClient.labelGroups({ status: "all", q: "kplc & co", page: 2, page_size: 25 });
+    await apiClient.labelGroups({ status: "needs_review", q: undefined, page: 1, page_size: 10 });
+    const urls = (fetchMock.mock.calls as unknown as [string][]).map((c) => c[0]);
+    expect(urls).toEqual([
+      "/api/v1/ledger/groups?status=all&q=kplc+%26+co&page=2&page_size=25",
+      "/api/v1/ledger/groups?status=needs_review&page=1&page_size=10",
+    ]);
+  });
+
   test("decision body sends every key, nulls included", async () => {
     const fetchMock = mockFetch(200, {});
     await apiClient.saveDecisions("p1", {
@@ -88,5 +99,15 @@ describe("apiClient", () => {
     const fetchMock = mockFetch(200, {});
     await apiClient.monthlyAnalytics({ period: "2026-01", food_root_id: "root", flow_expense: undefined });
     expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe("/api/v1/analytics/monthly?period=2026-01&food_root_id=root");
+  });
+
+  test("ledger group and change endpoints", async () => {
+    const fetchMock = mockFetch(200, {});
+    await apiClient.labelGroups({ page: 1 } as never);
+    await apiClient.ledgerChanges({} as never);
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit | undefined][];
+    expect(calls[0]![0]).toMatch(/^\/api\/v1\/ledger\/groups/);
+    expect(calls[1]![0]).toBe("/api/v1/ledger/changes");
+    expect(calls[1]![1]?.method).toBe("POST");
   });
 });

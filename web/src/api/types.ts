@@ -178,6 +178,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ledger/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List ledger transactions grouped by identical description
+         * @description needs_review means unlabeled or partially labeled groups. Suggestions are pending model or rule hints, never owner decisions. Search values are not logged.
+         */
+        get: operations["listLabelGroups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ledger/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check or apply label changes and new taxonomy entries for existing transactions
+         * @description check always returns 200 with its issues; a stale fingerprint is reported as stale_change with can_apply false. apply returns 409 stale_change, workbook_locked, unsupported_feature or change_rejected without writing. finance_workflow performs all validation and the guarded atomic write.
+         */
+        post: operations["submitLedgerChanges"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics/monthly": {
         parameters: {
             query?: never;
@@ -296,6 +336,13 @@ export interface components {
             /** @enum {string|null} */
             duplicate_decision: "import" | "skip" | null;
         };
+        NewEntry: {
+            id: string;
+            /** @enum {string} */
+            dimension: "purpose" | "flow" | "tag" | "merchant";
+            display_name: string;
+            parent_id: string | null;
+        };
         ImportRow: {
             transaction_id: string;
             /** Format: date */
@@ -331,11 +378,13 @@ export interface components {
             source_fingerprint: string;
             taxonomy_fingerprint: string;
             can_apply: boolean;
+            new_entries: components["schemas"]["NewEntry"][];
         };
         DecisionRequest: {
             source_fingerprint: string;
             taxonomy_fingerprint: string;
             decisions: components["schemas"]["AssignmentDecision"][];
+            new_entries?: components["schemas"]["NewEntry"][];
         };
         ApplyRequest: {
             /** @constant */
@@ -350,6 +399,67 @@ export interface components {
             included_count: number;
             skipped_count: number;
             refresh_required: boolean;
+        };
+        LabelGroupOut: {
+            group_key: string;
+            sample_description: string;
+            transaction_ids: string[];
+            count: number;
+            income_minor: number;
+            expense_minor: number;
+            first_date_iso: string;
+            last_date_iso: string;
+            /** @enum {string} */
+            status: "unlabeled" | "partial" | "labeled";
+            purpose_leaf_id: string | null;
+            flow_id: string | null;
+            merchant_id: string | null;
+            tag_ids: string[];
+            mixed: boolean;
+            suggestion: components["schemas"]["Suggestion"] | null;
+            abstention_reason: string | null;
+            bulk_labelable: boolean;
+        };
+        LabelGroupPage: {
+            items: components["schemas"]["LabelGroupOut"][];
+            page: number;
+            page_size: number;
+            total: number;
+            unidentified_count: number;
+            source_fingerprint: string;
+            taxonomy_fingerprint: string;
+        };
+        LabelChangeIn: {
+            transaction_id: string;
+            purpose_leaf_id: string;
+            flow_id: string | null;
+            tag_ids: string[];
+            merchant_id: string | null;
+        };
+        LedgerChangeRequest: {
+            /** @enum {string} */
+            mode: "check" | "apply";
+            source_fingerprint: string;
+            taxonomy_fingerprint: string;
+            new_entries: components["schemas"]["NewEntry"][];
+            label_changes: components["schemas"]["LabelChangeIn"][];
+        };
+        LedgerIssue: {
+            code: string;
+            /** @enum {string} */
+            severity: "info" | "warning" | "error";
+            message: string;
+            transaction_id?: string | null;
+            entry_id?: string | null;
+        };
+        LedgerChangeResponse: {
+            applied: boolean;
+            can_apply: boolean;
+            affected_transaction_count: number;
+            new_entry_count: number;
+            issues: components["schemas"]["LedgerIssue"][];
+            /** @enum {string} */
+            cache_status: "current" | "rebuild_required" | "not_applicable";
         };
         MonthlyAnalytics: {
             period: string;
@@ -617,6 +727,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApplyResponse"];
+                };
+            };
+            409: components["responses"]["SafeError"];
+            422: components["responses"]["SafeError"];
+            default: components["responses"]["SafeError"];
+        };
+    };
+    listLabelGroups: {
+        parameters: {
+            query?: {
+                status?: "needs_review" | "all";
+                q?: string;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of description groups with the fingerprints to send back with changes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelGroupPage"];
+                };
+            };
+            409: components["responses"]["SafeError"];
+            422: components["responses"]["SafeError"];
+            default: components["responses"]["SafeError"];
+        };
+    };
+    submitLedgerChanges: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LedgerChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Check result, or the applied result with the query-index refresh status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerChangeResponse"];
                 };
             };
             409: components["responses"]["SafeError"];

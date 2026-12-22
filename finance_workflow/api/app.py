@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -22,13 +23,16 @@ from .schemas import (
     DecisionRequest,
     HealthResponse,
     ImportPreview,
+    LabelGroupPage,
+    LedgerChangeRequest,
+    LedgerChangeResponse,
     MonthlyAnalytics,
     RefreshResponse,
     TaxonomyResponse,
     TransactionPage,
     WorkbookStatus,
 )
-from .services import ApiServiceError, FinanceApiService, MAX_PDF_BYTES
+from .services import MAX_PDF_BYTES, ApiServiceError, FinanceApiService
 
 MAX_MULTIPART_OVERHEAD = 1024 * 1024
 LOOPBACK_NAMES = {"localhost"}
@@ -237,6 +241,19 @@ def create_app(
     @app.post("/api/v1/imports/{preview_id}/apply", response_model=ApplyResponse)
     def apply_import_preview(preview_id: UUID, body: ApplyRequest) -> ApplyResponse:
         return service.apply(preview_id, body)
+
+    @app.get("/api/v1/ledger/groups", response_model=LabelGroupPage)
+    def list_label_groups(
+        status: Literal["needs_review", "all"] = Query("needs_review"),
+        q: str | None = Query(None, max_length=120),
+        page: int = Query(1, ge=1, le=10000),
+        page_size: int = Query(25, ge=1, le=100),
+    ) -> LabelGroupPage:
+        return service.label_groups(status=status, q=q, page=page, page_size=page_size)
+
+    @app.post("/api/v1/ledger/changes", response_model=LedgerChangeResponse)
+    def submit_ledger_changes(body: LedgerChangeRequest) -> LedgerChangeResponse:
+        return service.submit_ledger_changes(body)
 
     @app.get("/api/v1/analytics/monthly", response_model=MonthlyAnalytics)
     def monthly_analytics(

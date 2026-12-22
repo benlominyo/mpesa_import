@@ -235,5 +235,37 @@ It rebuilds from the workbook on the next refresh. If an Apply response is
 lost, do not import the statement again until the ledger shows whether it was
 applied.
 
+### Classify transactions
+
+**While importing.** Type in a Purpose, Flow, Merchant or Tag field to search.
+If the name does not exist, choose `Create "<your text>"` to add it. For Purpose, `>`
+makes a sub-category (`Food > Groceries`); a `/` stays part of the name. New
+entries are saved only when you select **Apply**, together with the import.
+Until then, remove one from the **New entries** list; each entry there has its
+own **Remove** button. Adding or removing an entry after **Save decisions**
+turns Apply off until you save again. You can add a sub-category under any
+Purpose that isn't currently chosen for a transaction on the page; if a Purpose
+already has labelled transactions in the workbook, Check or Save will tell you
+to add the new one elsewhere.
+
+**Rows already in the ledger.** Open **Organize**.
+
+1. Groups are rows with the same description, ignoring case and punctuation.
+   Search, or switch between **Needs labels** and **All groups**.
+2. Select one or more groups. Fill the form, or press **Use suggestion**.
+   A suggestion is not an approval until you apply it.
+3. Select **Check** and read the result.
+4. Close the workbook in Excel, then select **Apply**. It replaces the Purpose, Flow and Tags on every row of
+   the selected groups. A Merchant applies to the description.
+
+Rows without a Transaction ID cannot be labelled here yet. If the workbook
+changed (an Excel save, or an import in another tab), Apply is refused and your
+choices stay on screen: reload the groups and check again. If the workbook is
+open in Excel, Check and Apply say so: close it, then check again.
+
+Excel can still edit the Taxonomy and Merchants tables. Rename, retire and move
+are Excel-only for now. The **Ledger** page is read-only for labels; date,
+description and amount edits stay in the R dashboard.
+
 For fast commands and the recovery checklist, see the
 [cheatsheet](cheatsheet.md).

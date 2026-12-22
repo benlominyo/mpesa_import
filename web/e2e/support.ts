@@ -10,7 +10,7 @@ export const WORKBOOK = path.join(E2E_DATA_DIR, "workbooks", "synthetic.xlsx");
 export const ORIGIN = "http://127.0.0.1:5173";
 
 /** Swap the synthetic workbook the e2e API reads, then rebuild the index. */
-export async function useWorkbook(request: APIRequestContext, fixture: "supported" | "period_alias" | "import_review") {
+export async function useWorkbook(request: APIRequestContext, fixture: "supported" | "period_alias" | "import_review" | "organize") {
   execFileSync(PYTHON, [path.join(WEB_DIR, "e2e", "fixtures", "write_workbook.py"), E2E_DATA_DIR, fixture]);
   const r = await request.post(`${ORIGIN}/api/v1/workbook/refresh`, { headers: { Origin: ORIGIN } });
   expect(r.status()).toBe(200);

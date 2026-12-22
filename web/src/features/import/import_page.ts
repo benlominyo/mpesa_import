@@ -4,11 +4,12 @@ import { helpDisclosure } from "../../components/help_disclosure";
 import { appStore } from "../../state/app_state";
 import { createClassificationForm } from "../review/classification_form";
 import { activePurposeLeaves } from "../review/review_state";
+import { createDraftList } from "../../components/draft_list";
 import { confirmAction } from "./apply_confirmation";
 import { batchSummary, groupBySuggestion, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
 import { describeValues, createImportTable, type Labels } from "./import_table";
 import {
-  applyAllowed, applyBatch, createImportState, runApply, selectRows, setDuplicate, setRow, stageDecisions,
+  applyAllowed, applyBatch, createImportState, draftsChanged, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setRow, stageDecisions,
   type ImportReviewState,
 } from "./import_state";
 
@@ -19,17 +20,31 @@ const FILTERS: [RowFilter, string][] = [
   ["abstained", "No suggestion"], ["duplicate", "Possible duplicates"], ["conflict", "Differs from suggestion"],
 ];
 
-function labelsFor(taxonomy: Taxonomy): Labels {
-  const purposes = new Map(activePurposeLeaves(taxonomy.purpose_tree).map((l) => [l.id, l.path]));
-  const byId = (choices: { id: string; display_name: string }[]) => new Map(choices.map((c) => [c.id, c.display_name]));
-  const flows = byId(taxonomy.flow_choices);
-  const merchants = byId(taxonomy.merchant_choices);
-  const tags = byId(taxonomy.tag_choices);
+// Built on each call so labels include drafts made after the preview loaded.
+export function labelsFor(taxonomy: () => Taxonomy): Labels {
+  const name = (pick: (t: Taxonomy) => { id: string; display_name: string }[], id: string) =>
+    pick(taxonomy()).find((c) => c.id === id)?.display_name ?? id;
   return {
-    purpose: (id) => (id ? purposes.get(id) ?? id : "not chosen"),
-    flow: (id) => (id ? flows.get(id) ?? id : "none"),
-    merchant: (id) => (id ? merchants.get(id) ?? id : "none"),
-    tag: (id) => tags.get(id) ?? id,
+    purpose: (id) => (id ? activePurposeLeaves(taxonomy().purpose_tree).find((l) => l.id === id)?.path ?? id : "not chosen"),
+    flow: (id) => (id ? name((t) => t.flow_choices, id) : "none"),
+    merchant: (id) => (id ? name((t) => t.merchant_choices, id) : "none"),
+    tag: (id) => name((t) => t.tag_choices, id),
+  };
+}
+
+/** "Flow: Gift" or "Purpose: Household › Food", walking draft parents up through the tree. */
+export function describeEntry(tax: Taxonomy, entries: { id: string; dimension: string; display_name: string; parent_id: string | null }[]) {
+  const names = new Map<string, { name: string; parent: string | null }>();
+  const walk = (nodes: Taxonomy["purpose_tree"]) => nodes.forEach((n) => {
+    names.set(n.label_id, { name: n.display_name, parent: n.parent_id });
+    walk(n.children);
+  });
+  walk(tax.purpose_tree);
+  for (const e of entries) names.set(e.id, { name: e.display_name, parent: e.parent_id });
+  return (e: { id: string; dimension: string }) => {
+    const path: string[] = [];
+    for (let id: string | null = e.id; id && names.has(id) && path.length < 20; id = names.get(id)!.parent) path.unshift(names.get(id)!.name);
+    return `${e.dimension[0]!.toUpperCase()}${e.dimension.slice(1)}: ${path.join(" › ")}`;
   };
 }
 
@@ -82,6 +97,7 @@ export function createImportPage(client: ApiClient = apiClient) {
   let state: ImportReviewState | null = null;
   let filter: RowFilter = "all";
   let render: (() => void) | null = null;
+  let unsubscribeDrafts: (() => void) | null = null;
 
   const say = (text: string, tone: "ok" | "warn" | "muted") => {
     message.textContent = text;
@@ -91,7 +107,9 @@ export function createImportPage(client: ApiClient = apiClient) {
   const showReview = (initial: ImportReviewState, tax: Taxonomy) => {
     state = initial;
     filter = "all";
-    const labels = labelsFor(tax);
+    const drafts = initial.drafts;
+    const withDrafts = () => drafts.withDrafts(tax);
+    const labels = labelsFor(withDrafts);
 
     const issues = el("ul", "issues");
     for (const issue of initial.preview.issues) {
@@ -137,7 +155,8 @@ export function createImportPage(client: ApiClient = apiClient) {
       li.append(text, " ", pick, " ", accept);
       groups.append(li);
     }
-    const batchForm = createClassificationForm(tax, { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null });
+    const inUse = (own: string | null): ReadonlySet<string> => (state ? purposesInUse(state, [batchForm.values().purposeLeafId], own) : new Set());
+    const batchForm = createClassificationForm(() => tax, { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null }, undefined, { drafts, purposeInUse: inUse });
     const selectedCount = el("p", "selected-count");
     const selectShown = button("Select all shown rows", true);
     const clearSelection = button("Clear selection", true);
@@ -153,7 +172,7 @@ export function createImportPage(client: ApiClient = apiClient) {
     for (const [value, text] of FILTERS) filterSelect.append(new Option(text, value));
     filterWrap.append(filterLabel, filterSelect);
 
-    const table = createImportTable(initial.preview, tax, labels, {
+    const table = createImportTable(initial.preview, () => tax, drafts, labels, {
       onSelect: (id, selected) => update((s) => selectRows(s, [id], selected), false),
       onValues: (id, values, approved) => update((s) => setRow(s, id, values, approved)),
       onDuplicate: (id, choice) => update((s) => setDuplicate(s, id, choice)),
@@ -161,9 +180,20 @@ export function createImportPage(client: ApiClient = apiClient) {
         const row = s.preview.rows.find((r) => r.transaction_id === id)!;
         return setRow(s, id, suggestionValues(row.suggestion!), true);
       }),
+      purposeInUse: inUse,
     });
 
-    review.replaceChildren(issues, summary, batch, filterWrap, table.element);
+    const draftList = createDraftList(drafts, (e) => describeEntry(tax, drafts.entries())(e));
+    review.replaceChildren(issues, draftList.element, summary, batch, filterWrap, table.element);
+    unsubscribeDrafts?.();
+    // A removed draft must leave every form and the saved choices, so its ID is never sent.
+    // Any add or remove also voids the staged copy, so a new Save decisions is required.
+    unsubscribeDrafts = drafts.subscribe(() => {
+      if (!state || state.drafts !== drafts) return;
+      batchForm.setValues(batchForm.values());
+      const next = draftsChanged(pruneDrafts(state));
+      if (next !== state) update(() => next);
+    });
 
     render = () => {
       if (!state) return;
@@ -186,6 +216,7 @@ export function createImportPage(client: ApiClient = apiClient) {
       setBatch.disabled = locked || state.selected.size === 0;
       selectShown.disabled = clearSelection.disabled = locked;
       batchForm.element.disabled = locked;
+      draftList.setDisabled(locked);
       filterSelect.value = filter;
       table.sync(state, filter);
       if (state.message) say(state.message, state.phase === "applied" || state.phase === "staged" ? "ok" : "warn");

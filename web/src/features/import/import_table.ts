@@ -3,6 +3,7 @@ import { formatKes } from "../../format/money";
 import { createClassificationForm, type ClassificationForm } from "../review/classification_form";
 import type { ClassificationValues, DuplicateChoice } from "../review/review_state";
 import { filterRows, isUnresolved, type RowFilter } from "./bulk_review";
+import type { DraftStore } from "../../state/taxonomy_drafts";
 import type { ImportReviewState } from "./import_state";
 
 type Row = components["schemas"]["ImportRow"];
@@ -38,6 +39,8 @@ export interface RowHandlers {
   onValues(id: string, values: ClassificationValues, approved: boolean): void;
   onDuplicate(id: string, choice: DuplicateChoice): void;
   onUseSuggestion(id: string): void;
+  /** Purpose IDs chosen by the page's other forms, given the asking form's own, so no row form adds a level under one. */
+  purposeInUse?: (own: string | null) => ReadonlySet<string>;
 }
 
 interface RowView {
@@ -50,7 +53,7 @@ interface RowView {
 }
 
 /** One table per preview. Controls are built once and synced in place. */
-export function createImportTable(preview: components["schemas"]["ImportPreview"], taxonomy: Taxonomy, labels: Labels, handlers: RowHandlers) {
+export function createImportTable(preview: components["schemas"]["ImportPreview"], taxonomy: () => Taxonomy, drafts: DraftStore, labels: Labels, handlers: RowHandlers) {
   const table = document.createElement("table");
   table.className = "import-table";
   const caption = table.createCaption();
@@ -129,7 +132,7 @@ export function createImportTable(preview: components["schemas"]["ImportPreview"
     approve.type = "checkbox";
     approveLabel.append(approve, " I approve this classification");
     const form = createClassificationForm(taxonomy, { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null },
-      (values) => handlers.onValues(id, values, approve.checked), { compactHelp: true });
+      (values) => handlers.onValues(id, values, approve.checked), { drafts, purposeInUse: handlers.purposeInUse });
     approve.addEventListener("change", () => handlers.onValues(id, form.values(), approve.checked));
     decision.append(state, form.element, approveLabel);
     views.set(id, { tr, select, form, approve, state, duplicates });

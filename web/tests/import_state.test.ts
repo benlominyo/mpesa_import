@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { ApiProblem } from "../src/api/client";
 import {
-  applyAllowed, createImportState, markStale, onApplyResult, runApply, setRow, stageDecisions,
+  applyAllowed, createImportState, draftsChanged, markStale, onApplyResult, pruneDrafts, purposesInUse, runApply, setRow, stageDecisions,
 } from "../src/features/import/import_state";
 import { preview, row } from "./import_fixtures";
 
@@ -117,5 +117,100 @@ describe("import state", () => {
     const client = { ...fakeClient(async () => applied), saveDecisions: vi.fn(async () => { throw new ApiProblem(409, "stale_preview", "x"); }) };
     const staged = await stageDecisions(setRow(createImportState(preview([row("a")])), "a", values, true), client);
     expect(staged.phase).toBe("stale");
+  });
+});
+
+describe("import drafts", () => {
+  const entry = { id: `flow-${"b".repeat(32)}`, dimension: "flow" as const, display_name: "Gift out", parent_id: null };
+
+  test("seeds drafts from the preview echo without duplicating", () => {
+    const state = createImportState(preview([row("a")], { new_entries: [entry] }));
+    expect(state.drafts.entries()).toEqual([entry]);
+  });
+
+  test("saveDecisions sends the drafts, and stale keeps choices and drafts", async () => {
+    const state = setRow(createImportState(preview([row("a")])), "a", values, true);
+    state.drafts.add("tag", "Safari", null);
+    const client = fakeClient(async () => applied);
+    await stageDecisions(state, client);
+    expect(client.saveDecisions).toHaveBeenCalledWith("p1", expect.objectContaining({ new_entries: state.drafts.entries() }));
+    const stale = await stageDecisions(state, { ...client, saveDecisions: vi.fn(async () => { throw new ApiProblem(409, "stale_preview", "x"); }) });
+    expect(stale.phase).toBe("stale");
+    expect(stale.rows.get("a")!.values).toEqual(values);
+    expect(stale.drafts.entries()).toHaveLength(1);
+  });
+
+  test("an invalid_new_entry error shows the server message", async () => {
+    const state = setRow(createImportState(preview([row("a")])), "a", values, true);
+    const out = await stageDecisions(state, { saveDecisions: vi.fn(async () => { throw new ApiProblem(422, "invalid_new_entry", "That name is not allowed."); }) });
+    expect(out.message).toBe("That name is not allowed.");
+  });
+
+  test("removing a chosen draft clears the choice and it is never sent", async () => {
+    const base = createImportState(preview([row("a")]));
+    const draft = base.drafts.add("flow", "Gift out", null);
+    const state = setRow(base, "a", { ...values, flowId: draft.id }, true);
+    base.drafts.remove(draft.id);
+    const pruned = pruneDrafts(state);
+    expect(pruned.rows.get("a")!.values.flowId).toBeNull();
+    expect(pruneDrafts(pruned)).toBe(pruned);
+    const client = fakeClient(async () => applied);
+    await stageDecisions(pruned, client);
+    const body = (client.saveDecisions.mock.calls[0] as unknown[])[1] as { decisions: { flow_id: string | null }[]; new_entries: unknown[] };
+    expect(body.decisions[0]!.flow_id).toBeNull();
+    expect(body.new_entries).toEqual([]);
+  });
+});
+
+describe("drafts changed after staging", () => {
+  async function staged() {
+    const base = setRow(createImportState(preview([row("a")])), "a", values, true);
+    const unused = base.drafts.add("tag", "Safari", null);
+    const client = fakeClient(async () => applied);
+    const state = await stageDecisions(base, client);
+    expect(applyAllowed(state)).toBe(true);
+    return { state, unused, client };
+  }
+
+  test("removing an unused draft requires a new save, and the next save omits it", async () => {
+    const { state, unused, client } = await staged();
+    state.drafts.remove(unused.id);
+    const next = draftsChanged(pruneDrafts(state));
+    expect(next.phase).toBe("editing");
+    expect(applyAllowed(next)).toBe(false);
+    await stageDecisions(next, client);
+    const body = (client.saveDecisions.mock.calls[1] as unknown[])[1] as { new_entries: unknown[] };
+    expect(body.new_entries).toEqual([]);
+  });
+
+  test("adding a draft after staging requires a new save", async () => {
+    const { state } = await staged();
+    state.drafts.add("flow", "Gift out", null);
+    expect(applyAllowed(draftsChanged(state))).toBe(false);
+  });
+
+  test("leaves an editing or locked state alone", () => {
+    const editing = createImportState(preview([row("a")]));
+    expect(draftsChanged(editing)).toBe(editing);
+    const applying = { ...editing, phase: "applying" as const };
+    expect(draftsChanged(applying)).toBe(applying);
+  });
+});
+
+describe("purposesInUse", () => {
+  const withRows = (a: string | null, b: string | null) => {
+    let s = createImportState(preview([row("a"), row("b")]));
+    s = setRow(s, "a", { ...values, purposeLeafId: a }, false);
+    return setRow(s, "b", { ...values, purposeLeafId: b }, false);
+  };
+
+  test("a form's own Purpose is exempt unless another row or the batch form holds it", () => {
+    expect(purposesInUse(withRows("food", null), [null], "food").has("food")).toBe(false);
+    expect(purposesInUse(withRows("food", "food"), [null], "food").has("food")).toBe(true);
+    expect(purposesInUse(withRows("food", null), ["food"], "food").has("food")).toBe(true);
+    // The batch form asking: a row holds the same Purpose.
+    expect(purposesInUse(withRows(null, "food"), ["food"], "food").has("food")).toBe(true);
+    expect(purposesInUse(withRows(null, null), ["food"], "food").has("food")).toBe(false);
+    expect(purposesInUse(withRows("food", "rent"), [null]).has("food")).toBe(true);
   });
 });
