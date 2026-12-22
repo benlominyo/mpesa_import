@@ -31,46 +31,47 @@ shell that launches the dashboard.
 - **Python CLI:** preview one selected PDF and inspect its proposed rows. It
   prints transaction details, is preview-only, and never writes the workbook.
   It has no per-row Purpose approval or duplicate Import/Skip controls. Apply
-  imports in the R dashboard.
-- **R dashboard:** review and apply imports with explicit classifications and
-  duplicate decisions; view the ledger and local analytics; stage supported
-  row edits. Keep the screen private.
+  imports in the browser app.
+- **R dashboard:** read-only. View the ledger, totals, Trends (monthly totals,
+  3-month average, unusual expenses), food share and provisional clusters. It
+  changes nothing. Keep the screen private.
 - **Browser review app:** review and apply imports with explicit approvals,
-  confirmed batches and duplicate Import/Skip; read-only ledger; monthly
-  analytics. Suggestions are never approvals. Row edits stay in the R dashboard.
+  confirmed batches and duplicate Import/Skip; ledger with row edits; monthly
+  analytics; edit a row's date, description or amounts on Ledger. Suggestions
+  are never approvals. This is the only editing surface.
 - **`/money_pulse`:** optional aggregate-only report when the local OpenClaw
   direct MCP command is configured. It is not a transaction search tool; see
   the setup instructions in the [README](../README.md#openclaw-money-pulse-command).
 
 ## Statement import: required review
 
+In the browser app's **Import** page:
+
 1. Close Excel or any spreadsheet app using the workbook.
-2. Enter one PDF path in **Selected M-Pesa PDF** and select **Preview selected
-   statement**.
-3. Read all proposed rows, amounts, destinations, rationale, warnings, and
-   duplicate evidence. The app does not scan folders.
-4. For each row to import, choose an active Purpose leaf and explicitly tick
-   the owner-approval box. Flow, Tags, and Merchant are optional. A missing
-   old Category rule leaves Category blank; it does not infer Purpose.
+2. Choose one PDF and select **Create preview**.
+3. Read all proposed rows, amounts, destinations, warnings, and duplicate
+   evidence. Suggestions are shown in blue; they are not approvals.
+4. For each row to import, choose a Purpose and tick the approval box, or set
+   values on selected rows. Flow, Tags, and Merchant are optional.
 5. Resolve each duplicate candidate with **Import** or **Skip**. A skipped row
    is not written.
-6. Select **Stage reviewed import decisions** and read the new complete
-   preview. Resolve all blocking issues before continuing.
-7. Confirm the preview and select **Apply approved change**. Refresh the
-   dashboard and verify the result.
+6. Select **Save decisions**, check the summary, then select **Apply** and
+   confirm.
 
 The writer checks workbook/taxonomy fingerprints and locks, creates a local
 backup, validates a temporary workbook, and atomically replaces the original.
-If anything changes after staging, discard the decisions and make a fresh
-preview. Do not bypass a blocked or stale preview.
+If anything changes after saving decisions, create a fresh preview. Do not bypass a blocked or stale preview.
 
 ## Dashboard and analytics
 
 - Refresh after selecting the intended workbook. Month/category filters and
   income, expenses, net, and data-quality notices use the loaded ledger.
-- Classification Review shows transaction labels and `Review Status`. Only
-  exact `owner-approved` labels with valid, active taxonomy links are eligible
-  for training or analytics; a model suggestion is not approval.
+- The dashboard is read-only. Only exact `owner-approved` labels with valid,
+  active taxonomy links count for training or analytics; a model suggestion is
+  not approval. Review and change labels on **Organize** in the browser app.
+- **Trends** follows the filters: monthly totals, savings rate, a trailing
+  3-month expense average, month-over-month change, and unusual expenses
+  (robust z-score over 3.5 within a month of at least 5 expenses).
 - For analytics, choose a loaded year-month, a Food Purpose subtree, and four
   distinct active Flow IDs mapped to expense, income, transfer, and refund.
   The software does not infer Flow meaning from an ID or display name.

@@ -73,9 +73,9 @@ python mpesa_import.py --statement path/to/statement.pdf --workbook data/workboo
 
 The CLI is preview-only. It never creates or changes the workbook. Review the proposed rows, month sheets, categories, duplicate candidates, and warnings. For an encrypted PDF, an interactive run asks for the password at a prompt.
 
-Apply approved imports in the local R dashboard, not the CLI. An apply requires a rendered preview, explicit confirmation, a closed spreadsheet application, a matching workbook fingerprint, and an available writer lock. The CLI has no row-level taxonomy or duplicate-decision controls; use the local R dashboard to review those decisions. In its selected-statement import panel, choose an active Purpose leaf and explicitly approve it for every row; Flow, Tags, and Merchant are optional. Resolve each duplicate candidate as Import or Skip, stage the decisions, inspect the resulting preview, then confirm Apply. The app rechecks the workbook, taxonomy, and statement fingerprints and refuses incomplete or stale decisions.
+Apply approved imports in the browser app (see the [Quickstart](docs/quickstart.md), section 8), not the CLI. An apply requires a preview, explicit confirmation, a closed spreadsheet application, a matching workbook fingerprint, and an available writer lock. Choose and approve a Purpose for every imported row; Flow, Tags, and Merchant are optional. Resolve each duplicate candidate as Import or Skip, save the decisions, then confirm Apply. The app rechecks the workbook and taxonomy fingerprints and refuses incomplete or stale decisions.
 
-The import CLI never creates a workbook. Backups and runtime audit metadata are local and ignored by Git. For an encrypted PDF, an interactive CLI run asks for the password at a prompt; a non-interactive run reports a `password_required` issue and does not prompt. The R import panel does not collect passwords yet and returns a blocking password issue. Never pass a password as a command argument or store it in settings.
+The import CLI never creates a workbook. Backups and runtime audit metadata are local and ignored by Git. For an encrypted PDF, an interactive CLI run asks for the password at a prompt; a non-interactive run reports a `password_required` issue and does not prompt. The browser app does not collect passwords yet. Never pass a password as a command argument or store it in settings.
 
 Create a blank canonical workbook only when needed:
 
@@ -130,7 +130,7 @@ migration workflow needs a dedicated, verified entry point before use.
 
 ## Repository map
 
-- `mpesa_import.py` — preview-only command-line entry point; apply happens in the R dashboard
+- `mpesa_import.py` — preview-only command-line entry point; apply happens in the browser app
 - `finance_workflow/models.py` — shared transaction, issue, preview, and result types
 - `finance_workflow/schema.py` — workbook structure inspection
 - `finance_workflow/statement.py` — parsing of one explicitly selected statement
@@ -194,8 +194,8 @@ forwards `/api` to the API on 8765.
   fails, stop the API, delete `local-data/finance.sqlite3`, and start again:
   the index rebuilds from the workbook.
 - **Organize** labels ledger rows by identical description (check, then apply); see the [Quickstart](docs/quickstart.md#classify-transactions).
-- Ledger row edits stay in the R dashboard for now. The R dashboard and the
-  preview-only CLI remain available.
+- **Ledger** edits a row's date, description or amounts (check, then apply).
+  The R dashboard is read-only analytics; the preview-only CLI remains available.
 
 ## Local R dashboard
 
@@ -219,19 +219,19 @@ inspection and never opens or writes the workbook through a second R writer.
 Refreshes are user-triggered and the transaction table retains source sheet and
 row traceability.
 
-Sequential use from Excel, the CLI, and R is supported on macOS and Windows.
-Close the workbook in Excel before applying a CLI or R change. Simultaneous
+Sequential use from Excel, the CLI, the browser app and R is supported on
+macOS and Windows. Close the workbook in Excel before applying a change in the
+browser app. Simultaneous
 Excel/OneDrive/SharePoint coauthoring with app or CLI writes is not supported;
 sequential edits on either computer are supported.
 
-The dashboard also provides staged transaction edits and selected-PDF import
-review. Transaction edits can change only Date, Description, Category, Income,
-and Expenses. Import review is separate: Purpose is required and owner-approved
-for each imported row, Flow/Tags/Merchant are optional, and every duplicate
-candidate needs an Import or Skip decision. Stage and inspect the resolved
-preview before explicitly confirming Apply. Cancel or changing the staged
-preview has no disk effect; the Python apply operation rechecks fingerprints,
-locks, backups, and workbook preservation before replacement.
+The dashboard is read-only analytics: it stages and applies nothing. Imports,
+labels and row edits happen in the browser app.
+
+The **Trends** section shows monthly income, expenses, net, savings rate, a
+trailing 3-month expense average and the month-over-month change, plus
+**Unusual expenses**: rows far above their month's typical expense (robust
+z-score over 3.5, months with at least 5 expenses). It uses base R only.
 
 The **Local spending analytics** panel is read-only and runs on the selected
 local workbook snapshot. Choose a year-month, an active Purpose root whose active
