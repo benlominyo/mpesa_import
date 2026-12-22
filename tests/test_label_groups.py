@@ -48,7 +48,7 @@ def test_status_and_uniform_values():
     assert g.status == "labeled" and g.purpose_leaf_id == "purpose_util"
     s = snap([tx("k1", "KPLC"), tx("k2", "KPLC")], [lab("k1", "purpose_util"), lab("k2", "purpose_food")])
     g = build_label_groups(s, include_suggestions=False)[0][0]
-    assert g.mixed and g.purpose_leaf_id is None
+    assert g.mixed and g.purpose_leaf_id is None and g.status == "labeled"
 
 
 def test_rows_without_id_counted_not_grouped():
@@ -76,3 +76,56 @@ def test_sort_order():
              [lab("l1", "purpose_food"), lab("p1", "purpose_food")])
     order = [g.sample_description for g in build_label_groups(s, include_suggestions=False)[0]]
     assert order == ["UNL", "ABC", "PAR", "LAB"]
+
+
+def _spy(monkeypatch):
+    calls = []
+    monkeypatch.setattr("finance_workflow.label_groups.fit_review_model", lambda s: calls.append(1))
+    return calls
+
+
+def test_labeled_groups_skip_model_fit(monkeypatch):
+    calls = _spy(monkeypatch)
+    s = snap([tx("a", "A")], [lab("a", "purpose_food")])
+    groups, _ = build_label_groups(s)
+    assert calls == [] and groups[0].suggestion is None
+    build_label_groups(snap([tx("a", "A"), tx("b", "B")], [lab("a", "purpose_food")]))
+    assert calls == [1]
+
+
+def test_flow_uniformity():
+    t = [tx("a", "A"), tx("b", "A")]
+    same = snap(t, [lab("a", "f1", dim="flow"), lab("b", "f1", dim="flow")])
+    assert build_label_groups(same, include_suggestions=False)[0][0].flow_id == "f1"
+    diff = snap(t, [lab("a", "f1", dim="flow"), lab("b", "f2", dim="flow")])
+    assert build_label_groups(diff, include_suggestions=False)[0][0].flow_id is None
+
+
+def test_tag_ids_sorted_intersection():
+    s = snap([tx("a", "A"), tx("b", "A")], [
+        lab("a", "t2", dim="tag"), lab("a", "t1", dim="tag"),
+        lab("b", "t1", dim="tag"), lab("b", "t3", dim="tag")])
+    assert build_label_groups(s, include_suggestions=False)[0][0].tag_ids == ("t1",)
+    s = snap([tx("a", "A")], [lab("a", "t2", dim="tag"), lab("a", "t1", dim="tag")])
+    assert build_label_groups(s, include_suggestions=False)[0][0].tag_ids == ("t1", "t2")
+
+
+def test_ambiguous_alias_leaves_merchant_unset():
+    aliases = [MerchantAlias("1", "m1", "a", "exact", True), MerchantAlias("2", "m2", "a", "prefix", True)]
+    g = build_label_groups(snap([tx("a", "A")], aliases=aliases), include_suggestions=False)[0][0]
+    assert g.merchant_id is None
+
+
+def test_none_amount_and_date():
+    rows = [LedgerTransaction("m", None, "A", None, None, None, None, "s", 1, None, "a"),
+            tx("b", "A", 2.0, "2026-03-01")]
+    g = build_label_groups(snap(rows), include_suggestions=False)[0][0]
+    assert (g.income_minor, g.expense_minor) == (0, 200)
+    assert g.first_date_iso == g.last_date_iso == "2026-03-01"
+
+
+def test_empty_descriptions_form_one_group():
+    s = snap([tx("a", "  "), tx("b", ""), tx("c", "X")])
+    groups, _ = build_label_groups(s, include_suggestions=False)
+    empty = [g for g in groups if g.count == 2]
+    assert len(empty) == 1 and empty[0].sample_description == ""

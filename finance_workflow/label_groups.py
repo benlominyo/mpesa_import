@@ -84,7 +84,7 @@ def build_label_groups(
 
     groups = []
     for norm, rows, status, purpose, flow, tags, mixed, merchant in partial:
-        sample = rows[0].description if isinstance(rows[0].description, str) else ""
+        sample = rows[0].description if norm and isinstance(rows[0].description, str) else ""
         suggestion = reason = None
         if include_suggestions and status != "labeled":
             suggestion, reason = row_suggestion(recommend_classification(
