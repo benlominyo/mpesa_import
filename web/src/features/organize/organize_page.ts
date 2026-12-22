@@ -3,16 +3,16 @@ import type { components } from "../../api/types";
 import { createDraftList } from "../../components/draft_list";
 import { helpDisclosure } from "../../components/help_disclosure";
 import { formatKes } from "../../format/money";
-import { appStore } from "../../state/app_state";
 import { createDraftStore } from "../../state/taxonomy_drafts";
 import { suggestionValues } from "../import/bulk_review";
 import { describeEntry, labelsFor } from "../import/import_page";
 import { describeValues } from "../import/import_table";
 import { createClassificationForm } from "../review/classification_form";
 import type { ClassificationValues } from "../review/review_state";
+import { bindOrganizeActions, type Tone } from "./organize_actions";
 import {
-  applyErrorMessage, buildLedgerChange, canApply, choiceFor, clearSelection, createOrganizeState, invalidateCheck, isReady, markChecked,
-  needsReplaceNote, reloadFailedMessage, selectGroup, selectionSummary, setValues, withPage, type OrganizeState,
+  canApply, choiceFor, clampPage, createOrganizeState, isReady, needsReplaceNote, reloadFailedMessage, selectGroup, selectionLimitMessage,
+  selectionSummary, setValues, withPage, type OrganizeState,
 } from "./organize_state";
 
 type Schemas = components["schemas"];
@@ -22,6 +22,7 @@ type Filter = "needs_review" | "all";
 
 const PAGE_SIZE = 25;
 const STALE = "The workbook changed. Reload the groups, then check again.";
+const NO_DESCRIPTION = "These rows have no usable description, so they can't be labelled as a group.";
 const EMPTY_TAXONOMY: Taxonomy = { purpose_tree: [], flow_choices: [], tag_choices: [], merchant_choices: [], taxonomy_fingerprint: "" };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -104,8 +105,11 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   const withDrafts = () => drafts.withDrafts(taxonomy);
   const labels = labelsFor(withDrafts);
   const blank: ClassificationValues = { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null };
-  const chosenPurpose = (): ReadonlySet<string> => new Set(state?.values.purposeLeafId ? [state.values.purposeLeafId] : []);
-  const form = createClassificationForm(() => taxonomy, blank, (values) => edit((s) => setValues(s, values)), { drafts, purposeInUse: chosenPurpose });
+  let visible: Group[] = [];
+  // The one form's own Purpose is exempt; a visible group's pending suggestion is held by another row.
+  const suggestedPurposes = (): ReadonlySet<string> =>
+    new Set(visible.flatMap((g) => (g.suggestion?.purpose_leaf_id ? [g.suggestion.purpose_leaf_id] : [])));
+  const form = createClassificationForm(() => taxonomy, blank, (values) => edit((s) => setValues(s, values)), { drafts, purposeInUse: suggestedPurposes });
   const draftList = createDraftList(drafts, (e) => describeEntry(taxonomy, drafts.entries())(e));
   const replaceNote = el("p", "help-text", "Applying replaces the existing labels on these rows.");
   const check = button("Check");
@@ -115,7 +119,9 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   const summary = el("p", "check-summary");
   summary.setAttribute("aria-live", "polite");
   const issues = el("ul", "issues");
-  panel.append(panelHeading, selectedCount, form.element, draftList.element, summary, issues, replaceNote, check, apply, reload);
+  const limitNote = el("p", "help-text");
+  limitNote.setAttribute("role", "status");
+  panel.append(panelHeading, selectedCount, form.element, draftList.element, summary, issues, replaceNote, limitNote, check, apply, reload);
 
   controls.append(search, table, pager, panel);
   element.append(heading, note, message, unidentified, controls);
@@ -127,7 +133,7 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   let busy = false;
   let request = 0;
 
-  const say = (text: string, tone: "ok" | "warn" | "muted") => {
+  const say = (text: string, tone: Tone) => {
     message.textContent = text;
     message.dataset.tone = tone;
   };
@@ -143,11 +149,13 @@ export function createOrganizePage(client: ApiClient = apiClient) {
     const { groups, rows } = s ? selectionSummary(s) : { groups: 0, rows: 0 };
     selectedCount.textContent = `${plural(groups, "group", "groups")} selected (${plural(rows, "row", "rows")})`;
     replaceNote.hidden = !s || !needsReplaceNote(s);
+    limitNote.textContent = (s && selectionLimitMessage(s)) ?? "";
     check.disabled = !s || !isReady(s);
     apply.disabled = !s || !canApply(s, drafts);
     for (const tr of body.rows) {
       const box = tr.querySelector<HTMLInputElement>("input[type=checkbox]")!;
       box.checked = !!s && choiceFor(s, tr.dataset.groupKey!).selected;
+      box.disabled = tr.dataset.bulk === "false";
     }
   };
 
@@ -168,16 +176,21 @@ export function createOrganizePage(client: ApiClient = apiClient) {
 
   const renderRows = (items: Group[]) => {
     body.replaceChildren();
+    visible = items;
     for (const g of items) {
       const tr = body.insertRow();
       tr.dataset.groupKey = g.group_key;
+      tr.dataset.bulk = String(g.bulk_labelable);
       const description = g.sample_description || "(no description)";
       const box = el("input");
       box.type = "checkbox";
       box.setAttribute("aria-label", `Select ${description}`);
       box.addEventListener("change", () => edit((s) => selectGroup(s, g, box.checked)));
+      box.disabled = !g.bulk_labelable;
       tr.insertCell().append(box);
-      tr.insertCell().textContent = description;
+      const descriptionCell = tr.insertCell();
+      descriptionCell.textContent = description;
+      if (!g.bulk_labelable) descriptionCell.append(el("p", "help-text", NO_DESCRIPTION));
       tr.insertCell().textContent = String(g.count);
       const spend = tr.insertCell();
       spend.className = "amount";
@@ -211,8 +224,9 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   /**
    * Loads taxonomy and one page of groups. Selection, form values and drafts are kept.
    * `done` reports a write that already succeeded; it stays on screen even if the reload fails.
+   * Resolves true when the groups were reloaded.
    */
-  const load = async (done?: string): Promise<void> => {
+  const load = async (done?: string): Promise<boolean> => {
     const mine = ++request;
     busy = true;
     renderControls();
@@ -223,9 +237,9 @@ export function createOrganizePage(client: ApiClient = apiClient) {
         client.taxonomy(),
         client.labelGroups({ status: filter, q: query || undefined, page, page_size: PAGE_SIZE }),
       ]);
-      if (mine !== request) return;
+      if (mine !== request) return false;
       // The page emptied under us (for example, the last groups were labelled): go to the last page.
-      const last = Math.max(1, Math.ceil(result.total / result.page_size));
+      const last = clampPage(page, result.total, result.page_size);
       if (result.items.length === 0 && result.total > 0 && page > last) {
         page = last;
         return load(done);
@@ -251,16 +265,18 @@ export function createOrganizePage(client: ApiClient = apiClient) {
       else if (result.total === 0) {
         say(query ? "No groups match this search." : filter === "needs_review" ? "Every group is labelled." : "No ledger rows can be labelled yet.", "muted");
       } else say(`Showing ${result.items.length} of ${result.total} groups.`, "ok");
+      return true;
     } catch (error) {
-      if (mine !== request) return;
+      if (mine !== request) return false;
       if (done) {
         say(reloadFailedMessage(done), "warn");
         reload.hidden = false;
-        return;
+        return false;
       }
       say(error instanceof ApiProblem
         ? `${error.message} Refresh from the workbook if the index is stale.`
         : "The local API could not be reached. Check that it is running.", "warn");
+      return false;
     } finally {
       if (mine === request) {
         busy = false;
@@ -274,62 +290,13 @@ export function createOrganizePage(client: ApiClient = apiClient) {
     reload.hidden = false;
   };
 
-  check.addEventListener("click", async () => {
-    if (!state || !isReady(state)) return;
-    const pending = buildLedgerChange(state, drafts, "check");
-    busy = true;
-    clearCheckResult();
-    renderControls();
-    say("Checking…", "muted");
-    try {
-      const result = await client.ledgerChanges(pending);
-      state = markChecked(state, drafts, result);
-      for (const issue of result.issues) {
-        issues.append(el("li", `issue ${issue.severity}`, `${issue.severity === "error" ? "Blocking" : "Note"}: ${issue.message}`));
-      }
-      if (result.can_apply) {
-        const groups = selectionSummary(state).groups;
-        summary.textContent = `${plural(result.affected_transaction_count, "row", "rows")} in ${plural(groups, "group", "groups")} will be labelled; ${plural(result.new_entry_count, "new entry", "new entries")} will be created.`;
-        say("Check passed. Review the summary, then apply.", "ok");
-      } else if (result.issues.some((i) => i.code === "stale_change")) {
-        showStale();
-      } else {
-        summary.textContent = "These changes cannot be applied yet. Fix the issues below, then check again.";
-        say("Check found issues.", "warn");
-      }
-    } catch (error) {
-      say(error instanceof ApiProblem ? error.message : "The local API could not be reached. Check that it is running.", "warn");
-    } finally {
-      busy = false;
-      renderControls();
-    }
-  });
-
-  apply.addEventListener("click", async () => {
-    if (!state || !canApply(state, drafts)) return;
-    const pending = buildLedgerChange(state, drafts, "apply");
-    busy = true;
-    renderControls();
-    say("Applying…", "muted");
-    try {
-      const result = await client.ledgerChanges(pending);
-      state = clearSelection(state);
-      clearCheckResult();
-      const index = result.cache_status === "rebuild_required" ? " Refresh from the workbook to update the index." : "";
-      // Reload first: the new entries now exist server-side, so clearing the drafts keeps them in the form.
-      await load(`Labelled ${plural(result.affected_transaction_count, "row", "rows")}.${index}`);
-      drafts.clear();
-      client.status().then((status) => appStore.set({ status, statusError: null }), () => undefined);
-      window.dispatchEvent(new CustomEvent("finance:refreshed"));
-    } catch (error) {
-      state = invalidateCheck(state);
-      if (error instanceof ApiProblem && error.code === "stale_change") showStale();
-      else say(applyErrorMessage(error), "warn");
-      clearCheckResult();
-    } finally {
-      busy = false;
-      renderControls();
-    }
+  bindOrganizeActions({
+    client, drafts, check, apply, summary, issues,
+    getState: () => state,
+    setState: (next) => { state = next; },
+    setBusy: (on) => { busy = on; renderControls(); },
+    say, showStale, clearCheckResult,
+    load: (done) => load(done),
   });
 
   drafts.subscribe(() => {
@@ -353,5 +320,5 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   next.addEventListener("click", () => { page += 1; void load(); });
 
   renderControls();
-  return { element, load: () => load() };
+  return { element, load: async () => { await load(); } };
 }

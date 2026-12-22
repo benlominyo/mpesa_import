@@ -2,8 +2,8 @@ import { describe, expect, test } from "vitest";
 import { ApiProblem } from "../src/api/client";
 import type { components } from "../src/api/types";
 import {
-  applyErrorMessage, buildLedgerChange, canApply, reloadFailedMessage, choiceFor, createOrganizeState, isReady, markChecked, needsReplaceNote, selectGroup,
-  selectionSummary, setValues, withPage,
+  applyErrorMessage, buildLedgerChange, canApply, clampPage, reloadFailedMessage, choiceFor, createOrganizeState, isReady, markChecked, needsReplaceNote, selectGroup,
+  selectionLimitMessage, selectionSummary, setValues, withPage,
 } from "../src/features/organize/organize_state";
 
 type Group = components["schemas"]["LabelGroupOut"];
@@ -105,5 +105,32 @@ describe("organize messages", () => {
   test("a failed reload after apply keeps the success and adds what to do", () => {
     expect(reloadFailedMessage("Labelled 3 rows.")).toBe(
       "Labelled 3 rows. The labels were saved, but the groups could not be reloaded. Use Reload groups.");
+  });
+});
+
+describe("organize limits", () => {
+  test("clampPage keeps the page between 1 and the last page", () => {
+    expect(clampPage(3, 30, 25)).toBe(2);
+    expect(clampPage(2, 30, 25)).toBe(2);
+    expect(clampPage(0, 30, 25)).toBe(1);
+    expect(clampPage(5, 0, 25)).toBe(1);
+    expect(clampPage(4, 100, 25)).toBe(4);
+  });
+
+  test("more than 5,000 selected rows blocks Check and says why", () => {
+    const ids = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i}`);
+    let s = createOrganizeState(page([group("big", ids("a", 4000)), group("more", ids("b", 1001))]));
+    s = setValues(selectGroup(s, s.page.items[0]!, true), values);
+    expect(isReady(s)).toBe(true);
+    expect(selectionLimitMessage(s)).toBeNull();
+    s = selectGroup(s, s.page.items[1]!, true);
+    expect(isReady(s)).toBe(false);
+    expect(selectionLimitMessage(s)).toBe("Select at most 5,000 rows per change (selected: 5,001).");
+    expect(() => buildLedgerChange(s, drafts(), "check")).toThrow(RangeError);
+  });
+
+  test("a group that is not bulk-labelable cannot be selected", () => {
+    const s = createOrganizeState(page([{ ...group("none", ["t1"]), bulk_labelable: false }]));
+    expect(selectGroup(s, s.page.items[0]!, true).selected.size).toBe(0);
   });
 });

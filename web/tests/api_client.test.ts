@@ -24,6 +24,17 @@ describe("apiClient", () => {
     expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe("/api/v1/transactions?page=1&page_size=25");
   });
 
+  test("labelGroups builds its query string and leaves out unset values", async () => {
+    const fetchMock = mockFetch(200, {});
+    await apiClient.labelGroups({ status: "all", q: "kplc & co", page: 2, page_size: 25 });
+    await apiClient.labelGroups({ status: "needs_review", q: undefined, page: 1, page_size: 10 });
+    const urls = (fetchMock.mock.calls as unknown as [string][]).map((c) => c[0]);
+    expect(urls).toEqual([
+      "/api/v1/ledger/groups?status=all&q=kplc+%26+co&page=2&page_size=25",
+      "/api/v1/ledger/groups?status=needs_review&page=1&page_size=10",
+    ]);
+  });
+
   test("decision body sends every key, nulls included", async () => {
     const fetchMock = mockFetch(200, {});
     await apiClient.saveDecisions("p1", {

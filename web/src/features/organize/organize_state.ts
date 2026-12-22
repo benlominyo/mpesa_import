@@ -29,6 +29,9 @@ export interface OrganizeState {
   checkedSignature: string | null;
 }
 
+/** The server's per-request limit on label changes. */
+export const MAX_ROWS_PER_CHANGE = 5000;
+
 const EMPTY: ClassificationValues = { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null };
 
 export function createOrganizeState(page: Schemas["LabelGroupPage"]): OrganizeState {
@@ -47,6 +50,7 @@ export function withPage(state: OrganizeState, page: Schemas["LabelGroupPage"]):
 }
 
 export function selectGroup(state: OrganizeState, group: Group, on: boolean): OrganizeState {
+  if (on && !group.bulk_labelable) return state;
   const selected = new Map(state.selected);
   if (on) selected.set(group.group_key, { transactionIds: [...group.transaction_ids], status: group.status });
   else selected.delete(group.group_key);
@@ -82,7 +86,19 @@ export function needsReplaceNote(state: OrganizeState): boolean {
 }
 
 export function isReady(state: OrganizeState): boolean {
-  return state.selected.size > 0 && state.values.purposeLeafId !== null;
+  return state.selected.size > 0 && state.values.purposeLeafId !== null && selectionSummary(state).rows <= MAX_ROWS_PER_CHANGE;
+}
+
+/** Why Check is off when the selection is over the server's per-request limit; null otherwise. */
+export function selectionLimitMessage(state: OrganizeState): string | null {
+  const { rows } = selectionSummary(state);
+  if (rows <= MAX_ROWS_PER_CHANGE) return null;
+  return `Select at most ${MAX_ROWS_PER_CHANGE.toLocaleString("en-US")} rows per change (selected: ${rows.toLocaleString("en-US")}).`;
+}
+
+/** The requested page, kept between 1 and the last page for `total` items. */
+export function clampPage(page: number, total: number, pageSize: number): number {
+  return Math.min(Math.max(1, page), Math.max(1, Math.ceil(total / pageSize)));
 }
 
 export function buildLedgerChange(

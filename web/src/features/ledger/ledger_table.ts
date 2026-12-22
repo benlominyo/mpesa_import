@@ -11,6 +11,7 @@ function cells(row: Row): string[] {
     row.date_iso,
     row.description,
     // The API joins with " > "; the forms show paths with " › ".
+    // Left as a plain replace: a workbook name may itself contain " > ", and the joined string can't tell the two apart.
     row.purpose_path?.replaceAll(" > ", " › ") ?? "—",
     row.flow ?? "—",
     row.merchant ?? "—",
