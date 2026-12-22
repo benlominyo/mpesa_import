@@ -40,3 +40,6 @@ assets/screenshots/
 
 # Superseded, unexecuted documentation notebook
 docs/README.ipynb
+# Secrets and local environment files
+.env
+.env.*
