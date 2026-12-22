@@ -43,3 +43,9 @@ docs/README.ipynb
 # Secrets and local environment files
 .env
 .env.*
+
+# Web app build and test output
+web/node_modules/
+web/dist/
+web/test-results/
+web/playwright-report/

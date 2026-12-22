@@ -1,0 +1,27 @@
+{
+  "name": "finance-review-web",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "generate:api-types": "openapi-typescript ../finance_workflow/api/openapi.json -o src/api/types.ts",
+    "check:api-types": "npm run generate:api-types && git diff --exit-code src/api/types.ts",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "22.20.8",
+    "jsdom": "31.3.0",
+    "openapi-typescript": "7.6.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  }
+}

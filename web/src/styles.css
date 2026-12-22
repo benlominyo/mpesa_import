@@ -1,0 +1,84 @@
+:root {
+  --ink: #1f2933;        /* body text */
+  --muted: #5b6570;      /* secondary text */
+  --surface: #fbfbf8;    /* page background */
+  --rule: #d6d3c8;       /* table rules and borders */
+  --action: #1f6f4a;     /* primary actions and "ok" state */
+  --suggest: #3d5a99;    /* rule/model suggestions, never decisions */
+  --warn: #8a4b00;       /* stale, blocked or needs review */
+  --focus: #1b4fd8;
+  color-scheme: light;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--ink);
+  background: var(--surface);
+  line-height: 1.45;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.app-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--rule);
+}
+.app-title { font-size: 1.15rem; margin: 0; }
+.status-line { margin: 0; flex: 1 1 16rem; color: var(--muted); }
+.status-line[data-tone="ok"] { color: var(--action); }
+.status-line[data-tone="warn"] { color: var(--warn); font-weight: 600; }
+
+.app-nav {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0 1rem;
+  border-bottom: 1px solid var(--rule);
+  overflow-x: auto;
+}
+.nav-link {
+  padding: 0.6rem 0.8rem;
+  color: var(--ink);
+  text-decoration: none;
+  border-bottom: 3px solid transparent;
+}
+.nav-link[aria-current="page"] { border-bottom-color: var(--action); font-weight: 600; }
+
+.app-main { padding: 1rem; max-width: 80rem; }
+
+.button {
+  font: inherit;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--action);
+  border-radius: 4px;
+  background: var(--action);
+  color: #fff;
+  cursor: pointer;
+}
+.button.secondary { background: transparent; color: var(--action); }
+.button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.help-toggle {
+  font: inherit;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin-left: 0.3rem;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  background: #fff;
+  color: var(--suggest);
+  cursor: pointer;
+}
+.help-text { margin: 0.25rem 0 0.5rem; color: var(--muted); font-size: 0.92rem; max-width: 40rem; }
+
+.amount { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
