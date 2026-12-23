@@ -1,6 +1,6 @@
 :root {
   color-scheme: dark;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans);
   font-size: var(--text-md);
   line-height: 1.5;
   color: var(--ink);
@@ -12,9 +12,10 @@
 [hidden] { display: none !important; }
 body { margin: 0; min-height: 100vh; background: var(--bg); }
 
-h1 { font-size: var(--text-xl); font-weight: 600; line-height: 1.2; margin: 0 0 var(--space-2); }
-h2 { font-size: var(--text-lg); font-weight: 600; margin: var(--space-4) 0 var(--space-2); }
-h3 { font-size: var(--text-md); font-weight: 600; margin: var(--space-3) 0 var(--space-2); }
+h1 { font-family: var(--font-serif); font-weight: 700; font-size: 2.5rem; line-height: 1.1; letter-spacing: -0.01em; margin: 0 0 var(--space-2); }
+h2 { font-family: var(--font-serif); font-weight: 650; font-size: 1.5rem; line-height: 1.2; margin: var(--space-4) 0 var(--space-2); }
+h3 { font-family: var(--font-sans); font-weight: 600; font-size: 1.0625rem; margin: var(--space-3) 0 var(--space-2); }
+label, button, .button { font-size: 0.9375rem; }
 p { max-width: 70ch; }
 
 a { color: var(--ink); text-underline-offset: 2px; }

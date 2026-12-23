@@ -1,6 +1,8 @@
 /* Component rules. Colors, spacing and radii come from tokens.css. */
 .button {
   font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 500;
   padding: 0.4rem 0.8rem;
   border: 1px solid var(--ink);
   border-radius: var(--radius-sm);
@@ -27,7 +29,7 @@
 .amount { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 
 
-h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
+h2 { margin: 0 0 0.5rem; }
 .page-note { color: var(--muted); margin: 0 0 0.75rem; }
 .load-state { margin: 0.5rem 0; color: var(--muted); }
 .load-state[data-tone="ok"] { color: var(--ink); font-weight: 600; }
@@ -50,7 +52,7 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 .field label { font-weight: 600; }
 
 
-h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
+h3 { margin: 0.75rem 0 0.4rem; }
 .upload-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .upload-form .help-text { flex-basis: 100%; }
 .file-info { flex-basis: 100%; margin: 0; color: var(--muted); }

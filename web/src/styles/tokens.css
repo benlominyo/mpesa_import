@@ -11,6 +11,9 @@
   --danger: #ff8a80;   /* errors */
   --focus: #ffd166;    /* focus ring */
 
+  --font-serif: "Source Serif 4", Georgia, serif;
+  --font-sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;

@@ -16,7 +16,7 @@
   padding: var(--space-4) var(--space-3);
   background: var(--surface); border-right: 1px solid var(--line);
 }
-.brand { color: var(--ink); font-weight: 600; font-size: var(--text-lg); text-decoration: none; padding: 0 var(--space-3); }
+.brand { color: var(--ink); font-family: var(--font-serif); font-weight: 700; font-size: 1.375rem; text-decoration: none; padding: 0 var(--space-3); }
 .status-line {
   margin: 0; padding: 0 var(--space-3); font-size: var(--text-sm); color: var(--muted);
   display: grid; grid-template-columns: auto 1fr; gap: var(--space-2); align-items: baseline;
@@ -34,7 +34,7 @@
 .nav-link {
   position: relative; display: flex; align-items: center; gap: var(--space-3);
   padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm);
-  color: var(--ink); text-decoration: none; min-height: 2.25rem;
+  color: var(--ink); text-decoration: none; min-height: 2.25rem; font-size: 0.9375rem; font-weight: 500;
 }
 .nav-link svg { color: var(--muted); flex: none; }
 .nav-link:hover { background: var(--raised); }
