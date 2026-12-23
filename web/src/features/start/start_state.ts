@@ -3,7 +3,7 @@ import type { components } from "../../api/types";
 type WorkbookStatus = components["schemas"]["WorkbookStatus"];
 
 export interface StartStep {
-  id: "load" | "import" | "organize" | "analyze";
+  id: "import" | "organize" | "analyze";
   title: string;
   detail: string;
   done: boolean;
@@ -11,24 +11,18 @@ export interface StartStep {
   href: string | null;
 }
 
-/** The first-run checklist, derived from the index status and the Organize backlog. */
+/** The first-run checklist, import first, derived from the index status and the Organize backlog. */
 export function startSteps(status: WorkbookStatus | null, needsReview: number | null): StartStep[] {
-  const loaded = status?.cache_status === "current";
-  const hasRows = (status?.transaction_count ?? 0) > 0;
-  const imported = loaded && hasRows;
+  const imported = (status?.transaction_count ?? 0) > 0;
   return [
     {
-      id: "load", title: "Load your workbook", href: null, available: true, done: loaded,
-      detail: "Read the workbook into the app's index. Do this again after editing the workbook in Excel.",
-    },
-    {
-      id: "import", title: "Import a statement", href: "#import", available: loaded, done: imported,
+      id: "import", title: "Import a statement", href: "#import", available: status !== null, done: imported,
       detail: "Choose one M-Pesa PDF, review every row, then apply it to the workbook.",
     },
     {
-      id: "organize", title: "Give rows meaning", href: "#organize", available: imported,
+      id: "organize", title: "Give rows categories", href: "#organize", available: imported,
       done: imported && needsReview === 0,
-      detail: "Label rows that share a description with a Purpose, Flow, Merchant and Tags, all at once.",
+      detail: "Give each group of rows a Purpose, Flow, Merchant and Tags, all at once. Type a name to create a new one.",
     },
     {
       id: "analyze", title: "Read your month", href: "#analytics", available: imported, done: false,

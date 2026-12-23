@@ -5,7 +5,7 @@ import { startSteps, type StartStep } from "./start_state";
 
 const R_DASHBOARD_URL = "http://127.0.0.1:7878/";
 
-function stepItem(step: StartStep, index: number, refresh: () => Promise<void>, error: string | null): HTMLLIElement {
+function stepItem(step: StartStep, index: number): HTMLLIElement {
   const li = document.createElement("li");
   li.className = "start-step";
   li.dataset.state = step.done ? "done" : step.available ? "todo" : "locked";
@@ -15,7 +15,7 @@ function stepItem(step: StartStep, index: number, refresh: () => Promise<void>, 
   const glyph = document.createElement("span");
   glyph.setAttribute("aria-hidden", "true");
   glyph.textContent = step.done ? "✓" : String(index + 1);
-  state.append(glyph, document.createTextNode(step.done ? " Done" : step.available ? " To do" : ` Do step ${index} first`));
+  state.append(glyph, document.createTextNode(step.done ? " Done" : step.available ? " To do" : " Do step 1 first"));
 
   const title = document.createElement("h2");
   title.className = "step-title";
@@ -32,30 +32,10 @@ function stepItem(step: StartStep, index: number, refresh: () => Promise<void>, 
   detail.textContent = step.detail;
   li.append(state, title, detail);
 
-  if (step.id === "load") {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = step.done ? "button secondary" : "button";
-    button.textContent = "Refresh from workbook";
-    button.addEventListener("click", () => {
-      button.disabled = true;
-      void refresh();
-    });
-    li.append(button);
-    // The sidebar status is off-canvas on phones, so the failure is also said here.
-    const message = document.createElement("p");
-    message.className = "form-status";
-    message.setAttribute("role", "status");
-    if (error) {
-      message.textContent = error;
-      message.dataset.tone = "warn";
-    }
-    li.append(message);
-  }
   return li;
 }
 
-/** First-run guide: four steps from an empty workbook to a readable month. */
+/** First-run guide: three steps from an empty workbook to a readable month. */
 export function createStartPage(options: { client: ApiClient; refresh: () => Promise<void> }) {
   const element = document.createElement("section");
   element.className = "start-page";
@@ -66,10 +46,27 @@ export function createStartPage(options: { client: ApiClient; refresh: () => Pro
   heading.textContent = "Get started";
   const lede = document.createElement("p");
   lede.className = "lede";
-  lede.textContent = "Four steps from an empty workbook to a readable month.";
+  lede.textContent = "Three steps from an empty workbook to a readable month.";
+
+  // The sidebar status is off-canvas on phones, so an API failure is also said here.
+  const message = document.createElement("p");
+  message.className = "form-status";
+  message.setAttribute("role", "status");
 
   const list = document.createElement("ol");
   list.className = "start-steps";
+
+  // Refresh is a sync action after editing the workbook in Excel, not a step.
+  const refreshBlock = document.createElement("div");
+  refreshBlock.className = "start-refresh";
+  const refreshNote = document.createElement("p");
+  refreshNote.className = "start-note";
+  refreshNote.textContent = "Edited the workbook in Excel? Refresh so the app reads your changes.";
+  const refreshButton = document.createElement("button");
+  refreshButton.type = "button";
+  refreshButton.className = "button secondary";
+  refreshButton.textContent = "Refresh from workbook";
+  refreshBlock.append(refreshNote, refreshButton);
 
   const explainer = document.createElement("p");
   explainer.className = "start-note";
@@ -81,21 +78,29 @@ export function createStartPage(options: { client: ApiClient; refresh: () => Pro
   rLink.textContent = "read-only R dashboard";
   rNote.append("For monthly trends and unusual expenses, open the ", rLink, ".");
 
-  element.append(heading, lede, list, explainer, rNote);
+  element.append(heading, lede, message, list, refreshBlock, explainer, rNote);
 
   let needsReview: number | null = null;
-  // Refresh re-renders the list; focus goes back to the new step-1 button instead of falling to <body>.
-  const refreshFromStep = async () => {
-    try {
-      await options.refresh();
-    } finally {
-      await load();
-      list.querySelector<HTMLButtonElement>(".start-step button")?.focus();
-    }
-  };
+  // Refresh re-renders the list; focus stays on the button instead of falling to <body>.
+  refreshButton.addEventListener("click", () => {
+    refreshButton.disabled = true;
+    void (async () => {
+      try {
+        await options.refresh();
+      } finally {
+        await load();
+        refreshButton.disabled = false;
+        refreshButton.focus();
+      }
+    })();
+  });
   const render = () => {
-    const steps = startSteps(appStore.get().status, needsReview);
-    const items = steps.map((step, index) => stepItem(step, index, refreshFromStep, appStore.get().statusError));
+    const { status, statusError } = appStore.get();
+    message.textContent = statusError ?? "";
+    if (statusError) message.dataset.tone = "warn";
+    else delete message.dataset.tone;
+    const steps = startSteps(status, needsReview);
+    const items = steps.map((step, index) => stepItem(step, index));
     // Only the next thing to do is highlighted.
     const next = steps.findIndex((step) => step.available && !step.done);
     if (next >= 0) items[next]!.dataset.next = "true";

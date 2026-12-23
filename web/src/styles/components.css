@@ -130,7 +130,6 @@ h3 { margin: 0.75rem 0 0.4rem; }
   padding: var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
 }
 .start-step > :not(.step-state) { grid-column: 2; }
-.start-step .button { justify-self: start; margin-top: var(--space-2); }
 .step-state { grid-row: 1 / span 3; font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
 .step-state [aria-hidden] {
   display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; margin-right: var(--space-1);
@@ -142,6 +141,9 @@ h3 { margin: 0.75rem 0 0.4rem; }
 .step-title { margin: 0 0 var(--space-1); font-size: var(--text-lg); }
 .step-detail { margin: 0; color: var(--muted); }
 .start-note { color: var(--muted); max-width: 48rem; }
+.start-page > .form-status { margin: 0 0 var(--space-3); }
+.start-refresh { max-width: 48rem; margin: 0 0 var(--space-6); }
+.start-refresh .start-note { margin: 0 0 var(--space-2); }
 @media (max-width: 48rem) {
   .start-step { grid-template-columns: minmax(0, 1fr); }
   .start-step > :not(.step-state) { grid-column: 1; }
