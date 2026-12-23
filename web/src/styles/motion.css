@@ -1,0 +1,59 @@
+/* Quiet motion: hover underline, scroll shift, page enter. Only transform, opacity and filter animate. */
+
+/* Underline that grows left to right on hover or focus, and retracts to the right. */
+.nav-label, .lede a, .start-step a, .page-note a { position: relative; text-decoration: none; }
+/* Without the underline, weight marks in-prose links: ink on muted text alone is under 3:1. */
+.lede a, .page-note a { font-weight: 600; }
+.nav-label::after, .lede a::after, .start-step a::after, .page-note a::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -2px; height: 1px;
+  background: var(--ink); transform: scaleX(0); transform-origin: right;
+  transition: transform var(--dur-move) var(--ease-fluid);
+}
+.nav-link:hover .nav-label::after, .nav-link:focus-visible .nav-label::after,
+.lede a:hover::after, .lede a:focus-visible::after,
+.start-step a:hover::after, .start-step a:focus-visible::after,
+.page-note a:hover::after, .page-note a:focus-visible::after { transform: none; transform-origin: left; }
+/* The active page already has its bar; never two markers on one item. */
+.nav-link[aria-current="page"] .nav-label::after { content: none; }
+
+/* Scroll shift. */
+.nav-list, .brand {
+  transition: transform var(--dur-slide) var(--ease-fluid) var(--delay-slide), opacity var(--dur-slide) var(--ease-fluid) var(--delay-slide);
+}
+body[data-scrolled] .nav-list { transform: translateX(-6px); }
+body[data-scrolled] .brand { opacity: .6; }
+
+.content { min-width: 0; }
+/* Overlays the top of the main column (negative margin) so it never pushes the page down. */
+.page-bar {
+  position: sticky; top: 0; z-index: 5; height: 3rem; margin-bottom: -3rem;
+  display: flex; align-items: center; padding: 0 var(--space-6);
+  font-family: var(--font-serif); font-size: 1.125rem; font-weight: 700; color: var(--ink);
+  background: color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
+  pointer-events: none; opacity: 0; transform: translateY(-8px);
+  transition: transform var(--dur-move) var(--ease-fluid), opacity var(--dur-move) var(--ease-fluid);
+}
+body[data-scrolled] .page-bar { opacity: 1; transform: none; }
+
+/* Tabbing backwards scrolls focus to the top edge; keep it below the page bar. */
+@media (min-width: 48rem) {
+  html { scroll-padding-top: 3rem; }
+}
+
+/* Page enter on route change. */
+@keyframes page-enter { from { opacity: 0; transform: translateY(6px); } }
+main[data-enter] > * { animation: page-enter var(--dur-base) var(--ease-fluid); }
+
+@media (max-width: 47.99rem) {
+  .page-bar { display: none; }
+  /* Padding compacts instantly; only transform, opacity and filter animate. */
+  body[data-scrolled] .topbar { padding-block: var(--space-1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-label::after, .lede a::after, .start-step a::after, .page-note a::after,
+  .nav-list, .brand, .page-bar { transition: none; }
+  body[data-scrolled] .nav-list, body[data-scrolled] .page-bar { transform: none; }
+  main > * { animation: none; }
+}

@@ -1,7 +1,9 @@
+import "./styles/fonts.css";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/components.css";
 import "./styles/shell.css";
+import "./styles/motion.css";
 import { apiClient } from "./api/client";
 import { createAnalyticsPage } from "./features/analytics/analytics_page";
 import { createImportPage } from "./features/import/import_page";

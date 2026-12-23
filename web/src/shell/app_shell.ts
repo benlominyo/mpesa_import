@@ -2,6 +2,7 @@ import { ApiProblem, type ApiClient } from "../api/client";
 import type { AppState, Store } from "../state/app_state";
 import { icon } from "./icons";
 import { GROUPS, defaultRoute, needsReviewCount, type PageDef } from "./nav";
+import { watchScroll } from "./scroll_state";
 
 export type { PageDef } from "./nav";
 
@@ -123,7 +124,13 @@ export function createAppShell(root: HTMLElement, pages: PageDef[], deps: { clie
   main.id = "main";
   main.tabIndex = -1;
 
-  root.replaceChildren(skip, topbar, overlay, sidebar, main);
+  // page.render() replaces everything inside main, so the page bar sits beside it.
+  const pageBar = el("div", "page-bar");
+  pageBar.setAttribute("aria-hidden", "true");
+  const content = el("div", "content");
+  content.append(pageBar, main);
+
+  root.replaceChildren(skip, topbar, overlay, sidebar, content);
 
   const setMenu = (open: boolean, restoreFocus = false) => {
     menuButton.setAttribute("aria-expanded", String(open));
@@ -151,7 +158,12 @@ export function createAppShell(root: HTMLElement, pages: PageDef[], deps: { clie
       else link.removeAttribute("aria-current");
     }
     document.title = `${page.title} · Finance`;
+    pageBar.textContent = page.title;
     page.render(main);
+    // Toggle the attribute with a reflow between so the page-enter animation restarts.
+    delete main.dataset.enter;
+    void main.offsetWidth;
+    main.dataset.enter = String(Date.now());
   };
 
   const refreshBadges = async () => {
@@ -199,6 +211,10 @@ export function createAppShell(root: HTMLElement, pages: PageDef[], deps: { clie
   // After a navigation, focus the new page so keyboard and screen-reader users start there.
   window.addEventListener("hashchange", () => { show(); main.focus({ preventScroll: true }); });
   window.addEventListener("finance:refreshed", () => void refreshBadges());
+  watchScroll(window, (scrolled) => {
+    if (scrolled) document.body.dataset.scrolled = "true";
+    else delete document.body.dataset.scrolled;
+  });
   show();
   void loadStatus();
 

@@ -1,16 +1,18 @@
-/* Design tokens: the only place colors are defined. See docs/superpowers/specs/2026-12-23-ui-redesign-design.md. */
+/* Design tokens: the only place colors are defined. See docs/superpowers/specs/2026-12-23-ui-matte-motion-design.md. */
 :root {
-  --bg: #0f1412;       /* page ground: charcoal with a faint green cast */
-  --surface: #171e1b;  /* sidebar and panels */
-  --raised: #1f2824;   /* table header, inputs, hover row */
-  --line: #2e3a35;     /* borders and rules */
-  --ink: #e8eee9;      /* primary text */
-  --muted: #9aa8a1;    /* secondary and help text */
-  --action: #7fd1a8;   /* primary actions, done, approved */
-  --suggest: #8fb3ff;  /* rule or model suggestions, never decisions */
-  --warn: #f0b660;     /* needs review, stale, blocked */
+  --bg: #0b0b0c;       /* page ground: matte black, no hue cast */
+  --surface: #141416;  /* sidebar and panels */
+  --raised: #1c1c1f;   /* table header, inputs, hover row */
+  --line: #2c2c30;     /* borders and rules */
+  --ink: #f4f4f2;      /* primary text, primary buttons, approved and done */
+  --muted: #a3a3a8;    /* secondary and help text */
+  --suggest: #9db4ff;  /* rule or model suggestions, never decisions */
+  --warn: #e8b75c;     /* needs review, stale, blocked */
   --danger: #ff8a80;   /* errors */
   --focus: #ffd166;    /* focus ring */
+
+  --font-serif: "Source Serif 4", Georgia, serif;
+  --font-sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -25,6 +27,12 @@
   --text-md: 1rem;
   --text-lg: 1.25rem;
   --text-xl: 1.75rem;
+
+  --ease-fluid: cubic-bezier(.32,.72,0,1);
+  --dur-base: .3s;
+  --dur-move: .45s;
+  --dur-slide: .7s;
+  --delay-slide: .12s;
 
   --overlay: rgb(0 0 0 / 0.55);
 }
