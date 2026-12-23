@@ -149,7 +149,6 @@ migration workflow needs a dedicated, verified entry point before use.
 - `data/workbooks/backups/` — ignored workbook backups
 - `assets/screenshots/` — project screenshots
 - `docs/` — specifications and implementation plans
-- `archive/` — legacy importer implementations
 
 The shared Python package, R modules, and Python/R test suites are implemented.
 

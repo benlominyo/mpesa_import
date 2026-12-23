@@ -277,9 +277,6 @@ def preview_import(
                 proposal_index=proposal_index,
             ))
 
-    if parsed.accepted_transactions:
-        pass
-
     return ChangePreview(
         source_fingerprint=snapshot.fingerprint_sha256,
         row_proposals=tuple(proposals),
