@@ -140,3 +140,33 @@ describe("app shell focus", () => {
     expect(document.activeElement).toBe(document.querySelector("main#main"));
   });
 });
+
+describe("app shell motion", () => {
+  it("navigation updates the page bar title and restarts page-enter", async () => {
+    await mount();
+    const bar = document.querySelector<HTMLElement>(".page-bar")!;
+    const main = document.querySelector<HTMLElement>("main#main")!;
+    expect(bar.getAttribute("aria-hidden")).toBe("true");
+    expect(bar.textContent).toBe("Ledger");
+    expect(main.dataset.enter).toBeTruthy();
+    main.dataset.enter = "stale";
+    location.hash = "#import";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(bar.textContent).toBe("Import");
+    expect(main.dataset.enter).not.toBe("stale");
+    expect(bar.nextElementSibling).toBe(main);
+  });
+
+  it("scrolling sets and clears body[data-scrolled]", async () => {
+    await mount();
+    const scrollTo = async (y: number) => {
+      Object.defineProperty(window, "scrollY", { value: y, configurable: true });
+      window.dispatchEvent(new Event("scroll"));
+      await new Promise((r) => setTimeout(r, 30));
+    };
+    await scrollTo(100);
+    expect(document.body.dataset.scrolled).toBe("true");
+    await scrollTo(0);
+    expect(document.body.dataset.scrolled).toBeUndefined();
+  });
+});

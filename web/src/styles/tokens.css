@@ -28,5 +28,11 @@
   --text-lg: 1.25rem;
   --text-xl: 1.75rem;
 
+  --ease-fluid: cubic-bezier(.32,.72,0,1);
+  --dur-base: .3s;
+  --dur-move: .45s;
+  --dur-slide: .7s;
+  --delay-slide: .12s;
+
   --overlay: rgb(0 0 0 / 0.55);
 }
