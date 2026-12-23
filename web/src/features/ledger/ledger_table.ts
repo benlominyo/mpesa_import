@@ -1,4 +1,5 @@
 import type { components } from "../../api/types";
+import { createStatusChip } from "../../components/status_chip";
 import { formatKes } from "../../format/money";
 
 type Row = components["schemas"]["TransactionRow"];
@@ -11,6 +12,7 @@ export function rowLabel(index: number, row: Row): string {
   return `row ${index + 1}, ${row.date_iso}`;
 }
 const AMOUNT_COLUMNS = new Set([6, 7]);
+const REVIEW_COLUMN = 8;
 
 function cells(row: Row): string[] {
   return [
@@ -55,7 +57,13 @@ export function createLedgerTable(onEdit?: (row: Row, index: number) => void) {
       cells(row).forEach((text, col) => {
         const cell = tr.cells[col] ?? tr.insertCell();
         if (AMOUNT_COLUMNS.has(col)) cell.className = "amount";
-        if (cell.textContent !== text) cell.textContent = text;
+        if (col === REVIEW_COLUMN) {
+          const kind = row.review_status === "owner-approved" ? "approved" : "pending";
+          if (cell.dataset.kind !== kind) {
+            cell.dataset.kind = kind;
+            cell.replaceChildren(createStatusChip(kind, text));
+          }
+        } else if (cell.textContent !== text) cell.textContent = text;
       });
       const actionCell = tr.cells[ACTION_COLUMN] ?? tr.insertCell();
       if (onEdit) {

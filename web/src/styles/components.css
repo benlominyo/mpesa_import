@@ -40,7 +40,6 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 .ledger-table caption { text-align: left; color: var(--muted); padding: 0.25rem 0; }
 .ledger-table th, .ledger-table td { padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .ledger-table th { font-weight: 600; border-bottom-width: 2px; }
-.ledger-table tr[data-review="pending"] td:last-child { color: var(--warn); }
 .ledger-table th.amount, .ledger-table td.amount { text-align: right; }
 
 .pager { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.75rem; }
@@ -168,3 +167,18 @@ h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
   .start-step > :not(.step-state) { grid-column: 1; }
   .step-state { grid-row: auto; margin-bottom: var(--space-2); }
 }
+
+/* Page header */
+.page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3) var(--space-6); margin-bottom: var(--space-4); }
+.page-header .lede { margin: 0; }
+.page-header-actions { display: flex; gap: var(--space-2); }
+
+/* Status chips: text always carries the state; color only reinforces it. */
+.status-chip {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  padding: 1px var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm);
+  font-size: var(--text-sm); font-weight: 600; white-space: nowrap; color: var(--muted);
+}
+.status-chip[data-kind="approved"], .status-chip[data-kind="done"] { color: var(--action); border-color: var(--action); }
+.status-chip[data-kind="pending"], .status-chip[data-kind="attention"], .status-chip[data-kind="duplicate"] { color: var(--warn); border-color: var(--warn); }
+.status-chip[data-kind="suggested"] { color: var(--suggest); border-color: var(--suggest); }

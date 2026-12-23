@@ -1,4 +1,6 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
+import { createPageHeader } from "../../components/page_header";
+import { createStatusChip } from "../../components/status_chip";
 import type { components } from "../../api/types";
 import { createDraftList } from "../../components/draft_list";
 import { helpDisclosure } from "../../components/help_disclosure";
@@ -44,8 +46,7 @@ function button(text: string, secondary = false) {
 export function createOrganizePage(client: ApiClient = apiClient) {
   const element = el("section", "organize-page");
   element.setAttribute("aria-labelledby", "organize-heading");
-  const heading = el("h2", undefined, "Organize");
-  heading.id = "organize-heading";
+  const heading = createPageHeader({ id: "organize-heading", title: "Organize", lede: "Label rows that share a description, all at once." });
   const note = el("p", "page-note",
     "Rows with the same description form a group. Choose values once, check them, then apply them to every row in the selected groups.");
 
@@ -200,7 +201,9 @@ export function createOrganizePage(client: ApiClient = apiClient) {
       const spend = tr.insertCell();
       spend.className = "amount";
       spend.textContent = formatKes(g.expense_minor);
-      tr.insertCell().textContent = currentText(g);
+      const current = tr.insertCell();
+      if (g.status === "unlabeled") current.textContent = currentText(g);
+      else current.append(createStatusChip(g.mixed || g.status === "partial" ? "attention" : "approved", currentText(g)));
       const cell = tr.insertCell();
       const s = g.suggestion;
       const box2 = el("div", s ? "suggestion" : "suggestion abstained");

@@ -1,6 +1,7 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
 import type { components } from "../../api/types";
 import { helpDisclosure } from "../../components/help_disclosure";
+import { createPageHeader } from "../../components/page_header";
 import { appStore } from "../../state/app_state";
 import { createLedgerEditForm } from "./ledger_edit_form";
 import { createLedgerTable, rowLabel } from "./ledger_table";
@@ -16,9 +17,7 @@ export function createLedgerPage(client: ApiClient = apiClient) {
   element.className = "ledger-page";
   element.setAttribute("aria-labelledby", "ledger-heading");
 
-  const heading = document.createElement("h2");
-  heading.id = "ledger-heading";
-  heading.textContent = "Ledger";
+  const heading = createPageHeader({ id: "ledger-heading", title: "Ledger", lede: "Your transactions. Edit a row's date, description or amounts." });
 
   const note = document.createElement("p");
   note.className = "page-note";
@@ -121,7 +120,7 @@ export function createLedgerPage(client: ApiClient = apiClient) {
       if (result.total === 0) {
         state.textContent = query
           ? "No transactions match this search."
-          : "No transactions in the index. Refresh from the workbook to load them.";
+          : "No transactions yet. Import a statement to add rows.";
         state.dataset.tone = "muted";
       } else {
         state.textContent = `${done ? `${done} ` : ""}Showing ${result.items.length} of ${result.total} transactions.`;

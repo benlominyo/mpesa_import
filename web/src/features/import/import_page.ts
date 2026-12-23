@@ -1,4 +1,5 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
+import { createPageHeader } from "../../components/page_header";
 import type { components } from "../../api/types";
 import { helpDisclosure } from "../../components/help_disclosure";
 import { appStore } from "../../state/app_state";
@@ -68,8 +69,7 @@ function formatSize(bytes: number) {
 export function createImportPage(client: ApiClient = apiClient) {
   const element = el("section", "import-page");
   element.setAttribute("aria-labelledby", "import-heading");
-  const heading = el("h2", undefined, "Import a statement");
-  heading.id = "import-heading";
+  const heading = createPageHeader({ id: "import-heading", title: "Import", lede: "Bring in one M-Pesa statement. Review every row before it is added." });
 
   // Upload
   const upload = el("form", "upload-form");

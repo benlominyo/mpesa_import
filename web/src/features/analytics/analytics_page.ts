@@ -1,4 +1,5 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
+import { createPageHeader } from "../../components/page_header";
 import type { components } from "../../api/types";
 import { formatKes } from "../../format/money";
 
@@ -56,8 +57,7 @@ function labelled(id: string, text: string, control: HTMLElement, help?: string)
 export function createAnalyticsPage(client: Pick<ApiClient, "taxonomy" | "monthlyAnalytics"> = apiClient) {
   const element = el("section", "analytics-page");
   element.setAttribute("aria-labelledby", "analytics-heading");
-  const heading = el("h2", undefined, "Monthly analytics");
-  heading.id = "analytics-heading";
+  const heading = createPageHeader({ id: "analytics-heading", title: "Analytics", lede: "Totals for a month and where the money went." });
 
   const form = el("form", "analytics-form");
   const period = el("input");
