@@ -108,6 +108,7 @@ class AssignmentDecision(ApiModel):
     merchant_id: Optional[constr(max_length=128)] = Field(...)
     owner_approved: StrictBool
     duplicate_decision: Optional[Literal["import", "skip"]] = Field(...)
+    left_out: StrictBool = False
 
 
 class NewEntry(ApiModel):
@@ -130,6 +131,7 @@ class ImportRow(ApiModel):
     duplicate_candidate: bool
     duplicate_evidence: List[constr(max_length=80)]
     duplicate_decision: Optional[Literal["import", "skip"]] = Field(...)
+    left_out: bool
 
 
 class PreviewIssue(ApiModel):
@@ -167,6 +169,7 @@ class ApplyResponse(ApiModel):
     cache_status: Literal["current", "rebuild_required", "not_applicable"]
     included_count: conint(ge=0)
     skipped_count: conint(ge=0)
+    left_out_count: conint(ge=0)
     refresh_required: bool
 
 

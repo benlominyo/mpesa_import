@@ -213,6 +213,8 @@ class ImportDecision:
     merchant_id: str | None = None
     owner_approved: bool = False
     duplicate_decision: str | None = None
+    # Left out of this apply; the row is not written and comes back on the next preview.
+    left_out: bool = False
 
 
 @dataclass(frozen=True)
@@ -268,6 +270,8 @@ class ChangePreview:
     taxonomy_fingerprint: str = ""
     # None means no additions; consumers use `preview.taxonomy_additions or TaxonomyAdditions()`.
     taxonomy_additions: "TaxonomyAdditions | None" = None
+    # Proposal indexes the owner left out of this apply: not written, no decision needed.
+    left_out_indexes: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)

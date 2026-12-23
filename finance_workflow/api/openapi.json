@@ -502,7 +502,8 @@
           "tag_ids": {"type": "array", "items": {"type": "string", "maxLength": 128}},
           "merchant_id": {"type": ["string", "null"], "maxLength": 128},
           "owner_approved": {"type": "boolean"},
-          "duplicate_decision": {"type": ["string", "null"], "enum": ["import", "skip", null]}
+          "duplicate_decision": {"type": ["string", "null"], "enum": ["import", "skip", null]},
+          "left_out": {"type": "boolean", "default": false}
         },
         "additionalProperties": false
       },
@@ -519,7 +520,7 @@
       },
       "ImportRow": {
         "type": "object",
-        "required": ["transaction_id", "date_iso", "description", "income_minor", "expense_minor", "destination_sheet", "suggestion", "abstention_reason", "decision", "duplicate_candidate", "duplicate_evidence", "duplicate_decision"],
+        "required": ["transaction_id", "date_iso", "description", "income_minor", "expense_minor", "destination_sheet", "suggestion", "abstention_reason", "decision", "duplicate_candidate", "duplicate_evidence", "duplicate_decision", "left_out"],
         "properties": {
           "transaction_id": {"type": "string", "minLength": 1, "maxLength": 128},
           "date_iso": {"type": "string", "format": "date"},
@@ -532,7 +533,8 @@
           "decision": {"anyOf": [{"$ref": "#/components/schemas/AssignmentDecision"}, {"type": "null"}]},
           "duplicate_candidate": {"type": "boolean"},
           "duplicate_evidence": {"type": "array", "items": {"type": "string", "maxLength": 80}},
-          "duplicate_decision": {"type": ["string", "null"], "enum": ["import", "skip", null]}
+          "duplicate_decision": {"type": ["string", "null"], "enum": ["import", "skip", null]},
+          "left_out": {"type": "boolean"}
         },
         "additionalProperties": false
       },
@@ -584,12 +586,13 @@
       },
       "ApplyResponse": {
         "type": "object",
-        "required": ["workbook_applied", "cache_status", "included_count", "skipped_count", "refresh_required"],
+        "required": ["workbook_applied", "cache_status", "included_count", "skipped_count", "left_out_count", "refresh_required"],
         "properties": {
           "workbook_applied": {"type": "boolean"},
           "cache_status": {"type": "string", "enum": ["current", "rebuild_required", "not_applicable"]},
           "included_count": {"type": "integer", "minimum": 0},
           "skipped_count": {"type": "integer", "minimum": 0},
+          "left_out_count": {"type": "integer", "minimum": 0},
           "refresh_required": {"type": "boolean"}
         },
         "additionalProperties": false

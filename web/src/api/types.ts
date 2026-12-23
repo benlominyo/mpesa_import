@@ -352,6 +352,8 @@ export interface components {
             owner_approved: boolean;
             /** @enum {string|null} */
             duplicate_decision: "import" | "skip" | null;
+            /** @default false */
+            left_out: boolean;
         };
         NewEntry: {
             id: string;
@@ -378,6 +380,7 @@ export interface components {
             duplicate_evidence: string[];
             /** @enum {string|null} */
             duplicate_decision: "import" | "skip" | null;
+            left_out: boolean;
         };
         PreviewIssue: {
             code: string;
@@ -415,6 +418,7 @@ export interface components {
             cache_status: "current" | "rebuild_required" | "not_applicable";
             included_count: number;
             skipped_count: number;
+            left_out_count: number;
             refresh_required: boolean;
         };
         LabelGroupOut: {

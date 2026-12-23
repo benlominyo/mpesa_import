@@ -376,6 +376,8 @@ class FinanceApiService:
                 raise ApiServiceError(422, "invalid_decision", "A decision refers to an unknown or repeated preview row.")
             seen.add(decision.transaction_id)
             index = tx_to_index[decision.transaction_id]
+            if decision.left_out and (decision.owner_approved or decision.duplicate_decision is not None):
+                raise ApiServiceError(422, "invalid_decision", "A left-out row cannot also receive an approved assignment or a duplicate choice.")
             if decision.duplicate_decision is not None and index not in duplicate_indexes:
                 raise ApiServiceError(422, "invalid_decision", "A duplicate choice was provided for a row without duplicate evidence.")
             if decision.duplicate_decision == "import" and decision.transaction_id in ledger_ids:
@@ -405,6 +407,7 @@ class FinanceApiService:
                 merchant_id=decision.merchant_id,
                 owner_approved=decision.owner_approved,
                 duplicate_decision=decision.duplicate_decision,
+                left_out=decision.left_out,
             ))
         updated = resolve_import_decisions(session.preview, domain_decisions, additions)
         try:
@@ -416,11 +419,12 @@ class FinanceApiService:
     def _is_can_apply(self, preview: ChangePreview) -> bool:
         if not preview.row_proposals:
             return False
-        if any(item.decision not in {"import", "skip"} for item in preview.duplicate_candidates):
+        if any(item.decision not in {"import", "skip"} for item in preview.duplicate_candidates if item.proposal_index not in preview.left_out_indexes):
             return False
-        decisions_by_index = {item.proposal_index: item.decision for item in preview.duplicate_candidates}
-        skipped = {index for index, decision in decisions_by_index.items() if decision == "skip"}
-        if any(index not in decisions_by_index for index, item in enumerate(preview.row_proposals) if item.duplicate_candidate):
+        left_out = preview.left_out_indexes
+        decisions_by_index = {item.proposal_index: item.decision for item in preview.duplicate_candidates if item.proposal_index not in left_out}
+        skipped = {index for index, decision in decisions_by_index.items() if decision == "skip"} | left_out
+        if any(index not in decisions_by_index and index not in left_out for index, item in enumerate(preview.row_proposals) if item.duplicate_candidate):
             return False
         applicable = [item for index, item in enumerate(preview.row_proposals) if index not in skipped]
         if not applicable:
@@ -468,6 +472,7 @@ class FinanceApiService:
                 duplicate_candidate=bool(proposal.duplicate_candidate),
                 duplicate_evidence=[part.strip()[:80] for part in duplicate.evidence.split(",") if part.strip()] if duplicate else [],
                 duplicate_decision=duplicate.decision if duplicate else None,
+                left_out=index in preview.left_out_indexes,
             ))
         return ImportPreview(
             preview_id=session.preview_id,
@@ -587,13 +592,14 @@ class FinanceApiService:
                 code = "stale_preview" if "stale_fingerprint" in codes or "stale_taxonomy_fingerprint" in codes else "apply_rejected"
                 message = "The workbook or taxonomy changed; create a new preview." if code == "stale_preview" else "The preview failed final validation and was not applied."
                 raise PreviewRejected(code, message)
-            duplicate_decisions = {item.proposal_index: item.decision for item in current.preview.duplicate_candidates}
+            left_out = current.preview.left_out_indexes
+            duplicate_decisions = {item.proposal_index: item.decision for item in current.preview.duplicate_candidates if item.proposal_index not in left_out}
             skipped_count = sum(value == "skip" for value in duplicate_decisions.values())
-            included_count = len(current.preview.row_proposals) - skipped_count
+            included_count = len(current.preview.row_proposals) - skipped_count - len(left_out)
             cache, refresh_required = self._refresh_after_write()
             return ApplyResponse(
                 workbook_applied=True, cache_status=cache, included_count=included_count,
-                skipped_count=skipped_count, refresh_required=refresh_required,
+                skipped_count=skipped_count, left_out_count=len(left_out), refresh_required=refresh_required,
             )
 
         try:

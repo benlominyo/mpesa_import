@@ -313,6 +313,17 @@ def resolve_import_decisions(
 
     proposals = list(preview.row_proposals)
     duplicates = list(preview.duplicate_candidates)
+    left_out = set(preview.left_out_indexes)
+    for decision in decisions:
+        index = decision.proposal_index
+        if index is None and decision.transaction_id:
+            matches = [i for i, proposal in enumerate(proposals) if proposal.after.get("Transaction ID") == decision.transaction_id]
+            index = matches[0] if len(matches) == 1 else None
+        if index is not None and 0 <= index < len(proposals):
+            if decision.left_out:
+                left_out.add(index)
+            else:
+                left_out.discard(index)
     for decision in decisions:
         if decision.duplicate_decision in {"import", "skip"}:
             index = decision.proposal_index
@@ -369,6 +380,7 @@ def resolve_import_decisions(
         issues=preview.issues,
         taxonomy_fingerprint=preview.taxonomy_fingerprint,
         taxonomy_additions=preview.taxonomy_additions if additions is None else additions,
+        left_out_indexes=frozenset(left_out),
     )
 
 
@@ -512,10 +524,13 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
 
     snapshot = None
 
+    left_out_indexes = set(preview.left_out_indexes)
     duplicate_decisions: dict[int, str] = {}
     invalid_duplicate_decision = False
     for candidate in preview.duplicate_candidates:
         index = candidate.proposal_index
+        if index in left_out_indexes:
+            continue
         if (
             not isinstance(index, int)
             or isinstance(index, bool)
@@ -533,11 +548,11 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
 
     unreviewed_duplicate_rows = {
         index for index, proposal in enumerate(preview.row_proposals)
-        if proposal.duplicate_candidate and index not in duplicate_decisions
+        if proposal.duplicate_candidate and index not in duplicate_decisions and index not in left_out_indexes
     }
     skipped_indexes = {
         index for index, decision in duplicate_decisions.items() if decision == "skip"
-    }
+    } | left_out_indexes
     applicable_rows = [proposal for index, proposal in enumerate(preview.row_proposals) if index not in skipped_indexes]
     if preview.row_proposals and not applicable_rows:
         issue = _issue("no_apply_rows", "Every proposed row was skipped")
@@ -545,7 +560,8 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
 
     unresolved_duplicates = [
         candidate for candidate in preview.duplicate_candidates
-        if not isinstance(candidate.decision, str) or candidate.decision not in {"import", "skip"}
+        if candidate.proposal_index not in left_out_indexes
+        and (not isinstance(candidate.decision, str) or candidate.decision not in {"import", "skip"})
     ]
     if invalid_duplicate_decision or unreviewed_duplicate_rows or unresolved_duplicates:
         issue = _issue("duplicate_review_required", "Every duplicate candidate requires an import or skip decision")
@@ -639,7 +655,7 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
         "malformed_transaction", "statement_header_missing", "missing_amount",
         "password_required", "incorrect_password", "malformed_pdf", "unsupported_file",
     }
-    duplicate_review_complete = bool(preview.duplicate_candidates) and not invalid_duplicate_decision
+    duplicate_review_complete = bool(preview.duplicate_candidates) and not invalid_duplicate_decision and not unresolved_duplicates
     blocking = [
         issue for issue in preview.issues
         if (issue.code in blocking_codes or issue.severity == "error")

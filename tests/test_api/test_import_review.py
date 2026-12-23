@@ -226,6 +226,7 @@ def test_cache_refresh_failure_reports_applied_workbook_and_rebuild_required(tmp
         "cache_status": "rebuild_required",
         "included_count": 1,
         "skipped_count": 1,
+        "left_out_count": 0,
         "refresh_required": True,
     }
     assert "private cache path" not in response.text
@@ -393,3 +394,60 @@ def test_import_choice_for_a_row_already_in_the_ledger_is_refused(tmp_path: Path
     assert response.status_code == 422
     assert response.json()["code"] == "duplicate_in_ledger"
     assert "Skip" in response.json()["message"]
+
+
+def _row(tx: str, **patch) -> dict:
+    base = {"transaction_id": tx, "purpose_leaf_id": None, "flow_id": None, "tag_ids": [],
+            "merchant_id": None, "owner_approved": False, "duplicate_decision": None}
+    return {**base, **patch}
+
+
+def _decide(client: TestClient, body: dict, decisions: list[dict]):
+    return client.put(
+        f"/api/v1/imports/{body['preview_id']}/decisions",
+        json={"source_fingerprint": body["source_fingerprint"],
+              "taxonomy_fingerprint": body["taxonomy_fingerprint"], "decisions": decisions},
+    )
+
+
+def test_left_out_duplicate_needs_no_choice(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    r = _decide(client, body, [_row("import-row-1", left_out=True),
+                               _row("import-row-2", purpose_leaf_id="purpose_food", owner_approved=True)])
+    assert r.status_code == 200
+    assert r.json()["rows"][0]["left_out"] is True
+    assert r.json()["rows"][1]["left_out"] is False
+    assert r.json()["can_apply"] is True
+    applied = client.post(f"/api/v1/imports/{body['preview_id']}/apply", json={
+        "confirmed": True, "source_fingerprint": body["source_fingerprint"],
+        "taxonomy_fingerprint": body["taxonomy_fingerprint"]})
+    assert applied.status_code == 200
+    out = applied.json()
+    assert (out["included_count"], out["skipped_count"], out["left_out_count"]) == (1, 0, 1)
+    descriptions = {t.description for t in read_snapshot(tmp_path / "ledger.xlsx").transactions}
+    assert "Synthetic included purchase" in descriptions
+    assert "Synthetic imported purchase" not in descriptions
+
+
+def test_left_out_row_with_approval_is_rejected(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    r = _decide(client, body, [_row("import-row-2", purpose_leaf_id="purpose_food", owner_approved=True, left_out=True)])
+    assert r.status_code == 422
+    assert r.json()["message"] == "A left-out row cannot also receive an approved assignment or a duplicate choice."
+
+
+def test_all_rows_left_out_cannot_apply(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    r = _decide(client, body, [_row("import-row-1", left_out=True), _row("import-row-2", left_out=True)])
+    assert r.status_code == 200
+    assert r.json()["can_apply"] is False
+
+
+def test_left_out_flag_is_cleared_when_resent_false(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    assert _decide(client, body, [_row("import-row-1", left_out=True)]).json()["rows"][0]["left_out"] is True
+    assert _decide(client, body, [_row("import-row-1", left_out=False)]).json()["rows"][0]["left_out"] is False
