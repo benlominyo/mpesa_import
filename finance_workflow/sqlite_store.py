@@ -16,7 +16,7 @@ from .schema import parse_ledger_date, transaction_period
 from .taxonomy import TaxonomyNode
 
 DEFAULT_SQLITE_PATH = Path(__file__).resolve().parents[1] / "local-data" / "finance.sqlite3"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 CacheStatus = Literal["current", "stale", "missing"]
 
@@ -155,6 +155,11 @@ def _migrate_v3_to_v4(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE IF EXISTS workbook_state")
 
 
+def _migrate_v4_to_v5(conn: sqlite3.Connection) -> None:
+    """v5 stores periods from the shared transaction_period rule; drop cached state so every index is rebuilt."""
+    conn.execute("DROP TABLE IF EXISTS workbook_state")
+
+
 def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
     """Upgrade a v1 SQLite index to v2 (composite FK and OpenAPI-aligned enums)."""
     conn.execute(
@@ -238,7 +243,7 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
         current_version = int(row["max_version"]) if row and row["max_version"] is not None else 0
         if current_version >= SCHEMA_VERSION:
             return
-        if current_version in (1, 2, 3):
+        if current_version in (1, 2, 3, 4):
             # SQLite DDL is transactional, but only after an explicit BEGIN.
             # Disable FK enforcement before the transaction because the table
             # rebuild temporarily drops and recreates referenced tables.
@@ -251,7 +256,10 @@ def initialize_database(db_path: Path | str = DEFAULT_SQLITE_PATH) -> None:
                 if current_version <= 2:
                     _migrate_v2_to_v3(conn)
                     _record_version(conn, 3)
-                _migrate_v3_to_v4(conn)
+                if current_version <= 3:
+                    _migrate_v3_to_v4(conn)
+                    _record_version(conn, 4)
+                _migrate_v4_to_v5(conn)
                 _record_version(conn, SCHEMA_VERSION)
                 conn.commit()
             except BaseException:
@@ -361,6 +369,7 @@ def cache_status(
         return "stale"
     try:
         conn.row_factory = sqlite3.Row
+        version = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
         row = conn.execute(
             "SELECT fingerprint, taxonomy_fingerprint FROM workbook_state WHERE id = 1"
         ).fetchone()
@@ -368,6 +377,8 @@ def cache_status(
         return "stale"
     finally:
         conn.close()
+    if version is None or int(version) < SCHEMA_VERSION:
+        return "stale"
     if row is None:
         return "missing"
     if row["fingerprint"] == fingerprint and row["taxonomy_fingerprint"] == taxonomy_fingerprint:

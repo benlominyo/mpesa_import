@@ -196,7 +196,7 @@ def test_initialize_database_creates_schema_and_migrations(tmp_path) -> None:
 
     with sqlite3.connect(db_path) as conn:
         versions = conn.execute("SELECT version FROM schema_migrations").fetchall()
-        assert versions == [(4,)]
+        assert versions == [(5,)]
 
         tables = {
             row[0]
@@ -477,7 +477,7 @@ def test_v1_to_v2_migration_upgrades_existing_db(tmp_path) -> None:
     with sqlite3.connect(db_path) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
         versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
-        assert versions == [1, 2, 3, 4]
+        assert versions == [1, 2, 3, 4, 5]
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
                 """
@@ -534,7 +534,7 @@ def test_v1_to_v2_migration_failure_rolls_back_and_can_retry(tmp_path, monkeypat
             "SELECT transaction_id, label_id, assignment_method, review_status "
             "FROM transaction_labels WHERE transaction_id = 'tx-existing'"
         ).fetchall()
-    assert versions == [1, 2, 3, 4]
+    assert versions == [1, 2, 3, 4, 5]
     assert labels == [("tx-existing", "purpose:food", "approved_rule", "owner-approved")]
 
 
@@ -719,3 +719,17 @@ def test_monthly_sql_matches_python_for_text_dated_rows(tmp_path: Path) -> None:
         assert summary.expense_minor == to_minor_units(pulse[period].expense_total)
     assert query_monthly_sql(db, "2026-01").classified_count == 1
     assert query_monthly_sql(db, "2026-02").classified_count == 0
+
+
+def test_index_from_older_schema_is_stale_until_refreshed(tmp_path) -> None:
+    # An index built before the shared period rule keeps old periods; it must not report "current".
+    db_path = tmp_path / "finance.sqlite3"
+    snapshot = _synthetic_snapshot(fingerprint="fp-1")
+    refresh_from_snapshot(db_path, snapshot, taxonomy_fingerprint="tax-1")
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DELETE FROM schema_migrations WHERE version > 4")
+
+    assert cache_status(db_path, "fp-1", "tax-1") == "stale"
+
+    refresh_from_snapshot(db_path, snapshot, taxonomy_fingerprint="tax-1")
+    assert cache_status(db_path, "fp-1", "tax-1") == "current"
