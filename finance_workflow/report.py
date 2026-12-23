@@ -6,7 +6,7 @@ from collections import Counter
 from datetime import date
 
 from .models import MoneyPulsePeriod, MoneyPulseReport, WorkbookSnapshot
-from .schema import parse_ledger_date
+from .schema import transaction_period
 from .sqlite_store import to_minor_units
 
 
@@ -42,14 +42,8 @@ def build_money_pulse(
 
     allowed_categories = set(snapshot.category_choices)
     for transaction in snapshot.transactions:
-        # Prefer the period the snapshot already validated; else parse the date the same way.
-        period = transaction.period
-        if period is None:
-            parsed = parse_ledger_date(transaction.date)
-            if parsed is None:
-                continue
-            period = f"{parsed.year:04d}-{parsed.month:02d}"
-        values = aggregates.get(period)
+        period = transaction_period(transaction)
+        values = aggregates.get(period) if period else None
         if values is None:
             continue
 

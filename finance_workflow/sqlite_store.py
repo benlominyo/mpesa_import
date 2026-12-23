@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .models import LedgerTransaction, WorkbookSnapshot
-from .schema import parse_ledger_date
+from .schema import parse_ledger_date, transaction_period
 from .taxonomy import TaxonomyNode
 
 DEFAULT_SQLITE_PATH = Path(__file__).resolve().parents[1] / "local-data" / "finance.sqlite3"
@@ -415,7 +415,7 @@ def refresh_from_snapshot(
             [
                 (
                     _tx_id(tx),
-                    tx.period,
+                    transaction_period(tx),
                     _format_date_iso(tx.date),
                     tx.description,
                     tx.category,

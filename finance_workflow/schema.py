@@ -10,7 +10,7 @@ from typing import Iterable
 
 from openpyxl import load_workbook
 
-from .models import ValidationIssue, WorkbookSchema
+from .models import LedgerTransaction, ValidationIssue, WorkbookSchema
 from .taxonomy import Merchant, MerchantAlias, TaxonomyNode, TransactionLabel
 
 
@@ -325,3 +325,11 @@ def inspect_schema(path: Path) -> WorkbookSchema:
         transaction_labels=tuple(transaction_labels),
         issues=tuple(issues),
     )
+
+
+def transaction_period(transaction: LedgerTransaction) -> str | None:
+    """The row's validated YYYY-MM period, else its parsed date's; the one period rule for every report."""
+    if transaction.period:
+        return transaction.period
+    parsed = parse_ledger_date(transaction.date)
+    return f"{parsed.year:04d}-{parsed.month:02d}" if parsed else None
