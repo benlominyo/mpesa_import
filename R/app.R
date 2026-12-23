@@ -20,6 +20,7 @@ source(file.path(dirname(.finance_app_file), "modules", "python_bridge.R"))
 source(file.path(.finance_repo_root, "R", "modules", "dashboard.R"))
 source(file.path(.finance_repo_root, "R", "modules", "transactions.R"))
 source(file.path(.finance_repo_root, "R", "modules", "trends.R"))
+source(file.path(.finance_repo_root, "R", "modules", "theme.R"))
 
 run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "127.0.0.1", port = 7878) {
   repo_root <- .finance_repo_root
@@ -33,6 +34,7 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
   }
 
   ui <- shiny::fluidPage(
+    matte_head(repo_root),
     shiny::titlePanel("Local Finance Dashboard"),
     shiny::sidebarLayout(
       shiny::sidebarPanel(

@@ -1,0 +1,68 @@
+/* Matte black theme over Shiny's Bootstrap 3. Every color is a token from web/src/styles/tokens.css. */
+html, body {
+  background: var(--bg); color: var(--ink);
+  font-family: var(--font-sans); font-size: var(--text-md); line-height: 1.5;
+  color-scheme: dark;
+}
+h1, h2, h3, h4 { font-family: var(--font-serif); color: var(--ink); font-weight: 700; }
+h2 { font-size: var(--text-xl); }
+h3 { font-size: var(--text-lg); margin-top: var(--space-6); }
+h4 { font-size: var(--text-md); }
+a { color: var(--ink); }
+hr { border-top-color: var(--line); }
+.help-block, .help-text { color: var(--muted); font-size: var(--text-sm); }
+
+/* Sidebar panel */
+.well {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: none;
+}
+label, .control-label { color: var(--ink); font-weight: 600; font-size: var(--text-sm); }
+
+/* Inputs and selectize dropdowns */
+.form-control, .selectize-input, .selectize-input.full, .selectize-input.focus {
+  background: var(--raised); color: var(--ink); border: 1px solid var(--line);
+  border-radius: var(--radius-sm); box-shadow: none;
+}
+.selectize-input input { color: var(--ink); }
+.selectize-control.single .selectize-input:after { border-top-color: var(--muted); }
+.selectize-dropdown, .selectize-dropdown.form-control {
+  background: var(--raised); color: var(--ink); border: 1px solid var(--line);
+}
+.selectize-dropdown .active, .selectize-dropdown .option:hover { background: var(--line); color: var(--ink); }
+
+/* Buttons: primary actions in ink on black */
+.btn, .btn-default {
+  background: var(--ink); color: var(--bg); border: 1px solid var(--ink);
+  border-radius: var(--radius-sm); font-weight: 600;
+}
+.btn:hover, .btn-default:hover, .btn:active, .btn-default:active {
+  background: var(--muted); border-color: var(--muted); color: var(--bg);
+}
+
+/* Visible focus for keyboard users */
+a:focus-visible, .btn:focus-visible, .form-control:focus, .selectize-input.focus, input:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 2px; box-shadow: none;
+}
+
+/* Tables */
+.table, .shiny-table { color: var(--ink); background: transparent; font-variant-numeric: tabular-nums; }
+.table > thead > tr > th { background: var(--raised); color: var(--ink); border-bottom: 1px solid var(--line); }
+.table > tbody > tr > td, .table > thead > tr > th,
+.table-bordered, .table-bordered > tbody > tr > td, .table-bordered > thead > tr > th { border-color: var(--line); }
+.table-striped > tbody > tr:nth-of-type(odd) { background: var(--surface); }
+.table > tbody > tr:hover { background: var(--raised); }
+
+/* Text reports and notices */
+pre, .shiny-text-output {
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  border-radius: var(--radius); font-family: var(--font-sans);
+}
+.shiny-text-output:not(pre) { background: transparent; border: 0; font-size: var(--text-lg); font-weight: 600; }
+.alert-warning { background: var(--surface); color: var(--warn); border: 1px solid var(--warn); }
+.shiny-output-error, .shiny-output-error:before { color: var(--danger); }
+
+/* Wide tables scroll inside their own box instead of the page; cells stay on one line. */
+.shiny-html-output:has(> table) { overflow-x: auto; max-width: 100%; }
+.table > tbody > tr > td, .table > thead > tr > th { white-space: nowrap; }
+.well .btn { margin-bottom: var(--space-4); }
