@@ -117,7 +117,10 @@ The **Trends** section follows the Month and Category filters. It shows each
 month's income, expenses, net and savings rate (net ÷ income), a trailing
 3-month expense average and the change from the previous month. **Unusual
 expenses** lists expense rows far above their month's typical expense (a robust
-z-score over 3.5); months with fewer than 5 expenses are skipped.
+z-score over 3.5); months with fewer than 5 expenses are skipped. Months with
+no rows count as zero, so the 3-month average always covers three calendar
+months. The browser app's **Analytics** page shows the same tables from the
+same Python code, so the two always agree.
 
 To run the local spending reports:
 
@@ -218,8 +221,12 @@ count. On a phone, open the pages with **Menu**.
    Purpose and tick **I approve this classification**, or select rows and use
    **Set these values on selected rows**. Choose Import or Skip for each
    possible duplicate. Select **Save decisions**, check the summary, then
-   select **Apply** and confirm.
-3. **Analytics** shows monthly totals. Choose a Food Purpose group and four
+   select **Apply** and confirm. A duplicate with evidence `receipt` has the
+   same M-Pesa Receipt No and amount as a ledger row: it was almost certainly
+   imported already, so choose Skip. A transaction charge shares its payment's
+   Receipt No but has its own amount, so it is not flagged.
+3. **Analytics** shows Trends and Unusual expenses for the whole ledger, and
+   monthly totals for a chosen month. Choose a Food Purpose group and four
    different Flows to see the food share.
 
 Stop the API with Ctrl-C. If the index is stale, select **Refresh from

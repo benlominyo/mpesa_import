@@ -37,7 +37,7 @@ shell that launches the dashboard.
   changes nothing. Keep the screen private.
 - **Browser review app:** review and apply imports with explicit approvals,
   confirmed batches and duplicate Import/Skip; ledger with row edits; monthly
-  analytics; edit a row's date, description or amounts on Ledger. Suggestions
+  analytics and the same Trends as the R dashboard; edit a row's date, description or amounts on Ledger. Suggestions
   are never approvals. This is the only editing surface.
 - **`/money_pulse`:** optional aggregate-only report when the local OpenClaw
   direct MCP command is configured. It is not a transaction search tool; see
@@ -71,7 +71,10 @@ If anything changes after saving decisions, create a fresh preview. Do not bypas
   not approval. Review and change labels on **Organize** in the browser app.
 - **Trends** follows the filters: monthly totals, savings rate, a trailing
   3-month expense average, month-over-month change, and unusual expenses
-  (robust z-score over 3.5 within a month of at least 5 expenses).
+  (robust z-score over 3.5 within a month of at least 5 expenses). R and the
+  browser app compute it with the same Python code (`finance_workflow/trends.py`).
+- Imports store the M-Pesa **Receipt No** (column I). Duplicate evidence
+  `receipt` means the same receipt and amount are already in the ledger.
 - For analytics, choose a loaded year-month, a Food Purpose subtree, and four
   distinct active Flow IDs mapped to expense, income, transfer, and refund.
   The software does not infer Flow meaning from an ID or display name.

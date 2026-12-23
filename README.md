@@ -272,9 +272,13 @@ openclaw mcp add finance \
   --command "$(pwd)/.venv-mcp/bin/python" \
   --arg "$(pwd)/openclaw/finance_mcp_server.py" \
   --cwd "$(pwd)" \
-  --include money_pulse
+  --include money_pulse \
+  --connect-timeout 30
 openclaw mcp doctor finance --probe
 ```
+
+A cold start of the server takes 5–12 seconds, longer than OpenClaw's default
+5-second connect limit, so keep `--connect-timeout 30`.
 
 Set `CLAW_WORKSPACE` to the active OpenClaw workspace path for that machine,
 then install the repo-owned skill source:
@@ -293,7 +297,8 @@ openclaw mcp add finance `
   --command "$repo\.venv-mcp\Scripts\python.exe" `
   --arg "$repo\openclaw\finance_mcp_server.py" `
   --cwd $repo `
-  --include money_pulse
+  --include money_pulse `
+  --connect-timeout 30
 openclaw mcp doctor finance --probe
 ```
 
@@ -310,6 +315,21 @@ the skill shows as `/money_pulse` and retains direct tool dispatch. Keep each
 machine's OpenClaw configuration and workspace state local and untracked. Do
 not configure a model-routed fallback; if direct
 dispatch or MCP connectivity cannot be verified, leave the skill unavailable.
+
+### Claude Code
+
+Register the same server for Claude Code at user scope, so it is never
+written into this public repository:
+
+```sh
+claude mcp add finance -s user -- "$(pwd)/.venv-mcp/bin/python" "$(pwd)/openclaw/finance_mcp_server.py"
+```
+
+Then add a user skill at `~/.claude/skills/money-pulse/SKILL.md` that calls
+only `mcp__finance__money_pulse` with `period` (`latest` or one `YYYY-MM`) and
+shows only the aggregates it returns. Unlike OpenClaw's direct dispatch,
+Claude routes the call through the model, so the skill must forbid reading
+the workbook or any other file. Start a new Claude session to load it.
 
 ## Privacy and release gate
 
