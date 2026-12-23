@@ -103,3 +103,11 @@ test("a new Purpose created during review stages and is apply-ready", async ({ p
   await expect(page.locator(".load-state")).toHaveText("Decisions staged. Review the summary, then apply.");
   await expect(page.getByRole("button", { name: "Apply 2 reviewed rows" })).toBeEnabled();
 });
+
+test("on a phone, the row filter hides the rows it filters out", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 900 });
+  await openPreview(page);
+  await page.getByLabel("Show").selectOption("duplicate");
+  await expect(page.locator(".import-table tbody tr:visible")).toHaveCount(1);
+  await expect(row(page, "Synthetic groceries")).toBeVisible();
+});

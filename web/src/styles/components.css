@@ -184,11 +184,11 @@ h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
   .responsive tr { padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
   .responsive td { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: var(--space-2); border: 0; padding: var(--space-1) var(--space-2); }
   .responsive td::before { content: attr(data-label); font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
-  .responsive td.amount { text-align: left; }
+  .responsive td.amount { text-align: left; white-space: normal; }
   .responsive td[data-label="Description"] { min-width: 0; }
   .responsive td.actions-cell .button { min-height: 44px; }
 }
 
 /* A wide table scrolls inside this region; the page itself never scrolls sideways. */
-.table-scroll { overflow-x: auto; max-width: 100%; }
+.table-scroll { overflow: auto; max-width: 100%; max-height: 70vh; }
 .table-scroll:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }

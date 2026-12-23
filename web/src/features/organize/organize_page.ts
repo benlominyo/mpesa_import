@@ -83,8 +83,8 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   const caption = table.createCaption();
   caption.textContent = "Description groups";
   const headRow = table.createTHead().insertRow();
-  for (const name of ["Select", "Description", "Rows", "Spend", "Current values", "Suggestion"]) {
-    const th = el("th", name === "Spend" ? "amount" : undefined, name);
+  for (const name of ["Select", "Description", "Rows", "Amount", "Current values", "Suggestion"]) {
+    const th = el("th", name === "Amount" ? "amount" : undefined, name);
     th.scope = "col";
     headRow.append(th);
   }

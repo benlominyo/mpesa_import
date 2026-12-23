@@ -1,6 +1,6 @@
 import type { components } from "../../api/types";
 import { labelCells } from "../../components/table_labels";
-import { formatKes } from "../../format/money";
+import { formatSignedKes } from "../../format/money";
 import { createClassificationForm, type ClassificationForm } from "../review/classification_form";
 import type { ClassificationValues, DuplicateChoice } from "../review/review_state";
 import { filterRows, isUnresolved, type RowFilter } from "./bulk_review";
@@ -85,7 +85,7 @@ export function createImportTable(preview: components["schemas"]["ImportPreview"
     description.textContent = row.description;
     const amount = tr.insertCell();
     amount.className = "amount";
-    amount.textContent = row.income_minor !== null ? `+${formatKes(row.income_minor)}` : formatKes(row.expense_minor);
+    amount.textContent = formatSignedKes(row.income_minor, row.expense_minor);
 
     const suggestionCell = tr.insertCell();
     const suggestionBox = document.createElement("div");

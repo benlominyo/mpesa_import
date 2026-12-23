@@ -130,3 +130,13 @@ describe("app shell gateway errors", () => {
     expect(line.dataset.tone).toBe("warn");
   });
 });
+
+describe("app shell focus", () => {
+  it("navigating to another page moves focus to the main area", async () => {
+    await mount();
+    location.hash = "#import";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(document.querySelector("main#main h1")!.textContent).toBe("Import");
+    expect(document.activeElement).toBe(document.querySelector("main#main"));
+  });
+});

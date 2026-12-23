@@ -58,3 +58,11 @@ describe("pages", () => {
     expect(page.element.querySelector(".load-state")!.textContent).toBe("No transactions yet. Import a statement to add rows.");
   });
 });
+
+describe("organize table", () => {
+  it("names the signed amount column Amount, not Spend", () => {
+    const { element } = createOrganizePage(client);
+    expect([...element.querySelectorAll("thead th")].map((th) => th.textContent)).toContain("Amount");
+    expect([...element.querySelectorAll("thead th")].map((th) => th.textContent)).not.toContain("Spend");
+  });
+});

@@ -196,7 +196,8 @@ export function createAppShell(root: HTMLElement, pages: PageDef[], deps: { clie
     void refreshBadges();
   });
   renderStatus(status, store.get());
-  window.addEventListener("hashchange", show);
+  // After a navigation, focus the new page so keyboard and screen-reader users start there.
+  window.addEventListener("hashchange", () => { show(); main.focus({ preventScroll: true }); });
   window.addEventListener("finance:refreshed", () => void refreshBadges());
   show();
   void loadStatus();

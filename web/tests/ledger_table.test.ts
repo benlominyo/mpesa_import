@@ -59,3 +59,21 @@ describe("scrollRegion", () => {
     expect(region.firstElementChild).toBe(table);
   });
 });
+
+import { createImportTable } from "../src/features/import/import_table";
+import { createDraftStore } from "../src/state/taxonomy_drafts";
+import { preview, row as importRow } from "./import_fixtures";
+
+describe("import table amounts", () => {
+  it("expenses lead with a minus sign and income with a plus", () => {
+    const taxonomy = { purpose_tree: [], flow_choices: [], tag_choices: [], merchant_choices: [], taxonomy_fingerprint: "t" };
+    const labels = { purpose: (id: string) => id, flow: (id: string) => id, merchant: (id: string) => id, tag: (id: string) => id };
+    const table = createImportTable(
+      preview([importRow("a", { income_minor: null, expense_minor: 12550 }), importRow("b", { income_minor: 1000, expense_minor: null })]),
+      () => taxonomy, createDraftStore(), labels as never, {} as never,
+    );
+    const amounts = [...table.element.querySelectorAll("td.amount")].map((td) => td.textContent!);
+    expect(amounts[0]!.startsWith("−")).toBe(true);
+    expect(amounts[1]!.startsWith("+")).toBe(true);
+  });
+});

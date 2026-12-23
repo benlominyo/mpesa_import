@@ -5,7 +5,7 @@ import { startSteps, type StartStep } from "./start_state";
 
 const R_DASHBOARD_URL = "http://127.0.0.1:7878/";
 
-function stepItem(step: StartStep, index: number, refresh: () => Promise<void>): HTMLLIElement {
+function stepItem(step: StartStep, index: number, refresh: () => Promise<void>, error: string | null): HTMLLIElement {
   const li = document.createElement("li");
   li.className = "start-step";
   li.dataset.state = step.done ? "done" : step.available ? "todo" : "locked";
@@ -37,11 +37,20 @@ function stepItem(step: StartStep, index: number, refresh: () => Promise<void>):
     button.type = "button";
     button.className = step.done ? "button secondary" : "button";
     button.textContent = "Refresh from workbook";
-    button.addEventListener("click", async () => {
+    button.addEventListener("click", () => {
       button.disabled = true;
-      try { await refresh(); } finally { button.disabled = false; }
+      void refresh();
     });
     li.append(button);
+    // The sidebar status is off-canvas on phones, so the failure is also said here.
+    const message = document.createElement("p");
+    message.className = "form-status";
+    message.setAttribute("role", "status");
+    if (error) {
+      message.textContent = error;
+      message.dataset.tone = "warn";
+    }
+    li.append(message);
   }
   return li;
 }
@@ -75,9 +84,18 @@ export function createStartPage(options: { client: ApiClient; refresh: () => Pro
   element.append(heading, lede, list, explainer, rNote);
 
   let needsReview: number | null = null;
+  // Refresh re-renders the list; focus goes back to the new step-1 button instead of falling to <body>.
+  const refreshFromStep = async () => {
+    try {
+      await options.refresh();
+    } finally {
+      await load();
+      list.querySelector<HTMLButtonElement>(".start-step button")?.focus();
+    }
+  };
   const render = () => {
     const steps = startSteps(appStore.get().status, needsReview);
-    const items = steps.map((step, index) => stepItem(step, index, options.refresh));
+    const items = steps.map((step, index) => stepItem(step, index, refreshFromStep, appStore.get().statusError));
     // Only the next thing to do is highlighted.
     const next = steps.findIndex((step) => step.available && !step.done);
     if (next >= 0) items[next]!.dataset.next = "true";
