@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
@@ -348,6 +348,8 @@ def resolve_import_decisions(
         if index is None or index < 0 or index >= len(proposals):
             continue
         if not decision.owner_approved:
+            # An explicit decision without approval withdraws any earlier one, so the row is not written.
+            proposals[index] = replace(proposals[index], approved=None, classification=None)
             continue
 
         proposal = proposals[index]

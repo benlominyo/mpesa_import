@@ -451,3 +451,14 @@ def test_left_out_flag_is_cleared_when_resent_false(tmp_path: Path, monkeypatch)
     body = _create_preview(client)
     assert _decide(client, body, [_row("import-row-1", left_out=True)]).json()["rows"][0]["left_out"] is True
     assert _decide(client, body, [_row("import-row-1", left_out=False)]).json()["rows"][0]["left_out"] is False
+
+
+def test_withdrawn_approval_is_not_applied(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    skip = _row("import-row-1", duplicate_decision="skip")
+    assert _decide(client, body, [skip, _row("import-row-2", purpose_leaf_id="purpose_food", owner_approved=True)]).json()["can_apply"] is True
+    r = _decide(client, body, [skip, _row("import-row-2", purpose_leaf_id="purpose_food", owner_approved=False)])
+    assert r.status_code == 200
+    assert r.json()["can_apply"] is False
+    assert not (r.json()["rows"][1]["decision"] or {}).get("owner_approved")
