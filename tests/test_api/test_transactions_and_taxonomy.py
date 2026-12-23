@@ -196,3 +196,16 @@ def test_trends_endpoint_filters_by_category(tmp_path: Path) -> None:
     body = client.get("/api/v1/analytics/trends", params={"category": "No such category"}).json()
 
     assert body == {"months": [], "unusual": []}
+
+
+def test_trends_on_missing_workbook_is_the_documented_409(tmp_path: Path) -> None:
+    import json
+
+    client = TestClient(create_app(tmp_path / "missing.xlsx", tmp_path / "cache.sqlite3"), base_url="http://127.0.0.1")
+
+    response = client.get("/api/v1/analytics/trends")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "workbook_unavailable"
+    frozen = json.loads((Path(__file__).resolve().parents[2] / "finance_workflow/api/openapi.json").read_text())
+    assert "409" in frozen["paths"]["/api/v1/analytics/trends"]["get"]["responses"]

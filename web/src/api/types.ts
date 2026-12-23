@@ -857,6 +857,7 @@ export interface operations {
                     "application/json": components["schemas"]["TrendsResponse"];
                 };
             };
+            409: components["responses"]["SafeError"];
             422: components["responses"]["SafeError"];
             default: components["responses"]["SafeError"];
         };
