@@ -56,3 +56,25 @@ test_that("empty selections give empty tables with the right columns", {
   expect_equal(nrow(result$unusual), 0L)
   expect_true("savings_rate" %in% names(result$totals))
 })
+
+test_that("a blank category selects the same rows as the R ledger filter", {
+  skip_if_not(python_ready(), "Python finance environment unavailable")
+  fixtures <- reticulate::import("tests.fixtures.workbooks")
+  pathlib <- reticulate::import("pathlib")
+  openpyxl <- reticulate::import("openpyxl")
+  path <- as.character(fixtures$create_supported_workbook(pathlib$Path(file.path(tempfile("blank"), "w.xlsx"))))
+  book <- openpyxl$load_workbook(path)
+  cell <- book$`__getitem__`("January")$`__getitem__`("D4")
+  reticulate::py_set_attr(cell, "value", NULL)
+  book$save(path)
+  snapshot <- read_finance_snapshot(path, repo_root = .repo_root)
+  rows <- normalize_ledger_rows(snapshot)
+  expect_true(any(rows$category == ""))
+
+  result <- finance_trends(snapshot$python_snapshot, category = "")
+
+  blank <- rows[rows$category == "", , drop = FALSE]
+  expect_gt(nrow(result$totals), 0L)
+  expect_equal(sum(result$totals$income), sum(blank$income, na.rm = TRUE))
+  expect_equal(sum(result$totals$expenses), sum(blank$expenses, na.rm = TRUE))
+})

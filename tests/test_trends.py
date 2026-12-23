@@ -83,3 +83,31 @@ def test_money_pulse_and_trends_agree(tmp_path: Path) -> None:
         if period.period in trends:
             assert round(period.income_total * 100) == trends[period.period].income_minor
             assert round(period.expense_total * 100) == trends[period.period].expense_minor
+
+
+def test_long_gap_is_not_filled_and_restarts_the_window() -> None:
+    # A typo year (2206) must not produce thousands of zero months.
+    trends = monthly_trends(_rows(["2026-01", "2026-02", "2026-03", "2206-01"], [None] * 4, [10, 20, 30, 40]))
+
+    assert [t.period for t in trends] == ["2026-01", "2026-02", "2026-03", "2206-01"]
+    assert trends[3].expense_3mo_avg_minor is None
+    assert trends[3].expense_mom_change_minor is None
+
+
+def test_gap_of_twelve_months_is_still_filled() -> None:
+    trends = monthly_trends(_rows(["2026-01", "2027-02"], [None, None], [10, 20]))
+
+    assert len(trends) == 14
+
+
+def test_blank_category_filter_selects_rows_without_category(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from finance_workflow.trends import filter_transactions
+
+    snapshot = read_snapshot(create_supported_workbook(tmp_path / "w.xlsx"))
+    rows = (replace(snapshot.transactions[0], category=None),) + snapshot.transactions[1:]
+    snapshot = replace(snapshot, transactions=rows)
+
+    assert filter_transactions(snapshot, category="") == tuple(tx for tx in rows if not tx.category)
+    assert filter_transactions(snapshot, category="")

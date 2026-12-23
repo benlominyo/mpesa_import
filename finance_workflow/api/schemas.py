@@ -272,6 +272,7 @@ class MonthlyAnalytics(ApiModel):
     food_share: Optional[FoodShareResponse] = Field(...)
     clusters: ClusterSummary
 
+
 class MonthTrendResponse(ApiModel):
     period: constr(regex=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
     income_minor: StrictInt

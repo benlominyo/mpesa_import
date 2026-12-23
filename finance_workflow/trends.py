@@ -36,6 +36,13 @@ class UnusualExpense:
     robust_z: float
 
 
+MAX_FILLED_GAP_MONTHS = 12
+
+
+def _month_index(period: str) -> int:
+    return int(period[:4]) * 12 + int(period[5:7]) - 1
+
+
 def _next_period(period: str) -> str:
     year, month = int(period[:4]), int(period[5:7])
     return f"{year + month // 12:04d}-{month % 12 + 1:02d}"
@@ -46,7 +53,8 @@ def filter_transactions(
 ) -> tuple[LedgerTransaction, ...]:
     return tuple(
         tx for tx in snapshot.transactions
-        if (period is None or transaction_period(tx) == period) and (category is None or tx.category == category)
+        if (period is None or transaction_period(tx) == period)
+        and (category is None or (tx.category or "") == category)
     )
 
 
@@ -62,14 +70,21 @@ def monthly_trends(transactions: Iterable[LedgerTransaction]) -> tuple[MonthTren
     if not totals:
         return ()
 
-    # Every calendar month from first to last, so a gap is a zero month and the 3-month window stays calendar-true.
-    periods = [min(totals)]
-    while periods[-1] < max(totals):
-        periods.append(_next_period(periods[-1]))
+    # A gap of up to a year becomes zero months, so the 3-month window stays calendar-true.
+    # A longer gap (usually a mistyped year) is not filled; the window restarts after it.
+    periods: list[tuple[str, bool]] = []
+    for period in sorted(totals):
+        if periods and _month_index(period) - _month_index(periods[-1][0]) <= MAX_FILLED_GAP_MONTHS + 1:
+            while periods[-1][0] != period:
+                periods.append((_next_period(periods[-1][0]), False))
+        else:
+            periods.append((period, bool(periods)))
 
     out: list[MonthTrend] = []
     expenses: list[int] = []
-    for period in periods:
+    for period, restarts in periods:
+        if restarts:
+            expenses = []
         income, expense = totals.get(period, (0, 0))
         net = income - expense
         expenses.append(expense)
