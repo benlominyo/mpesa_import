@@ -228,13 +228,17 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
       current
     })
 
-    output$income <- shiny::renderText({ format(sum(filtered_rows()$income, na.rm = TRUE), big.mark = ",", scientific = FALSE) })
-    output$expenses <- shiny::renderText({ format(sum(filtered_rows()$expenses, na.rm = TRUE), big.mark = ",", scientific = FALSE) })
-    output$net <- shiny::renderText({
-      income <- sum(filtered_rows()$income, na.rm = TRUE)
-      expenses <- sum(filtered_rows()$expenses, na.rm = TRUE)
-      format(income - expenses, big.mark = ",", scientific = FALSE)
+    # Totals, tiles and unusual rows come from finance_workflow.trends, the code the web app uses too.
+    trends <- shiny::reactive({
+      current <- snapshot()
+      if (is.null(current$python_snapshot)) return(list(totals = data.frame(income = numeric(), expenses = numeric(),
+        net = numeric()), unusual = data.frame()))
+      finance_trends(current$python_snapshot, month = input$month, category = input$category)
     })
+    kes_total <- function(column) format(sum(trends()$totals[[column]]), big.mark = ",", scientific = FALSE)
+    output$income <- shiny::renderText(kes_total("income"))
+    output$expenses <- shiny::renderText(kes_total("expenses"))
+    output$net <- shiny::renderText(kes_total("net"))
 
     output$foodShareAnalytics <- shiny::renderText({
       report <- foodShareReport()
@@ -270,13 +274,13 @@ run_finance_app <- function(workbook_path = NULL, python_path = NULL, host = "12
     })
 
     output$trendTotals <- shiny::renderTable({
-      totals <- trend_monthly_totals(filtered_rows())
+      totals <- trends()$totals
       if (!nrow(totals)) return(data.frame())
       totals
     }, bordered = TRUE, striped = TRUE, na = "")
 
     output$trendUnusual <- shiny::renderTable({
-      unusual <- trend_unusual_expenses(filtered_rows())
+      unusual <- trends()$unusual
       if (!nrow(unusual)) return(data.frame(note = "No unusual expenses in the selected rows."))
       unusual
     }, bordered = TRUE, striped = TRUE)

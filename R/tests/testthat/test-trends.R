@@ -1,48 +1,58 @@
-source("../../modules/trends.R")
+.module_dir <- if (file.exists(file.path("R", "modules", "trends.R"))) file.path("R", "modules") else file.path("..", "..", "modules")
+source(file.path(.module_dir, "python_bridge.R"))
+source(file.path(.module_dir, "dashboard.R"))
+source(file.path(.module_dir, "transactions.R"))
+source(file.path(.module_dir, "trends.R"))
+.repo_root <- normalizePath(file.path(.module_dir, "..", ".."), winslash = "/")
 
-rows_of <- function(month, income, expenses, description = "Synthetic row") {
-  n <- length(month)
-  data.frame(source_sheet = month, source_row = seq_len(n) + 3L, date = sprintf("%s-01", month), month = month,
-    description = rep(description, length.out = n), category = rep("", n), income = income, expenses = expenses,
-    stringsAsFactors = FALSE)
+python_ready <- function() {
+  ok <- tryCatch({ finance_initialize_python(.repo_root, NULL); TRUE }, error = function(error) FALSE)
+  ok && reticulate::py_module_available("openpyxl")
 }
 
-test_that("monthly totals compute net, savings rate, 3-month average and change", {
-  rows <- rows_of(c("2026-01", "2026-01", "2026-02", "2026-03", "2026-03"),
-    income = c(1000, NA, NA, 2000, NA), expenses = c(NA, 600, 300, NA, 900))
-  totals <- trend_monthly_totals(rows)
-  expect_equal(totals$month, c("2026-01", "2026-02", "2026-03"))
-  expect_equal(totals$income, c(1000, 0, 2000))
-  expect_equal(totals$expenses, c(600, 300, 900))
-  expect_equal(totals$net, c(400, -300, 1100))
-  expect_equal(totals$savings_rate, c(0.4, NA, 0.55))
-  expect_equal(totals$expenses_3mo_avg, c(NA, NA, 600))
-  expect_equal(totals$expenses_mom_change, c(NA, -300, 600))
+synthetic_snapshot <- function() {
+  fixtures <- reticulate::import("tests.fixtures.workbooks")
+  pathlib <- reticulate::import("pathlib")
+  path <- fixtures$create_supported_workbook(pathlib$Path(file.path(tempfile("trends"), "w.xlsx")))
+  read_finance_snapshot(as.character(path), repo_root = .repo_root)
+}
+
+test_that("R trends are the Python trends in KES", {
+  skip_if_not(python_ready(), "Python finance environment unavailable")
+  snapshot <- synthetic_snapshot()
+  trends_module <- reticulate::import("finance_workflow.trends")
+  expected <- trends_module$monthly_trends(snapshot$python_snapshot$transactions)
+
+  result <- finance_trends(snapshot$python_snapshot)
+
+  expect_equal(result$totals$month, vapply(expected, function(t) t$period, character(1)))
+  expect_equal(result$totals$income, vapply(expected, function(t) t$income_minor / 100, numeric(1)))
+  expect_equal(result$totals$expenses, vapply(expected, function(t) t$expense_minor / 100, numeric(1)))
+  expect_equal(names(result$totals), c("month", "income", "expenses", "net", "savings_rate", "expenses_3mo_avg", "expenses_mom_change"))
+  expect_equal(names(result$unusual), c("month", "source_sheet", "source_row", "description", "expenses", "robust_z"))
 })
 
-test_that("monthly totals sort months and drop rows without a month", {
-  rows <- rows_of(c("2026-03", "", "2026-01"), income = c(NA, 5, NA), expenses = c(10, NA, 20))
-  expect_equal(trend_monthly_totals(rows)$month, c("2026-01", "2026-03"))
+test_that("R trends respect the month and category filters", {
+  skip_if_not(python_ready(), "Python finance environment unavailable")
+  snapshot <- synthetic_snapshot()
+  rows <- normalize_ledger_rows(snapshot)
+  category <- rows$category[nzchar(rows$category)][[1]]
+  month <- rows$month[[1]]
+
+  by_category <- finance_trends(snapshot$python_snapshot, category = category)
+  by_month <- finance_trends(snapshot$python_snapshot, month = month)
+
+  expect_equal(sum(by_category$totals$expenses), sum(rows$expenses[rows$category == category], na.rm = TRUE))
+  expect_equal(by_month$totals$month, month)
 })
 
-test_that("unusual expenses flag a clear outlier and skip thin or flat months", {
-  rows <- rbind(
-    rows_of(rep("2026-01", 6), income = NA, expenses = c(100, 110, 95, 105, 98, 2000)),
-    rows_of(rep("2026-02", 4), income = NA, expenses = c(10, 10, 10, 5000)),
-    rows_of(rep("2026-03", 6), income = NA, expenses = rep(50, 6))
-  )
-  flagged <- trend_unusual_expenses(rows)
-  expect_equal(flagged$month, "2026-01")
-  expect_equal(flagged$expenses, 2000)
-  expect_true(flagged$robust_z > 3.5)
-  expect_named(flagged, c("month", "source_sheet", "source_row", "description", "expenses", "robust_z"))
-})
+test_that("empty selections give empty tables with the right columns", {
+  skip_if_not(python_ready(), "Python finance environment unavailable")
+  snapshot <- synthetic_snapshot()
 
-test_that("empty input returns empty frames with the documented columns", {
-  empty <- rows_of(character(), income = numeric(), expenses = numeric())
-  expect_named(trend_monthly_totals(empty),
-    c("month", "income", "expenses", "net", "savings_rate", "expenses_3mo_avg", "expenses_mom_change"))
-  expect_equal(nrow(trend_monthly_totals(empty)), 0)
-  expect_named(trend_unusual_expenses(empty), c("month", "source_sheet", "source_row", "description", "expenses", "robust_z"))
-  expect_equal(nrow(trend_unusual_expenses(empty)), 0)
+  result <- finance_trends(snapshot$python_snapshot, category = "No such category")
+
+  expect_equal(nrow(result$totals), 0L)
+  expect_equal(nrow(result$unusual), 0L)
+  expect_true("savings_rate" %in% names(result$totals))
 })

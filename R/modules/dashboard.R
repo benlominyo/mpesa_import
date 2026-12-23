@@ -265,5 +265,6 @@ read_finance_snapshot <- function(workbook_path, python_path = NULL, repo_root =
     merchant_aliases = merchant_aliases, transaction_labels = transaction_labels, issues = issues,
     fingerprint = snapshot$fingerprint_sha256,
     taxonomy_fingerprint = taxonomy_version,
-    category_choices = reticulate::py_to_r(snapshot$category_choices))
+    category_choices = reticulate::py_to_r(snapshot$category_choices),
+    python_snapshot = snapshot)
 }
