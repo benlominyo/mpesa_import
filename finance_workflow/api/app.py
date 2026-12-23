@@ -27,6 +27,7 @@ from .schemas import (
     LedgerChangeRequest,
     LedgerChangeResponse,
     MonthlyAnalytics,
+    TrendsResponse,
     RefreshResponse,
     TaxonomyResponse,
     TransactionPage,
@@ -270,6 +271,10 @@ def create_app(
             "transfer": flow_transfer or "", "refund": flow_refund or "",
         }
         return service.monthly_analytics(period, food_root_id, flow_mapping)
+
+    @app.get("/api/v1/analytics/trends", response_model=TrendsResponse)
+    def analytics_trends(category: str | None = Query(None, max_length=128)) -> TrendsResponse:
+        return service.trends(category)
 
     dist = DEFAULT_WEB_DIST if web_dist is None else Path(web_dist)
     if (dist / "index.html").is_file():

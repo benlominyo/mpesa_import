@@ -6,7 +6,7 @@ import hashlib
 import logging
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import BinaryIO, Iterable, Mapping
@@ -27,6 +27,7 @@ from ..sqlite_store import (
     refresh_from_snapshot,
     to_minor_units,
 )
+from ..trends import filter_transactions, monthly_trends, unusual_expenses
 from ..taxonomy import ClassificationAssignment, Merchant, TaxonomyNode, taxonomy_fingerprint
 from ..taxonomy_additions import TaxonomyAdditions, merged_registries, validate_additions
 from ..workbook import read_snapshot, workbook_fingerprint
@@ -45,6 +46,9 @@ from .schemas import (
     LedgerChangeResponse,
     LedgerIssue,
     MonthlyAnalytics,
+    MonthTrendResponse,
+    TrendsResponse,
+    UnusualExpenseResponse,
     NewEntry,
     PreviewIssue,
     Suggestion,
@@ -595,6 +599,13 @@ class FinanceApiService:
             raise ApiServiceError(409, exc.code, exc.message) from exc
         except PreviewUnavailable as exc:
             raise ApiServiceError(409, "preview_consumed", "This preview has expired or has already had an apply attempt.") from exc
+
+    def trends(self, category: str | None) -> TrendsResponse:
+        rows = filter_transactions(self.snapshot(), category=category)
+        return TrendsResponse(
+            months=[MonthTrendResponse(**asdict(month)) for month in monthly_trends(rows)],
+            unusual=[UnusualExpenseResponse(**asdict(item)) for item in unusual_expenses(rows)],
+        )
 
     def monthly_analytics(
         self, period: str, food_root_id: str | None, flow_mapping: Mapping[str, str],

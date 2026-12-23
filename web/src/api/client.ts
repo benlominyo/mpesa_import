@@ -73,6 +73,8 @@ export const apiClient = {
     sendJson<Schemas["LedgerChangeResponse"]>("POST", "/api/v1/ledger/changes", body),
   monthlyAnalytics: (query: AnalyticsQuery) =>
     request<Schemas["MonthlyAnalytics"]>(withQuery("/api/v1/analytics/monthly", query)),
+  trends: (category?: string) =>
+    request<Schemas["TrendsResponse"]>(withQuery("/api/v1/analytics/trends", { category })),
 };
 
 export type ApiClient = typeof apiClient;

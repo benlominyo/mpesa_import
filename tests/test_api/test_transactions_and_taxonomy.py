@@ -168,3 +168,31 @@ def test_taxonomy_offers_only_root_flows_and_tags(tmp_path: Path) -> None:
     tag_ids = [choice["id"] for choice in body["tag_choices"]]
     assert "flow_child" not in flow_ids and "flow_out" in flow_ids
     assert "tag_child" not in tag_ids and "tag_essential" in tag_ids
+
+
+def test_trends_endpoint_matches_python_trends(tmp_path: Path) -> None:
+    from dataclasses import asdict
+
+    from finance_workflow.trends import monthly_trends
+    from finance_workflow.workbook import read_snapshot
+
+    client = _mapping_client(tmp_path)
+    snapshot = read_snapshot(tmp_path / "ledger.xlsx")
+
+    response = client.get("/api/v1/analytics/trends")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["months"] == [asdict(month) for month in monthly_trends(snapshot.transactions)]
+    assert body["unusual"] == []
+    for month in body["months"]:
+        sql = client.get("/api/v1/analytics/monthly", params={"period": month["period"]}).json()
+        assert (sql["income_minor"], sql["expense_minor"]) == (month["income_minor"], month["expense_minor"])
+
+
+def test_trends_endpoint_filters_by_category(tmp_path: Path) -> None:
+    client = _mapping_client(tmp_path)
+
+    body = client.get("/api/v1/analytics/trends", params={"category": "No such category"}).json()
+
+    assert body == {"months": [], "unusual": []}

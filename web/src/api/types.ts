@@ -218,6 +218,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/analytics/trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Monthly trends and unusual expenses from the shared Python trends code */
+        get: operations["getAnalyticsTrends"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics/monthly": {
         parameters: {
             query?: never;
@@ -469,6 +486,27 @@ export interface components {
             issues: components["schemas"]["LedgerIssue"][];
             /** @enum {string} */
             cache_status: "current" | "rebuild_required" | "not_applicable";
+        };
+        MonthTrendResponse: {
+            period: string;
+            income_minor: number;
+            expense_minor: number;
+            net_minor: number;
+            savings_rate: number | null;
+            expense_3mo_avg_minor: number | null;
+            expense_mom_change_minor: number | null;
+        };
+        UnusualExpenseResponse: {
+            period: string;
+            source_sheet: string;
+            source_row: number;
+            description: string;
+            expense_minor: number;
+            robust_z: number;
+        };
+        TrendsResponse: {
+            months: components["schemas"]["MonthTrendResponse"][];
+            unusual: components["schemas"]["UnusualExpenseResponse"][];
         };
         MonthlyAnalytics: {
             period: string;
@@ -794,6 +832,31 @@ export interface operations {
                 };
             };
             409: components["responses"]["SafeError"];
+            422: components["responses"]["SafeError"];
+            default: components["responses"]["SafeError"];
+        };
+    };
+    getAnalyticsTrends: {
+        parameters: {
+            query?: {
+                /** @description Only rows with this workbook Category. Omit for all rows. */
+                category?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every calendar month from the first to the last ledger month, and unusual expense rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrendsResponse"];
+                };
+            };
             422: components["responses"]["SafeError"];
             default: components["responses"]["SafeError"];
         };

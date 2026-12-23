@@ -28,10 +28,23 @@ const suppressed: Analytics = {
   clusters: { provisional: true, cluster_count: 0, suppressed_reason: "Too few rows." },
 };
 
-function setup(result: Analytics = suppressed) {
+type Trends = components["schemas"]["TrendsResponse"];
+
+const trends: Trends = {
+  months: [
+    { period: "2026-01", income_minor: 100000, expense_minor: 60000, net_minor: 40000, savings_rate: 0.4,
+      expense_3mo_avg_minor: null, expense_mom_change_minor: null },
+    { period: "2026-02", income_minor: 0, expense_minor: 30000, net_minor: -30000, savings_rate: null,
+      expense_3mo_avg_minor: null, expense_mom_change_minor: -30000 },
+  ],
+  unusual: [],
+};
+
+function setup(result: Analytics = suppressed, trendsResult: () => Promise<Trends> = async () => trends) {
   const client = {
     taxonomy: vi.fn(async () => taxonomy),
     monthlyAnalytics: vi.fn(async () => result),
+    trends: vi.fn(trendsResult),
   };
   const page = createAnalyticsPage(client);
   document.body.replaceChildren(page.element);
@@ -88,7 +101,7 @@ describe("analytics page", () => {
     await page.load();
     await page.show();
     expect(el.textContent).not.toContain("SECRET-ROW");
-    expect(el.querySelector("table")).toBeNull();
+    expect(el.querySelector(".analytics-results table")).toBeNull();
     expect(el.textContent).toContain("125.50");
   });
 
@@ -104,5 +117,42 @@ describe("analytics page", () => {
     await page.show();
     expect(el.textContent).toContain("25.0% of expense amount");
     expect(el.textContent).toMatch(/approved Purpose.*62\.5%/);
+  });
+
+  test("shows a Trends row per month with KES amounts", async () => {
+    const { el, page } = setup();
+    await page.load();
+    const rows = el.querySelectorAll<HTMLTableRowElement>(".trends-table tbody tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.textContent).toContain("2026-01");
+    expect(rows[0]!.textContent).toContain("40.0%");
+    expect(rows[1]!.textContent).toContain("2026-02");
+    expect(rows[1]!.cells[0]!.dataset.label).toBe("Month");
+  });
+
+  test("says when there are no unusual expenses", async () => {
+    const { el, page } = setup();
+    await page.load();
+    expect(el.textContent).toContain("No unusual expenses.");
+  });
+
+  test("lists unusual expenses with their amount", async () => {
+    const { el, page } = setup(suppressed, async () => ({
+      ...trends,
+      unusual: [{ period: "2026-01", source_sheet: "January", source_row: 9, description: "Synthetic big buy",
+        expense_minor: 200000, robust_z: 9.1 }],
+    }));
+    await page.load();
+    const row = el.querySelector<HTMLTableRowElement>(".unusual-table tbody tr")!;
+    expect(row.textContent).toContain("Synthetic big buy");
+    expect(row.textContent).toContain("9.1");
+  });
+
+  test("shows the trends error without hiding the monthly totals", async () => {
+    const { el, page } = setup(suppressed, async () => { throw new Error("down"); });
+    await page.load();
+    await page.show();
+    expect(el.textContent).toContain("Trends could not be loaded.");
+    expect(el.textContent).toContain("Totals for 2026-01");
   });
 });

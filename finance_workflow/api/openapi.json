@@ -299,6 +299,42 @@
         }
       }
     },
+    "/api/v1/analytics/trends": {
+      "get": {
+        "operationId": "getAnalyticsTrends",
+        "summary": "Monthly trends and unusual expenses from the shared Python trends code",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "description": "Only rows with this workbook Category. Omit for all rows.",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every calendar month from the first to the last ledger month, and unusual expense rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/SafeError"
+          },
+          "default": {
+            "$ref": "#/components/responses/SafeError"
+          }
+        }
+      }
+    },
     "/api/v1/analytics/monthly": {
       "get": {
         "operationId": "getMonthlyAnalytics",
@@ -930,6 +966,108 @@
               "rebuild_required",
               "not_applicable"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "MonthTrendResponse": {
+        "type": "object",
+        "required": [
+          "period",
+          "income_minor",
+          "expense_minor",
+          "net_minor",
+          "savings_rate",
+          "expense_3mo_avg_minor",
+          "expense_mom_change_minor"
+        ],
+        "properties": {
+          "period": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+          },
+          "income_minor": {
+            "type": "integer"
+          },
+          "expense_minor": {
+            "type": "integer"
+          },
+          "net_minor": {
+            "type": "integer"
+          },
+          "savings_rate": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "expense_3mo_avg_minor": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "expense_mom_change_minor": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UnusualExpenseResponse": {
+        "type": "object",
+        "required": [
+          "period",
+          "source_sheet",
+          "source_row",
+          "description",
+          "expense_minor",
+          "robust_z"
+        ],
+        "properties": {
+          "period": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+          },
+          "source_sheet": {
+            "type": "string"
+          },
+          "source_row": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": {
+            "type": "string"
+          },
+          "expense_minor": {
+            "type": "integer"
+          },
+          "robust_z": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TrendsResponse": {
+        "type": "object",
+        "required": [
+          "months",
+          "unusual"
+        ],
+        "properties": {
+          "months": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MonthTrendResponse"
+            }
+          },
+          "unusual": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnusualExpenseResponse"
+            }
           }
         },
         "additionalProperties": false

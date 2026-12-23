@@ -1,11 +1,13 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
 import { createPageHeader } from "../../components/page_header";
 import type { components } from "../../api/types";
+import { labelCells, scrollRegion } from "../../components/table_labels";
 import { formatKes } from "../../format/money";
 
 type Taxonomy = components["schemas"]["TaxonomyResponse"];
 type Node = components["schemas"]["TaxonomyNode"];
 type Analytics = components["schemas"]["MonthlyAnalytics"];
+type Trends = components["schemas"]["TrendsResponse"];
 
 const FLOW_MEANINGS = [
   ["flow_expense", "Flow that means an expense"],
@@ -53,8 +55,54 @@ function labelled(id: string, text: string, control: HTMLElement, help?: string)
   return wrap;
 }
 
-/** Monthly totals and food share from the API. Never shows individual rows. */
-export function createAnalyticsPage(client: Pick<ApiClient, "taxonomy" | "monthlyAnalytics"> = apiClient) {
+/** A captioned table that scrolls in its own region and labels cells for narrow screens. */
+function dataTable(className: string, caption: string, headers: string[], rows: string[][], amountColumns: Set<number>) {
+  const table = el("table", `ledger-table responsive ${className}`);
+  table.createCaption().textContent = caption;
+  const head = table.createTHead().insertRow();
+  headers.forEach((name, index) => {
+    const th = el("th", amountColumns.has(index) ? "amount" : undefined, name);
+    th.scope = "col";
+    head.append(th);
+  });
+  const body = table.createTBody();
+  for (const values of rows) {
+    const tr = body.insertRow();
+    values.forEach((text, index) => {
+      const cell = tr.insertCell();
+      cell.textContent = text;
+      if (amountColumns.has(index)) cell.className = "amount";
+    });
+  }
+  labelCells(table);
+  return scrollRegion(table);
+}
+
+const kesOrDash = (minor: number | null) => (minor === null ? "—" : formatKes(minor));
+
+/** Trends and unusual expenses: the same Python code the R dashboard uses, so both agree. */
+function renderTrends(t: Trends) {
+  const section = el("section", "trends");
+  section.append(el("h3", undefined, "Trends"));
+  if (!t.months.length) section.append(el("p", "suppressed", "No ledger months yet."));
+  else section.append(dataTable("trends-table", "Monthly trends",
+    ["Month", "Income", "Expenses", "Net", "Savings rate", "3-month average expense", "Change from last month"],
+    t.months.map((m) => [m.period, formatKes(m.income_minor), formatKes(m.expense_minor), formatKes(m.net_minor),
+      m.savings_rate === null ? "—" : percent(m.savings_rate), kesOrDash(m.expense_3mo_avg_minor),
+      kesOrDash(m.expense_mom_change_minor)]),
+    new Set([1, 2, 3, 5, 6])));
+  section.append(el("h3", undefined, "Unusual expenses"));
+  section.append(el("p", "help-text", "Expenses far above their month's typical expense (robust z-score over 3.5; months with fewer than 5 expenses are skipped)."));
+  if (!t.unusual.length) section.append(el("p", undefined, "No unusual expenses."));
+  else section.append(dataTable("unusual-table", "Unusual expenses",
+    ["Month", "Description", "Expense", "Score"],
+    t.unusual.map((u) => [u.period, u.description, formatKes(u.expense_minor), u.robust_z.toFixed(1)]),
+    new Set([2, 3])));
+  return section;
+}
+
+/** Monthly totals, food share and trends from the API. Only unusual expenses name individual rows. */
+export function createAnalyticsPage(client: Pick<ApiClient, "taxonomy" | "monthlyAnalytics" | "trends"> = apiClient) {
   const element = el("section", "analytics-page");
   element.setAttribute("aria-labelledby", "analytics-heading");
   const heading = createPageHeader({ id: "analytics-heading", title: "Analytics", lede: "Totals for a month and where the money went." });
@@ -89,7 +137,8 @@ export function createAnalyticsPage(client: Pick<ApiClient, "taxonomy" | "monthl
   const state = el("p", "load-state");
   state.setAttribute("role", "status");
   const results = el("div", "analytics-results");
-  element.append(heading, form, state, results);
+  const trendsArea = el("div", "analytics-trends");
+  element.append(heading, form, state, results, trendsArea);
 
   // A Flow chosen for one meaning is disabled in the other three pickers.
   const syncFlows = () => {
@@ -159,7 +208,17 @@ export function createAnalyticsPage(client: Pick<ApiClient, "taxonomy" | "monthl
     void run();
   });
 
+  const loadTrends = async () => {
+    try {
+      trendsArea.replaceChildren(renderTrends(await client.trends()));
+    } catch (error) {
+      trendsArea.replaceChildren(el("p", "suppressed",
+        error instanceof ApiProblem ? error.message : "Trends could not be loaded."));
+    }
+  };
+
   const load = async () => {
+    void loadTrends();
     try {
       const taxonomy: Taxonomy = await client.taxonomy();
       foodRoot.replaceChildren(new Option("Not chosen", ""));

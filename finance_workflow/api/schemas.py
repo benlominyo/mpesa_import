@@ -271,3 +271,26 @@ class MonthlyAnalytics(ApiModel):
     unclassified_count: conint(ge=0)
     food_share: Optional[FoodShareResponse] = Field(...)
     clusters: ClusterSummary
+
+class MonthTrendResponse(ApiModel):
+    period: constr(regex=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+    income_minor: StrictInt
+    expense_minor: StrictInt
+    net_minor: StrictInt
+    savings_rate: Optional[float] = Field(...)
+    expense_3mo_avg_minor: Optional[StrictInt] = Field(...)
+    expense_mom_change_minor: Optional[StrictInt] = Field(...)
+
+
+class UnusualExpenseResponse(ApiModel):
+    period: constr(regex=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+    source_sheet: str
+    source_row: conint(ge=1)
+    description: str
+    expense_minor: StrictInt
+    robust_z: float
+
+
+class TrendsResponse(ApiModel):
+    months: List[MonthTrendResponse]
+    unusual: List[UnusualExpenseResponse]
