@@ -182,6 +182,7 @@ def preview_import(
     if include_suggestions and parsed.accepted_transactions:
         model = fit_review_model(snapshot)
 
+    known_ids = {existing.transaction_id for existing in snapshot.transactions if existing.transaction_id}
     existing_by_date: dict[str, list[LedgerTransaction]] = {}
     for existing in snapshot.transactions:
         existing_by_date.setdefault(_ledger_date_text(existing.date), []).append(existing)
@@ -239,6 +240,9 @@ def preview_import(
         ]
         if any(_same_amount(existing.income, income) and _same_amount(existing.expenses, expenses) for existing in same_receipt):
             duplicate_evidence.append("receipt")
+        elif transaction_id in known_ids:
+            # Imported before and edited in Excel since: same ID, so it must be reviewed, or Apply would reject the batch.
+            duplicate_evidence.append("transaction id")
         for existing in existing_by_date.get(timestamp.strftime("%Y-%m-%d"), ()):
             if duplicate_evidence or (receipt and existing.receipt_number):
                 # Two different receipts are two different transactions.

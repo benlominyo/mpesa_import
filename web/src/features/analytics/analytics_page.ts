@@ -183,6 +183,7 @@ export function createAnalyticsPage(client: Pick<ApiClient, "taxonomy" | "monthl
   };
 
   const run = async () => {
+    void loadTrends();
     state.textContent = "Loading analytics…";
     state.dataset.tone = "muted";
     const value = (s: HTMLSelectElement) => s.value || undefined;

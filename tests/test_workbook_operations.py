@@ -808,3 +808,16 @@ def test_workbook_without_receipt_column_writes_nothing_extra(tmp_path: Path) ->
     assert result.success
     sheet = load_workbook(wb)["January"]
     assert all(sheet.cell(row, 9).value is None for row in range(1, sheet.max_row + 1))
+
+
+def test_reimport_of_row_with_edited_amount_is_a_duplicate(tmp_path: Path, monkeypatch) -> None:
+    wb = _template_with_ledger_row(tmp_path / "finance.xlsx", receipt="SYN0001", description="Pay Bill to SYNTHETIC SHOP", expense=505.0)
+    _receipt_row(monkeypatch, receipt="SYN0001", description="Pay Bill to SYNTHETIC SHOP", withdrawn=-500.0)
+    proposed_id = preview_import(tmp_path / "statement.pdf", wb).row_proposals[0].after["Transaction ID"]
+    book = load_workbook(wb)
+    book["January"]["H4"] = proposed_id  # the row was imported at 500, then edited to 505 in Excel
+    book.save(wb)
+
+    preview = preview_import(tmp_path / "statement.pdf", wb)
+
+    assert [c.evidence for c in preview.duplicate_candidates] == ["transaction id"]

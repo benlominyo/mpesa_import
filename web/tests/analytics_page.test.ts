@@ -155,4 +155,11 @@ describe("analytics page", () => {
     expect(el.textContent).toContain("Trends could not be loaded.");
     expect(el.textContent).toContain("Totals for 2026-01");
   });
+
+  test("Show reloads trends so they follow the workbook", async () => {
+    const { client, page } = setup();
+    await page.load();
+    await page.show();
+    expect(client.trends).toHaveBeenCalledTimes(2);
+  });
 });
