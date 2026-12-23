@@ -37,7 +37,7 @@ CATEGORIES = (
     "Data",
     "Uncategorized",
 )
-HEADERS = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID")
+HEADERS = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID", "Receipt No")
 
 
 def _create_template():
@@ -71,12 +71,12 @@ def test_template_schema_and_validation(tmp_path: Path) -> None:
         sheet = workbook[month]
         assert sheet["A1"].value == f"{month} Finance Ledger"
         assert all(sheet.cell(2, column).value is None for column in range(1, 8))
-        assert tuple(sheet.cell(3, column).value for column in range(1, 9)) == HEADERS
+        assert tuple(sheet.cell(3, column).value for column in range(1, 10)) == HEADERS
         assert all(sheet.cell(3, column).fill.fgColor.rgb == "00D9EAD3" for column in range(1, 8))
         assert all(sheet.cell(3, column).font.bold for column in range(1, 8))
 
         table = sheet.tables[f"Ledger_{month}"]
-        assert table.ref == "A3:H203"
+        assert table.ref == "A3:I203"
         assert table.tableStyleInfo.name == "TableStyleMedium2"
         assert sheet["G4"].value == "=SUM($E$4:E4)-SUM($F$4:F4)"
         assert sheet["G203"].value == "=SUM($E$4:E203)-SUM($F$4:F203)"
@@ -122,7 +122,8 @@ def test_template_contains_classification_tables_and_transaction_ids(tmp_path: P
     for month in MONTHS:
         sheet = workbook[month]
         assert sheet.cell(3, 8).value == "Transaction ID"
-        assert sheet.tables[f"Ledger_{month}"].ref == "A3:H203"
+        assert sheet.cell(3, 9).value == "Receipt No"
+        assert sheet.tables[f"Ledger_{month}"].ref == "A3:I203"
     workbook.close()
 
 
@@ -177,7 +178,7 @@ def test_append_preserves_new_tables_formulas_validation_and_charts(tmp_path: Pa
     assert "Monthly Analysis" in saved.sheetnames
     assert saved["January"]["G4"].value == "=SUM($E$4:E4)-SUM($F$4:F4)"
     assert saved["January"]["H4"].value == "synthetic-transaction-1"
-    assert saved["January"].tables["Ledger_January"].ref == "A3:H203"
+    assert saved["January"].tables["Ledger_January"].ref == "A3:I203"
     assert len(saved["January"].data_validations.dataValidation) == 1
     assert len(saved["January"].conditional_formatting) == 1
     saved.close()

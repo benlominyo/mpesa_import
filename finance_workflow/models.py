@@ -26,6 +26,7 @@ class LedgerTransaction:
     source_row: int
     period: str | None = None
     transaction_id: str | None = None
+    receipt_number: str | None = None
 
 
 @dataclass(frozen=True)

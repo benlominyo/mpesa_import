@@ -224,13 +224,25 @@ def preview_import(
                 model=model,
                 policy=policy or ClassifierPolicy(),
             ), model)
-        transaction_id = str(uuid.uuid5(
-            uuid.NAMESPACE_URL,
-            f"{snapshot.fingerprint_sha256}|{timestamp.isoformat()}|{transaction.description}|{income}|{expenses}",
-        ))
+        receipt = (transaction.receipt_number or "").strip()
+        # A receipt is stable across workbook edits; the charge row sharing it differs by description and amount.
+        id_source = (
+            f"mpesa|{receipt.casefold()}|{transaction.description}|{income}|{expenses}" if receipt
+            else f"{snapshot.fingerprint_sha256}|{timestamp.isoformat()}|{transaction.description}|{income}|{expenses}"
+        )
+        transaction_id = str(uuid.uuid5(uuid.NAMESPACE_URL, id_source))
 
         duplicate_evidence: list[str] = []
+        same_receipt = [
+            existing for existing in snapshot.transactions
+            if receipt and (existing.receipt_number or "").casefold() == receipt.casefold()
+        ]
+        if any(_same_amount(existing.income, income) and _same_amount(existing.expenses, expenses) for existing in same_receipt):
+            duplicate_evidence.append("receipt")
         for existing in existing_by_date.get(timestamp.strftime("%Y-%m-%d"), ()):
+            if duplicate_evidence or (receipt and existing.receipt_number):
+                # Two different receipts are two different transactions.
+                continue
             matched: list[str] = []
             if existing.description.casefold() == transaction.description.casefold():
                 matched.append("description")
@@ -658,6 +670,12 @@ def _validate_apply_request(workbook_path: Path, preview: ChangePreview) -> tupl
     )
 
 
+def _same_amount(left: float | None, right: float | None) -> bool:
+    if left is None or right is None:
+        return left is None and right is None
+    return abs(left - right) < 0.005
+
+
 _LEDGER_COLUMNS = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID")
 
 
@@ -698,6 +716,10 @@ def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan:
                     target_row = sheet.max_row + 1
 
             _write_row_values(sheet, target_row, proposal.after)
+            receipt_column = next((cell.column for cell in sheet[header_rows[proposal.destination_sheet]]
+                                   if str(cell.value or "").strip().casefold() in ("receipt no", "receipt_no")), None)
+            if receipt_column and proposal.after.get("Receipt No"):
+                sheet.cell(target_row, receipt_column).value = str(proposal.after["Receipt No"])
 
             if proposal.destination_row == 0 and not proposal.after.get("Transaction ID"):
                 sheet.cell(target_row, 8).value = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{preview.source_fingerprint}|{target_row}|{proposal.after.get('Description', '')}"))

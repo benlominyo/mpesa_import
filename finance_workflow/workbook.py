@@ -59,6 +59,7 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
             header_row = schema.header_rows[sheet_name]
             column_numbers = {name: number for name, number in schema.required_columns.items()}
             tx_column = next((cell.column for cell in sheet[header_row] if str(cell.value or "").strip().casefold() in ("transaction id", "transaction_id")), None)
+            receipt_column = next((cell.column for cell in sheet[header_row] if str(cell.value or "").strip().casefold() in ("receipt no", "receipt_no")), None)
 
             for source_row in range(header_row + 1, sheet.max_row + 1):
                 values = {name: sheet.cell(source_row, column_numbers[name]).value for name in column_numbers}
@@ -130,6 +131,8 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
                     ))
 
                 transaction_id = str(sheet.cell(source_row, tx_column).value).strip() if tx_column and sheet.cell(source_row, tx_column).value is not None else None
+                receipt_value = sheet.cell(source_row, receipt_column).value if receipt_column else None
+                receipt_number = str(receipt_value).strip() or None if receipt_value is not None else None
 
                 if month:
                     month_matches = month.casefold() == sheet_name.casefold()
@@ -163,6 +166,7 @@ def read_snapshot(path: Path) -> WorkbookSnapshot:
                     source_row=source_row,
                     period=period,
                     transaction_id=transaction_id,
+                    receipt_number=receipt_number,
                 ))
     finally:
         workbook.close()

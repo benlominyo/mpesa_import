@@ -37,7 +37,7 @@ MONTHS = (
     "November",
     "December",
 )
-HEADERS = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID")
+HEADERS = ("Month", "Date", "Description", "Category", "Income", "Expenses", "Balance", "Transaction ID", "Receipt No")
 TABLE_LAST_ROW = 203
 VALIDATION_LAST_ROW = 1000
 
@@ -70,7 +70,7 @@ def _build_workbook() -> Workbook:
             for column in (5, 6, 7):
                 sheet.cell(row=row, column=column).number_format = "0.00"
 
-        table = Table(displayName=f"Ledger_{month}", ref=f"A3:H{TABLE_LAST_ROW}")
+        table = Table(displayName=f"Ledger_{month}", ref=f"A3:I{TABLE_LAST_ROW}")
         table.tableStyleInfo = TableStyleInfo(
             name="TableStyleMedium2",
             showFirstColumn=False,

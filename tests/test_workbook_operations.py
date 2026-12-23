@@ -708,3 +708,103 @@ def test_unparseable_date_is_skipped_not_crashing(tmp_path: Path, monkeypatch) -
     preview = preview_import(tmp_path / "statement.pdf", wb)
 
     assert preview.duplicate_candidates == ()
+
+
+# --- Receipt numbers (Receipt No column) ---
+
+from finance_workflow.template import create_finance_template
+
+
+def _receipt_row(monkeypatch, *, receipt: str | None, description: str, withdrawn: float, day: int = 5) -> None:
+    row = ParsedTransaction(
+        timestamp=_statement_datetime(2026, 1, day, 10, 30), description=description, status="Completed",
+        paid_in=None, withdrawn=withdrawn, balance=None, receipt_number=receipt,
+    )
+    monkeypatch.setattr(operations_module, "parse_statement",
+                        lambda *args, **kwargs: StatementParseResult(accepted_transactions=(row,)))
+
+
+def _template_with_ledger_row(path: Path, *, receipt: str | None, description: str, expense: float) -> Path:
+    create_finance_template(path)
+    book = load_workbook(path)
+    sheet = book["January"]
+    for column, value in enumerate(("January", _real_datetime(2026, 1, 5), description, None, None, expense), start=1):
+        sheet.cell(4, column).value = value
+    sheet.cell(4, 8).value = "tx-existing"
+    sheet.cell(4, 9).value = receipt
+    book.save(path)
+    return path
+
+
+def _receipt_append_preview(workbook: Path, receipt: str) -> ChangePreview:
+    after = {
+        "Month": "January", "Date": "2026-01-09", "Description": "Synthetic receipt row",
+        "Category": "Food", "Income": None, "Expenses": 10.0, "Balance": None, "Receipt No": receipt,
+    }
+    return ChangePreview(
+        source_fingerprint=workbook_fingerprint(workbook),
+        row_proposals=(RowProposal(destination_sheet="January", destination_row=0, after=after),),
+    )
+
+
+def test_applied_row_stores_receipt_and_snapshot_reads_it(tmp_path: Path) -> None:
+    (tmp_path / "data" / "workbooks").mkdir(parents=True)
+    wb = create_finance_template(tmp_path / "data" / "workbooks" / "finance.xlsx")
+
+    result = apply_preview(wb, _receipt_append_preview(wb, "SYN0001"), confirmed=True)
+
+    assert result.success
+    rows = read_snapshot(wb).transactions
+    assert [row.receipt_number for row in rows] == ["SYN0001"]
+
+
+def test_same_receipt_same_amount_is_certain_duplicate(tmp_path: Path, monkeypatch) -> None:
+    wb = _template_with_ledger_row(tmp_path / "finance.xlsx", receipt="SYN0001", description="Pay Bill to SYNTHETIC SHOP", expense=150.0)
+    _receipt_row(monkeypatch, receipt="syn0001", description="Different wording", withdrawn=-150.0, day=6)
+
+    preview = preview_import(tmp_path / "statement.pdf", wb)
+
+    assert [c.evidence for c in preview.duplicate_candidates] == ["receipt"]
+
+
+def test_charge_row_with_same_receipt_is_not_duplicate(tmp_path: Path, monkeypatch) -> None:
+    wb = _template_with_ledger_row(tmp_path / "finance.xlsx", receipt="SYN0001", description="Pay Bill to SYNTHETIC SHOP", expense=500.0)
+    _receipt_row(monkeypatch, receipt="SYN0001", description="Pay Bill Charge", withdrawn=-5.0)
+    charge = preview_import(tmp_path / "statement.pdf", wb)
+    _receipt_row(monkeypatch, receipt="SYN0001", description="Pay Bill to SYNTHETIC SHOP", withdrawn=-500.0)
+    payment = preview_import(tmp_path / "statement.pdf", wb)
+
+    assert charge.duplicate_candidates == ()
+    assert charge.row_proposals[0].after["Transaction ID"] != payment.row_proposals[0].after["Transaction ID"]
+
+
+def test_different_receipt_same_day_same_amount_is_not_duplicate(tmp_path: Path, monkeypatch) -> None:
+    wb = _template_with_ledger_row(tmp_path / "finance.xlsx", receipt="SYN0001", description="Airtime", expense=100.0)
+    _receipt_row(monkeypatch, receipt="SYN0002", description="Airtime", withdrawn=-100.0)
+
+    preview = preview_import(tmp_path / "statement.pdf", wb)
+
+    assert preview.duplicate_candidates == ()
+
+
+def test_transaction_id_is_stable_across_workbook_changes(tmp_path: Path, monkeypatch) -> None:
+    wb = _template_with_ledger_row(tmp_path / "finance.xlsx", receipt="SYN0001", description="Airtime", expense=100.0)
+    _receipt_row(monkeypatch, receipt="SYN0009", description="Synthetic shop", withdrawn=-42.0, day=12)
+    first = preview_import(tmp_path / "statement.pdf", wb)
+    book = load_workbook(wb)
+    book["January"]["C4"] = "Airtime edited"
+    book.save(wb)
+    second = preview_import(tmp_path / "statement.pdf", wb)
+
+    assert first.source_fingerprint != second.source_fingerprint
+    assert first.row_proposals[0].after["Transaction ID"] == second.row_proposals[0].after["Transaction ID"]
+
+
+def test_workbook_without_receipt_column_writes_nothing_extra(tmp_path: Path) -> None:
+    wb = create_supported_workbook(tmp_path / "data" / "workbooks" / "finance.xlsx")
+
+    result = apply_preview(wb, _receipt_append_preview(wb, "SYN0001"), confirmed=True)
+
+    assert result.success
+    sheet = load_workbook(wb)["January"]
+    assert all(sheet.cell(row, 9).value is None for row in range(1, sheet.max_row + 1))
