@@ -2,6 +2,8 @@
 
 /* Underline that grows left to right on hover or focus, and retracts to the right. */
 .nav-label, .lede a, .start-step a, .page-note a { position: relative; text-decoration: none; }
+/* Without the underline, weight marks in-prose links: ink on muted text alone is under 3:1. */
+.lede a, .page-note a { font-weight: 600; }
 .nav-label::after, .lede a::after, .start-step a::after, .page-note a::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: -2px; height: 1px;
   background: var(--ink); transform: scaleX(0); transform-origin: right;

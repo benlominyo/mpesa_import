@@ -132,6 +132,7 @@ migration workflow needs a dedicated, verified entry point before use.
 
 - `mpesa_import.py` — preview-only command-line entry point; apply happens in the browser app
 - `web/` — the browser app: sidebar navigation, a Get started checklist, Import, Organize, Ledger and Analytics
+- `web/public/fonts/` — bundled Source Serif 4 and Inter (Latin, variable woff2), each with its SIL Open Font License text; the app loads no web fonts
 - `finance_workflow/models.py` — shared transaction, issue, preview, and result types
 - `finance_workflow/schema.py` — workbook structure inspection
 - `finance_workflow/statement.py` — parsing of one explicitly selected statement
