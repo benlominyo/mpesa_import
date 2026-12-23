@@ -26,17 +26,18 @@ function contrast(a: string, b: string): number {
 }
 
 const SPEC: Record<string, string> = {
-  "--bg": "#0f1412", "--surface": "#171e1b", "--raised": "#1f2824", "--line": "#2e3a35",
-  "--ink": "#e8eee9", "--muted": "#9aa8a1", "--action": "#7fd1a8", "--suggest": "#8fb3ff",
-  "--warn": "#f0b660", "--danger": "#ff8a80", "--focus": "#ffd166",
+  "--bg": "#0b0b0c", "--surface": "#141416", "--raised": "#1c1c1f", "--line": "#2c2c30",
+  "--ink": "#f4f4f2", "--muted": "#a3a3a8", "--suggest": "#9db4ff",
+  "--warn": "#e8b75c", "--danger": "#ff8a80", "--focus": "#ffd166",
 };
 
 const PAIRS: [string, string][] = [
   ["--ink", "--bg"], ["--ink", "--surface"], ["--ink", "--raised"],
   ["--muted", "--bg"], ["--muted", "--surface"], ["--muted", "--raised"],
-  ["--bg", "--action"],
-  ["--action", "--bg"], ["--suggest", "--bg"], ["--warn", "--bg"], ["--danger", "--bg"],
-  ["--action", "--surface"], ["--suggest", "--surface"], ["--warn", "--surface"], ["--danger", "--surface"],
+  ["--bg", "--ink"],
+  ["--suggest", "--bg"], ["--warn", "--bg"], ["--danger", "--bg"],
+  ["--suggest", "--surface"], ["--warn", "--surface"], ["--danger", "--surface"],
+  ["--suggest", "--raised"], ["--warn", "--raised"], ["--danger", "--raised"],
 ];
 
 function files(dir: string, ext: string[]): string[] {
@@ -56,6 +57,11 @@ describe("design tokens", () => {
 
   it.each(PAIRS)("%s on %s meets 4.5:1", (fg, bg) => {
     expect(contrast(tokens[fg]!, tokens[bg]!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("defines no --action token and no rule uses it", () => {
+    const offenders = files(join(SRC, "styles"), [".css"]).filter((path) => readFileSync(path, "utf8").includes("--action"));
+    expect(offenders).toEqual([]);
   });
 
   it("no hex colors outside tokens.css", () => {

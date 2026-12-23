@@ -2,13 +2,13 @@
 .button {
   font: inherit;
   padding: 0.4rem 0.8rem;
-  border: 1px solid var(--action);
+  border: 1px solid var(--ink);
   border-radius: var(--radius-sm);
-  background: var(--action);
+  background: var(--ink);
   color: var(--bg);
   cursor: pointer;
 }
-.button.secondary { background: transparent; color: var(--action); }
+.button.secondary { background: transparent; color: var(--ink); }
 .button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .help-toggle {
@@ -30,7 +30,7 @@
 h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 .page-note { color: var(--muted); margin: 0 0 0.75rem; }
 .load-state { margin: 0.5rem 0; color: var(--muted); }
-.load-state[data-tone="ok"] { color: var(--action); }
+.load-state[data-tone="ok"] { color: var(--ink); font-weight: 600; }
 .load-state[data-tone="warn"] { color: var(--warn); font-weight: 600; }
 
 .search-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
@@ -73,7 +73,7 @@ h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
 .suggestion { border-left: 3px solid var(--suggest); padding: 0.2rem 0.5rem; color: var(--suggest); font-size: var(--text-sm); }
 .suggestion.abstained { border-left-color: var(--line); color: var(--muted); }
 .row-state { margin: 0 0 0.3rem; font-weight: 600; }
-.row-state[data-tone="ok"] { color: var(--action); }
+.row-state[data-tone="ok"] { color: var(--ink); font-weight: 600; }
 .row-state[data-tone="warn"] { color: var(--warn); }
 .row-state[data-tone="muted"] { color: var(--muted); }
 .duplicate-choice { border: 1px solid var(--warn); border-radius: var(--radius-sm); margin: 0 0 0.4rem; }
@@ -95,7 +95,7 @@ h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
 .combobox-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .combobox-list { position: absolute; z-index: 10; left: 0; right: 0; margin: 0; padding: 0; list-style: none; max-height: 14rem; overflow-y: auto; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .combobox-list li { padding: 0.35rem 0.6rem; cursor: pointer; }
-.combobox-list li[aria-selected="true"] { background: var(--action); color: var(--bg); }
+.combobox-list li[aria-selected="true"] { background: var(--ink); color: var(--bg); }
 .chips { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0 0 0.25rem; padding: 0; list-style: none; }
 .chip { display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.1rem 0.25rem 0.1rem 0.5rem; border: 1px solid var(--line); border-radius: 999px; }
 .chip button { border: 0; background: none; color: var(--muted); cursor: pointer; }
@@ -109,14 +109,14 @@ h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
 .ledger-edit-form fieldset { border: 0; padding: 0; margin: 0; }
 .ledger-edit-form .actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
 .form-status { margin: 0.5rem 0 0; color: var(--muted); }
-.form-status[data-tone="ok"] { color: var(--action); }
+.form-status[data-tone="ok"] { color: var(--ink); font-weight: 600; }
 .form-status[data-tone="warn"] { color: var(--warn); font-weight: 600; }
 
 .button { font-weight: 600; transition: background-color 120ms ease, border-color 120ms ease; }
 .button:hover:not(:disabled) { filter: brightness(1.08); }
 .button.secondary { border-color: var(--line); color: var(--ink); }
-.button.secondary:hover:not(:disabled) { border-color: var(--action); }
-.button.quiet { background: transparent; border-color: transparent; color: var(--action); }
+.button.secondary:hover:not(:disabled) { border-color: var(--ink); }
+.button.quiet { background: transparent; border-color: transparent; color: var(--ink); }
 .confirm-dialog { background: var(--surface); }
 .load-state[data-tone="error"], .form-status[data-tone="error"] { color: var(--danger); font-weight: 600; }
 
@@ -134,9 +134,9 @@ h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
   display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; margin-right: var(--space-1);
   border: 1px solid var(--line); border-radius: 50%; font-variant-numeric: tabular-nums;
 }
-.start-step[data-state="done"] .step-state { color: var(--action); }
-.start-step[data-state="done"] .step-state [aria-hidden] { border-color: var(--action); }
-.start-step[data-next] { border-color: var(--action); }
+.start-step[data-state="done"] .step-state { color: var(--ink); font-weight: 600; }
+.start-step[data-state="done"] .step-state [aria-hidden] { border-color: var(--ink); }
+.start-step[data-next] { border-color: var(--ink); }
 .step-title { margin: 0 0 var(--space-1); font-size: var(--text-lg); }
 .step-detail { margin: 0; color: var(--muted); }
 .start-note { color: var(--muted); max-width: 48rem; }
@@ -157,7 +157,7 @@ h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
   padding: 1px var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm);
   font-size: var(--text-sm); font-weight: 600; white-space: nowrap; color: var(--muted);
 }
-.status-chip[data-kind="approved"], .status-chip[data-kind="done"] { color: var(--action); border-color: var(--action); }
+.status-chip[data-kind="approved"], .status-chip[data-kind="done"] { color: var(--bg); background: var(--ink); border-color: var(--ink); }
 .status-chip[data-kind="pending"], .status-chip[data-kind="attention"], .status-chip[data-kind="duplicate"] { color: var(--warn); border-color: var(--warn); }
 .status-chip[data-kind="suggested"] { color: var(--suggest); border-color: var(--suggest); }
 
