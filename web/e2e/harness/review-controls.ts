@@ -1,4 +1,6 @@
-import "../../src/styles.css";
+import "../../src/styles/tokens.css";
+import "../../src/styles/base.css";
+import "../../src/styles/components.css";
 import { apiClient } from "../../src/api/client";
 import { createClassificationForm } from "../../src/features/review/classification_form";
 

@@ -1,34 +1,4 @@
 /* Component rules. Colors, spacing and radii come from tokens.css. */
-.app-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1rem;
-  padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--line);
-}
-.app-title { font-size: var(--text-lg); margin: 0; }
-.status-line { margin: 0; flex: 1 1 16rem; color: var(--muted); }
-.status-line[data-tone="ok"] { color: var(--action); }
-.status-line[data-tone="warn"] { color: var(--warn); font-weight: 600; }
-
-.app-nav {
-  display: flex;
-  gap: 0.25rem;
-  padding: 0 1rem;
-  border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-}
-.nav-link {
-  padding: 0.6rem 0.8rem;
-  color: var(--ink);
-  text-decoration: none;
-  border-bottom: 3px solid transparent;
-}
-.nav-link[aria-current="page"] { border-bottom-color: var(--action); font-weight: 600; }
-
-.app-main { padding: 1rem; max-width: 80rem; }
-
 .button {
   font: inherit;
   padding: 0.4rem 0.8rem;
