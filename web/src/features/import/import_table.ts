@@ -1,4 +1,5 @@
 import type { components } from "../../api/types";
+import { labelCells } from "../../components/table_labels";
 import { formatKes } from "../../format/money";
 import { createClassificationForm, type ClassificationForm } from "../review/classification_form";
 import type { ClassificationValues, DuplicateChoice } from "../review/review_state";
@@ -55,7 +56,7 @@ interface RowView {
 /** One table per preview. Controls are built once and synced in place. */
 export function createImportTable(preview: components["schemas"]["ImportPreview"], taxonomy: () => Taxonomy, drafts: DraftStore, labels: Labels, handlers: RowHandlers) {
   const table = document.createElement("table");
-  table.className = "import-table";
+  table.className = "import-table responsive";
   const caption = table.createCaption();
   const head = table.createTHead().insertRow();
   for (const name of ["Select", "Date", "Description", "Amount", "Suggestion", "Your decision"]) {
@@ -161,6 +162,7 @@ export function createImportTable(preview: components["schemas"]["ImportPreview"
       view.state.dataset.tone = skipped ? "muted" : isUnresolved(review, row) ? "warn" : "ok";
     }
     caption.textContent = `Statement rows: showing ${shown.size} of ${review.preview.rows.length}`;
+    labelCells(table);
   };
 
   return { element: table, sync };

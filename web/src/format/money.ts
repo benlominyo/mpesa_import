@@ -20,3 +20,11 @@ export function parseKesToMinor(text: string): number | null | "invalid" {
   const minor = Number(whole.replaceAll(",", "") + cents.padEnd(2, "0"));
   return Number.isSafeInteger(minor) ? minor : "invalid";
 }
+
+/** "+KES 1,000.00", "−KES 125.50" (U+2212 minus), both joined with " / ", or "—" when the row has neither. */
+export function formatSignedKes(incomeMinor: number | null, expenseMinor: number | null): string {
+  const parts: string[] = [];
+  if (incomeMinor !== null) parts.push(`+${formatKes(incomeMinor)}`);
+  if (expenseMinor !== null) parts.push(`−${formatKes(expenseMinor)}`);
+  return parts.length ? parts.join(" / ") : "—";
+}

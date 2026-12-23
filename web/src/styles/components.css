@@ -49,23 +49,6 @@ h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 .field { display: grid; gap: 0.15rem; margin-bottom: 0.5rem; }
 .field label { font-weight: 600; }
 
-/* Narrow screens: each ledger row becomes a labelled block, text stays readable. */
-@media (max-width: 720px) {
-  .ledger-table thead { position: absolute; left: -9999px; }
-  .ledger-table tr { display: block; border-bottom: 2px solid var(--line); padding: 0.4rem 0; }
-  .ledger-table td { display: grid; grid-template-columns: 7rem 1fr; border: 0; padding: 0.15rem 0.25rem; }
-  .ledger-table td.amount { text-align: left; }
-  .ledger-table td::before { font-weight: 600; color: var(--muted); }
-  .ledger-table td:nth-child(1)::before { content: "Date"; }
-  .ledger-table td:nth-child(2)::before { content: "Description"; }
-  .ledger-table td:nth-child(3)::before { content: "Purpose"; }
-  .ledger-table td:nth-child(4)::before { content: "Flow"; }
-  .ledger-table td:nth-child(5)::before { content: "Merchant"; }
-  .ledger-table td:nth-child(6)::before { content: "Tags"; }
-  .ledger-table td:nth-child(7)::before { content: "Income"; }
-  .ledger-table td:nth-child(8)::before { content: "Expense"; }
-  .ledger-table td:nth-child(9)::before { content: "Review"; }
-}
 
 h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
 .upload-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
@@ -101,11 +84,6 @@ h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
 .confirm-dialog::backdrop { background: var(--overlay); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
 
-@media (max-width: 720px) {
-  .import-table thead { position: absolute; left: -9999px; }
-  .import-table tr, .import-table td { display: block; }
-  .import-table td.amount { text-align: left; }
-}
 
 
 .analytics-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.25rem 1rem; align-items: start; }
@@ -182,3 +160,26 @@ h3 { font-size: 1rem; margin: 0.75rem 0 0.4rem; }
 .status-chip[data-kind="approved"], .status-chip[data-kind="done"] { color: var(--action); border-color: var(--action); }
 .status-chip[data-kind="pending"], .status-chip[data-kind="attention"], .status-chip[data-kind="duplicate"] { color: var(--warn); border-color: var(--warn); }
 .status-chip[data-kind="suggested"] { color: var(--suggest); border-color: var(--suggest); }
+
+/* Tables: sticky header, tabular amounts, long text wraps instead of pushing columns. */
+.responsive { width: 100%; border-collapse: collapse; }
+.responsive caption { text-align: left; color: var(--muted); padding: var(--space-1) 0; }
+.responsive th, .responsive td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.responsive thead th {
+  position: sticky; top: 0; z-index: 1; background: var(--raised);
+  font-size: var(--text-sm); font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line);
+}
+.responsive tbody tr { min-height: 2.5rem; }
+.responsive tbody tr:hover { background: var(--surface); }
+.responsive td { overflow-wrap: anywhere; }
+.responsive th.amount, .responsive td.amount { text-align: right; white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 48rem) {
+  .responsive thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .responsive, .responsive tbody, .responsive tr, .responsive td { display: block; }
+  .responsive tr { padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
+  .responsive td { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: var(--space-2); border: 0; padding: var(--space-1) var(--space-2); }
+  .responsive td::before { content: attr(data-label); font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
+  .responsive td.amount { text-align: left; }
+  .responsive td.actions-cell .button { min-height: 44px; }
+}

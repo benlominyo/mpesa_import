@@ -1,10 +1,11 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
 import { createPageHeader } from "../../components/page_header";
 import { createStatusChip } from "../../components/status_chip";
+import { labelCells } from "../../components/table_labels";
 import type { components } from "../../api/types";
 import { createDraftList } from "../../components/draft_list";
 import { helpDisclosure } from "../../components/help_disclosure";
-import { formatKes } from "../../format/money";
+import { formatSignedKes } from "../../format/money";
 import { createDraftStore, purposesHeldByOthers } from "../../state/taxonomy_drafts";
 import { suggestionValues } from "../import/bulk_review";
 import { describeEntry, labelsFor } from "../import/import_page";
@@ -78,7 +79,7 @@ export function createOrganizePage(client: ApiClient = apiClient) {
     "Matches text in the description. Needs labels shows groups with unlabelled rows; All groups also shows labelled ones.", searchInput);
   search.append(searchLabel, searchInput, searchButton, filterLabel, filterSelect, searchHelp.button, searchHelp.panel);
 
-  const table = el("table", "ledger-table organize-table");
+  const table = el("table", "ledger-table organize-table responsive");
   const caption = table.createCaption();
   caption.textContent = "Description groups";
   const headRow = table.createTHead().insertRow();
@@ -200,7 +201,7 @@ export function createOrganizePage(client: ApiClient = apiClient) {
       tr.insertCell().textContent = String(g.count);
       const spend = tr.insertCell();
       spend.className = "amount";
-      spend.textContent = formatKes(g.expense_minor);
+      spend.textContent = formatSignedKes(g.income_minor || null, g.expense_minor || null);
       const current = tr.insertCell();
       if (g.status === "unlabeled") current.textContent = currentText(g);
       else current.append(createStatusChip(g.mixed || g.status === "partial" ? "attention" : "approved", currentText(g)));
@@ -227,6 +228,7 @@ export function createOrganizePage(client: ApiClient = apiClient) {
         cell.append(use);
       }
     }
+    labelCells(table);
   };
 
   /**

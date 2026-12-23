@@ -29,3 +29,15 @@ test("rejects malformed KES text", () => {
     expect(parseKesToMinor(text)).toBe("invalid");
   }
 });
+
+import { formatSignedKes } from "../src/format/money";
+
+test("signed KES marks income with + and expenses with a true minus", () => {
+  expect(formatSignedKes(100000, null)).toBe(`+${formatKes(100000)}`);
+  expect(formatSignedKes(null, 12550)).toBe(`−${formatKes(12550)}`);
+  expect(formatSignedKes(500, 200)).toBe(`+${formatKes(500)} / −${formatKes(200)}`);
+  expect(formatSignedKes(null, null)).toBe("—");
+  expect(formatSignedKes(0, null)).toBe(`+${formatKes(0)}`);
+  expect(formatSignedKes(null, 1000000000)).toBe(`−${formatKes(1000000000)}`);
+  expect(formatSignedKes(null, 1000000000)).toContain("10,000,000.00");
+});
