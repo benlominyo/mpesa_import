@@ -1,5 +1,6 @@
 import type { components } from "../../api/types";
-import { formatKes } from "../../format/money";
+import { createStatusChip } from "../../components/status_chip";
+import { formatSignedKes } from "../../format/money";
 
 type Row = components["schemas"]["TransactionRow"];
 
@@ -11,6 +12,7 @@ export function rowLabel(index: number, row: Row): string {
   return `row ${index + 1}, ${row.date_iso}`;
 }
 const AMOUNT_COLUMNS = new Set([6, 7]);
+const REVIEW_COLUMN = 8;
 
 function cells(row: Row): string[] {
   return [
@@ -22,8 +24,8 @@ function cells(row: Row): string[] {
     row.flow ?? "—",
     row.merchant ?? "—",
     row.tag_names.length ? row.tag_names.join(", ") : "—",
-    formatKes(row.income_minor),
-    formatKes(row.expense_minor),
+    formatSignedKes(row.income_minor, null),
+    formatSignedKes(null, row.expense_minor),
     row.review_status === "owner-approved" ? "Approved" : "Pending review",
   ];
 }
@@ -32,7 +34,7 @@ function cells(row: Row): string[] {
 export function createLedgerTable(onEdit?: (row: Row, index: number) => void) {
   let current: Row[] = [];
   const table = document.createElement("table");
-  table.className = "ledger-table";
+  table.className = "ledger-table responsive";
   const caption = table.createCaption();
   caption.textContent = "Ledger transactions";
   const headRow = table.createTHead().insertRow();
@@ -54,10 +56,19 @@ export function createLedgerTable(onEdit?: (row: Row, index: number) => void) {
       tr.dataset.review = row.review_status;
       cells(row).forEach((text, col) => {
         const cell = tr.cells[col] ?? tr.insertCell();
+        cell.dataset.label = COLUMNS[col]!;
         if (AMOUNT_COLUMNS.has(col)) cell.className = "amount";
-        if (cell.textContent !== text) cell.textContent = text;
+        if (col === REVIEW_COLUMN) {
+          const kind = row.review_status === "owner-approved" ? "approved" : "pending";
+          if (cell.dataset.kind !== kind) {
+            cell.dataset.kind = kind;
+            cell.replaceChildren(createStatusChip(kind, text));
+          }
+        } else if (cell.textContent !== text) cell.textContent = text;
       });
       const actionCell = tr.cells[ACTION_COLUMN] ?? tr.insertCell();
+      actionCell.dataset.label = COLUMNS[ACTION_COLUMN]!;
+      actionCell.className = "actions-cell";
       if (onEdit) {
         let button = actionCell.querySelector("button");
         if (!button) {

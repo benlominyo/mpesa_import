@@ -1,8 +1,11 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
+import { createPageHeader } from "../../components/page_header";
+import { createStatusChip } from "../../components/status_chip";
+import { labelCells, scrollRegion } from "../../components/table_labels";
 import type { components } from "../../api/types";
 import { createDraftList } from "../../components/draft_list";
 import { helpDisclosure } from "../../components/help_disclosure";
-import { formatKes } from "../../format/money";
+import { formatSignedKes } from "../../format/money";
 import { createDraftStore, purposesHeldByOthers } from "../../state/taxonomy_drafts";
 import { suggestionValues } from "../import/bulk_review";
 import { describeEntry, labelsFor } from "../import/import_page";
@@ -44,8 +47,7 @@ function button(text: string, secondary = false) {
 export function createOrganizePage(client: ApiClient = apiClient) {
   const element = el("section", "organize-page");
   element.setAttribute("aria-labelledby", "organize-heading");
-  const heading = el("h2", undefined, "Organize");
-  heading.id = "organize-heading";
+  const heading = createPageHeader({ id: "organize-heading", title: "Organize", lede: "Label rows that share a description, all at once." });
   const note = el("p", "page-note",
     "Rows with the same description form a group. Choose values once, check them, then apply them to every row in the selected groups.");
 
@@ -77,12 +79,12 @@ export function createOrganizePage(client: ApiClient = apiClient) {
     "Matches text in the description. Needs labels shows groups with unlabelled rows; All groups also shows labelled ones.", searchInput);
   search.append(searchLabel, searchInput, searchButton, filterLabel, filterSelect, searchHelp.button, searchHelp.panel);
 
-  const table = el("table", "ledger-table organize-table");
+  const table = el("table", "ledger-table organize-table responsive");
   const caption = table.createCaption();
   caption.textContent = "Description groups";
   const headRow = table.createTHead().insertRow();
-  for (const name of ["Select", "Description", "Rows", "Spend", "Current values", "Suggestion"]) {
-    const th = el("th", name === "Spend" ? "amount" : undefined, name);
+  for (const name of ["Select", "Description", "Rows", "Amount", "Current values", "Suggestion"]) {
+    const th = el("th", name === "Amount" ? "amount" : undefined, name);
     th.scope = "col";
     headRow.append(th);
   }
@@ -126,7 +128,7 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   limitNote.setAttribute("role", "status");
   panel.append(panelHeading, selectedCount, form.element, draftList.element, summary, issues, replaceNote, limitNote, check, apply, reload);
 
-  controls.append(search, table, pager, panel);
+  controls.append(search, scrollRegion(table), pager, panel);
   element.append(heading, note, message, unidentified, controls);
 
   let state: OrganizeState | null = null;
@@ -199,8 +201,10 @@ export function createOrganizePage(client: ApiClient = apiClient) {
       tr.insertCell().textContent = String(g.count);
       const spend = tr.insertCell();
       spend.className = "amount";
-      spend.textContent = formatKes(g.expense_minor);
-      tr.insertCell().textContent = currentText(g);
+      spend.textContent = formatSignedKes(g.income_minor || null, g.expense_minor || null);
+      const current = tr.insertCell();
+      if (g.status === "unlabeled") current.textContent = currentText(g);
+      else current.append(createStatusChip(g.mixed || g.status === "partial" ? "attention" : "approved", currentText(g)));
       const cell = tr.insertCell();
       const s = g.suggestion;
       const box2 = el("div", s ? "suggestion" : "suggestion abstained");
@@ -224,6 +228,7 @@ export function createOrganizePage(client: ApiClient = apiClient) {
         cell.append(use);
       }
     }
+    labelCells(table);
   };
 
   /**

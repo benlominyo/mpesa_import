@@ -1,6 +1,8 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
+import { scrollRegion } from "../../components/table_labels";
 import type { components } from "../../api/types";
 import { helpDisclosure } from "../../components/help_disclosure";
+import { createPageHeader } from "../../components/page_header";
 import { appStore } from "../../state/app_state";
 import { createLedgerEditForm } from "./ledger_edit_form";
 import { createLedgerTable, rowLabel } from "./ledger_table";
@@ -16,13 +18,11 @@ export function createLedgerPage(client: ApiClient = apiClient) {
   element.className = "ledger-page";
   element.setAttribute("aria-labelledby", "ledger-heading");
 
-  const heading = document.createElement("h2");
-  heading.id = "ledger-heading";
-  heading.textContent = "Ledger";
+  const heading = createPageHeader({ id: "ledger-heading", title: "Ledger", lede: "Your transactions. Edit a row's date, description or amounts." });
 
   const note = document.createElement("p");
   note.className = "page-note";
-  note.append("Edit a row's date, description or amounts with its Edit button. Set Purpose, Flow, Merchant or Tags on the ");
+  note.append("Set Purpose, Flow, Merchant or Tags on the ");
   const organize = document.createElement("a");
   organize.href = "#organize";
   organize.textContent = "Organize";
@@ -98,7 +98,8 @@ export function createLedgerPage(client: ApiClient = apiClient) {
   next.textContent = "Next page";
   pager.append(prev, pageText, next);
 
-  element.append(heading, note, search, state, editRegion, table.element, pager);
+  const tableRegion = scrollRegion(table.element);
+  element.append(heading, note, search, state, editRegion, tableRegion, pager);
 
   let page = 1;
   let query = "";
@@ -114,14 +115,14 @@ export function createLedgerPage(client: ApiClient = apiClient) {
       if (mine !== request) return;
       const pages = Math.max(1, Math.ceil(result.total / PAGE_SIZE));
       table.update(result.items, `Ledger transactions, page ${result.page} of ${pages}`);
-      table.element.hidden = result.items.length === 0;
+      tableRegion.hidden = result.items.length === 0;
       pageText.textContent = `Page ${result.page} of ${pages} · ${result.total} rows`;
       prev.disabled = page <= 1;
       next.disabled = page >= pages;
       if (result.total === 0) {
         state.textContent = query
           ? "No transactions match this search."
-          : "No transactions in the index. Refresh from the workbook to load them.";
+          : "No transactions yet. Import a statement to add rows.";
         state.dataset.tone = "muted";
       } else {
         state.textContent = `${done ? `${done} ` : ""}Showing ${result.items.length} of ${result.total} transactions.`;
