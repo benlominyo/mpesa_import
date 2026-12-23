@@ -225,6 +225,16 @@ count. On a phone, open the pages with **Menu**.
    same M-Pesa Receipt No and amount as a ledger row: it was almost certainly
    imported already, so choose Skip. A transaction charge shares its payment's
    Receipt No but has its own amount, so it is not flagged.
+
+   **Import in rounds.** You do not have to decide every row at once. Approve
+   about 10 rows across 2–3 Purposes, and give repeat payees a Merchant. Select
+   those rows and choose **Import only selected rows**; the rest are marked
+   **Leave out for now**. Save and apply. Then choose **Continue with the
+   left-out rows**: the same statement is previewed again, rows already in the
+   ledger start as Skip, and the rest show suggestions learned from what you
+   just applied. Accept the good suggestion groups and repeat. Model
+   suggestions appear once the ledger has at least 2 different Purposes and the
+   model is at least 75% sure; a Merchant rule suggests at once.
 3. **Analytics** shows Trends and Unusual expenses for the whole ledger, and
    monthly totals for a chosen month. Choose a Food Purpose group and four
    different Flows to see the food share.

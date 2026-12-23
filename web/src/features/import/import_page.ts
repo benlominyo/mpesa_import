@@ -11,7 +11,7 @@ import { confirmAction } from "./apply_confirmation";
 import { batchSummary, groupBySuggestion, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
 import { describeValues, createImportTable, type Labels } from "./import_table";
 import {
-  applyAllowed, applyBatch, createImportState, draftsChanged, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setLeftOut, setRow, stageDecisions,
+  applyAllowed, applyBatch, createImportState, draftsChanged, importOnlySelected, includeAll, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setLeftOut, setRow, stageDecisions,
   type ImportReviewState,
 } from "./import_state";
 
@@ -99,15 +99,17 @@ export function createImportPage(client: ApiClient = apiClient) {
   let filter: RowFilter = "all";
   let render: (() => void) | null = null;
   let unsubscribeDrafts: (() => void) | null = null;
+  // shortcut: the File is kept in memory (never storage) so Continue can re-preview it; cleared on the next upload.
+  let statement: File | null = null;
 
   const say = (text: string, tone: "ok" | "warn" | "muted") => {
     message.textContent = text;
     message.dataset.tone = tone;
   };
 
-  const showReview = (initial: ImportReviewState, tax: Taxonomy) => {
+  const showReview = (initial: ImportReviewState, tax: Taxonomy, startFilter: RowFilter = "all") => {
     state = initial;
-    filter = "all";
+    filter = startFilter;
     const drafts = initial.drafts;
     const withDrafts = () => drafts.withDrafts(tax);
     const labels = labelsFor(withDrafts);
@@ -127,7 +129,9 @@ export function createImportPage(client: ApiClient = apiClient) {
     const stage = button("Save decisions");
     const apply = button("Apply reviewed rows");
     const applyNote = el("p", "help-text");
-    summary.append(summaryHeading, counts, stage, apply, applyNote);
+    const continueRound = button("Continue");
+    continueRound.hidden = true;
+    summary.append(summaryHeading, counts, stage, apply, applyNote, continueRound);
 
     // Batch tools
     const batch = el("section", "batch");
@@ -162,7 +166,9 @@ export function createImportPage(client: ApiClient = apiClient) {
     const selectShown = button("Select all shown rows", true);
     const clearSelection = button("Clear selection", true);
     const setBatch = button("Set these values on selected rows");
-    batch.append(batchHeading, groups, selectedCount, selectShown, clearSelection, batchForm.element, setBatch);
+    const onlySelected = button("Import only selected rows", true);
+    const includeEvery = button("Include all rows", true);
+    batch.append(batchHeading, groups, selectedCount, selectShown, clearSelection, onlySelected, includeEvery, batchForm.element, setBatch);
 
     // Filter
     const filterWrap = el("div", "filter");
@@ -202,7 +208,7 @@ export function createImportPage(client: ApiClient = apiClient) {
       const c = reviewCounts(state);
       counts.replaceChildren();
       for (const [term, value] of [
-        ["Rows to import", c.included], ["Skipped duplicates", c.skipped], ["Still need a decision", c.unresolved],
+        ["Rows to import", c.included], ["Skipped duplicates", c.skipped], ["Left out for later", c.leftOut], ["Still need a decision", c.unresolved],
         ["Accepted rule suggestions", c.rule], ["Accepted model suggestions", c.model], ["Chosen by you", c.manual],
       ] as const) counts.append(el("dt", undefined, term), el("dd", undefined, String(value)));
       const locked = !(state.phase === "editing" || state.phase === "staged");
@@ -212,11 +218,14 @@ export function createImportPage(client: ApiClient = apiClient) {
       applyNote.textContent = state.phase === "editing"
         ? "Save decisions first. The server then checks that every row is ready."
         : state.phase === "staged" && !state.canApply
-          ? "Apply stays off until every included row has an approved Purpose and every duplicate has Import or Skip."
+          ? "Apply stays off until every included row has an approved Purpose and every duplicate has Import or Skip. Leave out rows you want to do later."
           : "";
+      const left = state.phase === "applied" ? state.leftOutAfterApply : 0;
+      continueRound.hidden = left === 0;
+      continueRound.textContent = `Continue with the ${left} left-out ${left === 1 ? "row" : "rows"}`;
       selectedCount.textContent = `${state.selected.size} selected`;
       setBatch.disabled = locked || state.selected.size === 0;
-      selectShown.disabled = clearSelection.disabled = locked;
+      selectShown.disabled = clearSelection.disabled = onlySelected.disabled = includeEvery.disabled = locked;
       batchForm.element.disabled = locked;
       draftList.setDisabled(locked);
       filterSelect.value = filter;
@@ -231,6 +240,11 @@ export function createImportPage(client: ApiClient = apiClient) {
     selectShown.addEventListener("click", () => update((s) => selectRows(s,
       [...table.element.tBodies[0]!.rows].filter((tr) => !tr.hidden).map((tr) => tr.dataset.transactionId!), true), false));
     clearSelection.addEventListener("click", () => update((s) => selectRows(s, s.selected, false), false));
+    onlySelected.addEventListener("click", () => update(importOnlySelected));
+    includeEvery.addEventListener("click", () => update(includeAll));
+    continueRound.addEventListener("click", () => {
+      if (statement) void loadPreview(statement, true);
+    });
     setBatch.addEventListener("click", async () => {
       if (!state) return;
       const values = batchForm.values();
@@ -265,6 +279,7 @@ export function createImportPage(client: ApiClient = apiClient) {
         lines: [
           `${c.included} ${c.included === 1 ? "row" : "rows"} will be added to the workbook.`,
           `${c.skipped} skipped ${c.skipped === 1 ? "duplicate is" : "duplicates are"} left out.`,
+          ...(c.leftOut > 0 ? [`${c.leftOut} left out for later.`] : []),
           "A backup is taken first. Close the workbook in Excel before you apply.",
         ],
         confirmLabel: "Apply to workbook",
@@ -294,25 +309,36 @@ export function createImportPage(client: ApiClient = apiClient) {
     render?.();
   };
 
-  upload.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const chosen = file.files?.[0];
-    if (!chosen) return;
-    fileInfo.textContent = `${chosen.name} · ${formatSize(chosen.size)}`;
+  /** Builds a preview; a continued round re-trains suggestions on the rows just applied and shows what still needs a decision. */
+  const loadPreview = async (chosen: File, continuing: boolean) => {
     submit.disabled = true;
     say("Reading the statement…", "muted");
     try {
       taxonomy = await client.taxonomy();
       const preview = await client.createPreview(chosen);
-      showReview(createImportState(preview), taxonomy);
-      say(`Preview ready: ${preview.rows.length} ${preview.rows.length === 1 ? "row" : "rows"} to review.`, "ok");
+      const next = createImportState(preview);
+      showReview(next, taxonomy, continuing ? "unresolved" : "all");
+      if (continuing) {
+        const n = reviewCounts(next).unresolved;
+        say(`Preview ready: ${n} ${n === 1 ? "row needs" : "rows need"} a decision. Rows already in the ledger are set to Skip.`, "ok");
+      } else {
+        say(`Preview ready: ${preview.rows.length} ${preview.rows.length === 1 ? "row" : "rows"} to review.`, "ok");
+      }
     } catch (error) {
       say(error instanceof ApiProblem ? error.message : "The local API could not be reached.", "warn");
     } finally {
-      // Drop the file reference so the bytes are not kept in the page.
-      upload.reset();
       submit.disabled = false;
     }
+  };
+
+  upload.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const chosen = file.files?.[0];
+    if (!chosen) return;
+    statement = chosen;
+    fileInfo.textContent = `${chosen.name} · ${formatSize(chosen.size)}`;
+    upload.reset();
+    await loadPreview(chosen, false);
   });
 
   return { element, load: async () => {} };

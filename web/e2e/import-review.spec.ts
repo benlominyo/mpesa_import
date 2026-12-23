@@ -111,3 +111,40 @@ test("on a phone, the row filter hides the rows it filters out", async ({ page }
   await expect(page.locator(".import-table tbody tr:visible")).toHaveCount(1);
   await expect(row(page, "Synthetic groceries")).toBeVisible();
 });
+
+async function approveTransport(page: Page, description: string) {
+  await row(page, description).getByRole("checkbox", { name: /^Select/ }).check();
+  const batch = page.locator(".batch");
+  await batch.getByRole("combobox", { name: "Purpose (required)" }).fill("Household › Transport");
+  await page.getByRole("option", { name: "Household › Transport" }).click();
+  await batch.getByRole("button", { name: "Set these values on selected rows" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Set on 1 row" }).click();
+}
+
+async function saveAndApplyOne(page: Page) {
+  await page.getByRole("button", { name: "Save decisions" }).click();
+  await expect(page.locator(".load-state")).toHaveText("Decisions staged. Review the summary, then apply.");
+  await page.getByRole("button", { name: "Apply 1 reviewed row" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Apply to workbook" }).click();
+}
+
+test("import in two rounds", async ({ page }) => {
+  await openPreview(page);
+  // Round 1: one approved row; the rest left out for later.
+  await row(page, "Synthetic groceries").getByLabel("Skip").check();
+  await approveTransport(page, "Synthetic market stall");
+  await page.getByRole("button", { name: "Import only selected rows" }).click();
+  await expect(row(page, "Synthetic bus fare")).toHaveClass(/left-out/);
+  await saveAndApplyOne(page);
+  await expect(page.locator(".load-state")).toHaveText("Applied 1 row to the workbook, skipped 1 and left out 1 for later.");
+
+  // Round 2: same statement, no new upload; the applied row is already in the ledger.
+  await page.getByRole("button", { name: "Continue with the 1 left-out row" }).click();
+  await expect(page.locator(".load-state")).toHaveText("Preview ready: 2 rows need a decision. Rows already in the ledger are set to Skip.");
+  await page.locator("#row-filter").selectOption("all");
+  await expect(row(page, "Synthetic market stall").getByText("Skipped: this row will not be imported.")).toBeVisible();
+  await row(page, "Synthetic groceries").getByLabel("Skip").check();
+  await approveTransport(page, "Synthetic bus fare");
+  await saveAndApplyOne(page);
+  await expect(page.locator(".load-state")).toHaveText("Applied 1 row to the workbook and skipped 2.");
+});
