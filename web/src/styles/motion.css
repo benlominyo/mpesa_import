@@ -36,6 +36,11 @@ body[data-scrolled] .brand { opacity: .6; }
 }
 body[data-scrolled] .page-bar { opacity: 1; transform: none; }
 
+/* Tabbing backwards scrolls focus to the top edge; keep it below the page bar. */
+@media (min-width: 48rem) {
+  html { scroll-padding-top: 3rem; }
+}
+
 /* Page enter on route change. */
 @keyframes page-enter { from { opacity: 0; transform: translateY(6px); } }
 main[data-enter] > * { animation: page-enter var(--dur-base) var(--ease-fluid); }

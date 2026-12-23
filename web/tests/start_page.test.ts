@@ -31,6 +31,16 @@ describe("get started page", () => {
     expect(steps[2]!.textContent).toContain("Do step 1 first");
   });
 
+  it("never tells step 1 to wait for step 1", async () => {
+    appStore.set({ status: null, statusError: "The local API could not be reached." });
+    const page = createStartPage({ client, refresh: async () => undefined });
+    document.body.replaceChildren(page.element);
+    await page.load();
+    const first = page.element.querySelector(".start-step")!;
+    expect(first.textContent).not.toContain("Do step 1 first");
+    expect(first.textContent).toContain("Waiting for the workbook");
+  });
+
   it("puts Refresh below the list and keeps focus on it after Refresh", async () => {
     appStore.set({ status: null, statusError: null });
     const refresh = vi.fn(async () => {

@@ -10,6 +10,10 @@ describe("motion.css", () => {
     expect(MOTION).toMatch(/\.lede a, \.page-note a \{[^}]*font-weight: 600/);
   });
 
+  it("keeps focused controls clear of the sticky page bar on wide screens", () => {
+    expect(MOTION).toMatch(/@media \(min-width: 48rem\) \{\s*html \{ scroll-padding-top: 3rem; \}/);
+  });
+
   it("never transitions all properties", () => {
     expect(MOTION).not.toMatch(/transition:\s*all/);
   });

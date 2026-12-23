@@ -15,7 +15,7 @@ function stepItem(step: StartStep, index: number): HTMLLIElement {
   const glyph = document.createElement("span");
   glyph.setAttribute("aria-hidden", "true");
   glyph.textContent = step.done ? "✓" : String(index + 1);
-  state.append(glyph, document.createTextNode(step.done ? " Done" : step.available ? " To do" : " Do step 1 first"));
+  state.append(glyph, document.createTextNode(step.done ? " Done" : step.available ? " To do" : index === 0 ? " Waiting for the workbook" : " Do step 1 first"));
 
   const title = document.createElement("h2");
   title.className = "step-title";
