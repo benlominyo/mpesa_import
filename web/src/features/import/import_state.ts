@@ -12,6 +12,8 @@ export type Phase = "editing" | "saving" | "staged" | "applying" | "applied" | "
 export interface RowChoice {
   values: ClassificationValues;
   approved: boolean;
+  /** Left out of this apply; it comes back on the next preview of the statement. */
+  leftOut: boolean;
 }
 
 /** Review state for one preview. In memory only, and never written to browser storage. */
@@ -27,9 +29,19 @@ export interface ImportReviewState {
   phase: Phase;
   canApply: boolean;
   message: string | null;
+  /** Rows the last confirmed apply left out; 0 until an apply succeeds. */
+  leftOutAfterApply: number;
 }
 
 const EMPTY: ClassificationValues = { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null };
+
+/** Evidence that proves the row is already in the ledger; a fuzzy date match does not. */
+const IN_LEDGER = ["receipt", "transaction id"];
+
+function startingDuplicate(row: Preview["rows"][number]): DuplicateChoice | null {
+  if (row.duplicate_decision !== null) return row.duplicate_decision;
+  return row.duplicate_candidate && row.duplicate_evidence.some((e) => IN_LEDGER.includes(e)) ? "skip" : null;
+}
 
 /** Rows start from the owner's staged decision only. A suggestion never pre-fills a choice. */
 export function createImportState(preview: Preview, drafts: DraftStore = createDraftStore()): ImportReviewState {
@@ -37,11 +49,13 @@ export function createImportState(preview: Preview, drafts: DraftStore = createD
   const rows = new Map<string, RowChoice>();
   for (const row of preview.rows) {
     const d = row.decision;
+    const duplicate = startingDuplicate(row);
     rows.set(row.transaction_id, {
       values: d
-        ? { purposeLeafId: d.purpose_leaf_id, flowId: d.flow_id, tagIds: [...d.tag_ids], merchantId: d.merchant_id, duplicate: row.duplicate_decision }
-        : { ...EMPTY, duplicate: row.duplicate_decision },
-      approved: Boolean(d?.owner_approved && d.purpose_leaf_id),
+        ? { purposeLeafId: d.purpose_leaf_id, flowId: d.flow_id, tagIds: [...d.tag_ids], merchantId: d.merchant_id, duplicate }
+        : { ...EMPTY, duplicate },
+      approved: Boolean(d?.owner_approved && d.purpose_leaf_id) && duplicate !== "skip",
+      leftOut: row.left_out,
     });
   }
   return {
@@ -55,6 +69,7 @@ export function createImportState(preview: Preview, drafts: DraftStore = createD
     phase: "editing",
     canApply: preview.can_apply,
     message: null,
+    leftOutAfterApply: 0,
   };
 }
 
@@ -69,9 +84,9 @@ function edited(state: ImportReviewState, rows: Map<string, RowChoice>): ImportR
   return { ...state, rows, phase: "editing", canApply: false, message: null };
 }
 
-function choice(values: ClassificationValues, approved: boolean): RowChoice {
+function choice(values: ClassificationValues, approved: boolean, leftOut = false): RowChoice {
   // Approval needs a Purpose, and a skipped duplicate is never approved.
-  return { values, approved: approved && values.purposeLeafId !== null && values.duplicate !== "skip" };
+  return { values, approved: approved && values.purposeLeafId !== null && values.duplicate !== "skip", leftOut };
 }
 
 const DRAFT_ID = /^(purpose|flow|tag|merchant)-[0-9a-f]{32}$/;
@@ -92,7 +107,7 @@ export function pruneDrafts(state: ImportReviewState): ImportReviewState {
       flowId: gone(v.flowId) ? null : v.flowId,
       merchantId: gone(v.merchantId) ? null : v.merchantId,
       tagIds: v.tagIds.filter((t) => !gone(t)),
-    }, row.approved));
+    }, row.approved, row.leftOut));
   }
   return changed ? edited(state, rows) : state;
 }
@@ -125,7 +140,7 @@ export function setRow(state: ImportReviewState, id: string, values: Classificat
   const current = state.rows.get(id);
   if (!current) throw new Error("Unknown preview row.");
   const rows = new Map(state.rows);
-  rows.set(id, choice({ ...values, duplicate: current.values.duplicate }, approved));
+  rows.set(id, choice({ ...values, duplicate: current.values.duplicate }, approved, current.leftOut));
   return edited(state, rows);
 }
 
@@ -137,7 +152,7 @@ export function applyBatch(state: ImportReviewState, values: ClassificationValue
   for (const id of state.selected) {
     const current = rows.get(id);
     if (!current) continue;
-    rows.set(id, choice({ ...values, tagIds: [...values.tagIds], duplicate: current.values.duplicate }, true));
+    rows.set(id, choice({ ...values, tagIds: [...values.tagIds], duplicate: current.values.duplicate }, true, current.leftOut));
   }
   return edited(state, rows);
 }
@@ -148,8 +163,31 @@ export function setDuplicate(state: ImportReviewState, id: string, duplicate: Du
   const current = state.rows.get(id);
   if (!row?.duplicate_candidate || !current) throw new Error("Only a duplicate candidate takes Import or Skip.");
   const rows = new Map(state.rows);
-  rows.set(id, choice({ ...current.values, duplicate }, current.approved));
+  rows.set(id, choice({ ...current.values, duplicate }, current.approved, current.leftOut));
   return edited(state, rows);
+}
+
+/** Approval and values are kept, so a row included again comes back as it was. */
+export function setLeftOut(state: ImportReviewState, ids: Iterable<string>, leftOut: boolean): ImportReviewState {
+  assertEditable(state);
+  const rows = new Map(state.rows);
+  for (const id of ids) {
+    const current = rows.get(id);
+    if (current) rows.set(id, { ...current, leftOut });
+  }
+  return edited(state, rows);
+}
+
+/** Selected rows are included; every other row is left out, except skipped duplicates, which stay skipped. */
+export function importOnlySelected(state: ImportReviewState): ImportReviewState {
+  assertEditable(state);
+  if (state.selected.size === 0) throw new Error("Select the rows to import first.");
+  const out = [...state.rows].filter(([id, r]) => !state.selected.has(id) && r.values.duplicate !== "skip").map(([id]) => id);
+  return setLeftOut(setLeftOut(state, state.selected, false), out, true);
+}
+
+export function includeAll(state: ImportReviewState): ImportReviewState {
+  return setLeftOut(state, state.rows.keys(), false);
 }
 
 export function markStale(state: ImportReviewState): ImportReviewState {
@@ -196,9 +234,12 @@ export function onApplyResult(state: ImportReviewState, result: ApplyResponse | 
   }
   const rows = result.included_count === 1 ? "1 row" : `${result.included_count} rows`;
   const refresh = result.refresh_required ? " The local index needs a refresh." : "";
+  const done = result.left_out_count > 0
+    ? `Applied ${rows} to the workbook, skipped ${result.skipped_count} and left out ${result.left_out_count} for later.`
+    : `Applied ${rows} to the workbook and skipped ${result.skipped_count}.`;
   return {
-    ...state, phase: "applied", canApply: false,
-    message: `Applied ${rows} to the workbook and skipped ${result.skipped_count}.${refresh}`,
+    ...state, phase: "applied", canApply: false, leftOutAfterApply: result.left_out_count,
+    message: `${done}${refresh}`,
   };
 }
 

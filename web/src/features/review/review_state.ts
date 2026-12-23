@@ -37,14 +37,15 @@ export function activePurposeLeaves(tree: Node[]): PurposeLeaf[] {
   return leaves;
 }
 
-export function buildImportDecision(rowId: string, values: ClassificationValues, approved: boolean): AssignmentDecision {
+export function buildImportDecision(rowId: string, values: ClassificationValues, approved: boolean, leftOut = false): AssignmentDecision {
   return {
     transaction_id: rowId,
     purpose_leaf_id: values.purposeLeafId,
     flow_id: values.flowId,
     tag_ids: [...values.tagIds],
     merchant_id: values.merchantId,
-    owner_approved: approved,
-    duplicate_decision: values.duplicate,
+    owner_approved: approved && !leftOut,
+    duplicate_decision: leftOut ? null : values.duplicate,
+    left_out: leftOut,
   };
 }

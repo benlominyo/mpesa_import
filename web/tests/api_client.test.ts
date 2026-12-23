@@ -49,6 +49,7 @@ describe("apiClient", () => {
           merchant_id: null,
           owner_approved: false,
           duplicate_decision: null,
+          left_out: false,
         },
       ],
     });
@@ -57,7 +58,7 @@ describe("apiClient", () => {
     expect(init.method).toBe("PUT");
     const sent = JSON.parse(init.body as string);
     expect(Object.keys(sent.decisions[0]).sort()).toEqual(
-      ["duplicate_decision", "flow_id", "merchant_id", "owner_approved", "purpose_leaf_id", "tag_ids", "transaction_id"],
+      ["duplicate_decision", "flow_id", "left_out", "merchant_id", "owner_approved", "purpose_leaf_id", "tag_ids", "transaction_id"],
     );
   });
 

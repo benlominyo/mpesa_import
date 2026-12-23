@@ -71,7 +71,8 @@ h3 { margin: 0.75rem 0 0.4rem; }
 .import-table caption { text-align: left; color: var(--muted); padding: 0.25rem 0; }
 .import-table th, .import-table td { padding: 0.5rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .import-table td.amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.import-table tr.skipped td.description, .import-table tr.skipped td.amount { text-decoration: line-through; color: var(--muted); }
+.import-table tr.skipped td.description, .import-table tr.skipped td.amount,
+.import-table tr.left-out td.description, .import-table tr.left-out td.amount { text-decoration: line-through; color: var(--muted); }
 .suggestion { border-left: 3px solid var(--suggest); padding: 0.2rem 0.5rem; color: var(--suggest); font-size: var(--text-sm); }
 .suggestion.abstained { border-left-color: var(--line); color: var(--muted); }
 .row-state { margin: 0 0 0.3rem; font-weight: 600; }

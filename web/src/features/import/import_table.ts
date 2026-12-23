@@ -40,6 +40,7 @@ export interface RowHandlers {
   onValues(id: string, values: ClassificationValues, approved: boolean): void;
   onDuplicate(id: string, choice: DuplicateChoice): void;
   onUseSuggestion(id: string): void;
+  onLeaveOut(id: string, leftOut: boolean): void;
   /** Purpose IDs chosen by the page's other forms, given the asking form's own, so no row form adds a level under one. */
   purposeInUse?: (own: string | null) => ReadonlySet<string>;
 }
@@ -51,6 +52,7 @@ interface RowView {
   approve: HTMLInputElement;
   state: HTMLElement;
   duplicates: HTMLInputElement[];
+  leave: HTMLInputElement;
 }
 
 /** One table per preview. Controls are built once and synced in place. */
@@ -135,8 +137,14 @@ export function createImportTable(preview: components["schemas"]["ImportPreview"
     const form = createClassificationForm(taxonomy, { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null },
       (values) => handlers.onValues(id, values, approve.checked), { drafts, purposeInUse: handlers.purposeInUse });
     approve.addEventListener("change", () => handlers.onValues(id, form.values(), approve.checked));
-    decision.append(state, form.element, approveLabel);
-    views.set(id, { tr, select, form, approve, state, duplicates });
+    const leaveLabel = document.createElement("label");
+    leaveLabel.className = "leave-out";
+    const leave = document.createElement("input");
+    leave.type = "checkbox";
+    leave.addEventListener("change", () => handlers.onLeaveOut(id, leave.checked));
+    leaveLabel.append(leave, " Leave out for now");
+    decision.append(state, form.element, approveLabel, leaveLabel);
+    views.set(id, { tr, select, form, approve, state, duplicates, leave });
   }
 
   const sync = (review: ImportReviewState, filter: RowFilter) => {
@@ -152,14 +160,19 @@ export function createImportTable(preview: components["schemas"]["ImportPreview"
       view.approve.checked = choice.approved;
       for (const radio of view.duplicates) radio.checked = radio.value === choice.values.duplicate;
       const skipped = choice.values.duplicate === "skip";
+      const out = choice.leftOut;
       view.tr.classList.toggle("skipped", skipped);
-      view.form.element.disabled = locked || skipped;
-      view.approve.disabled = locked || skipped || choice.values.purposeLeafId === null;
+      view.tr.classList.toggle("left-out", out);
+      view.leave.checked = out;
+      view.leave.disabled = locked;
+      view.form.element.disabled = locked || skipped || out;
+      view.approve.disabled = locked || skipped || out || choice.values.purposeLeafId === null;
       view.select.disabled = locked;
-      for (const radio of view.duplicates) radio.disabled = locked;
-      view.state.textContent = skipped ? "Skipped: this row will not be imported."
+      for (const radio of view.duplicates) radio.disabled = locked || out;
+      view.state.textContent = out ? "Left out: not imported this time. Continue brings it back."
+        : skipped ? "Skipped: this row will not be imported."
         : isUnresolved(review, row) ? "Needs a decision." : "Approved.";
-      view.state.dataset.tone = skipped ? "muted" : isUnresolved(review, row) ? "warn" : "ok";
+      view.state.dataset.tone = out || skipped ? "muted" : isUnresolved(review, row) ? "warn" : "ok";
     }
     caption.textContent = `Statement rows: showing ${shown.size} of ${review.preview.rows.length}`;
     labelCells(table);

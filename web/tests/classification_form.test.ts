@@ -74,9 +74,9 @@ describe("classification controls", () => {
     const decision = buildImportDecision("row-1", empty, false);
     expect(decision).toEqual({
       transaction_id: "row-1", purpose_leaf_id: null, flow_id: null, tag_ids: [], merchant_id: null,
-      owner_approved: false, duplicate_decision: null,
+      owner_approved: false, duplicate_decision: null, left_out: false,
     });
-    expect(Object.keys(decision)).toHaveLength(7);
+    expect(Object.keys(decision)).toHaveLength(8);
     expect(buildImportDecision("row-2", { ...empty, purposeLeafId: "rent", duplicate: "skip" }, true)).toMatchObject({
       purpose_leaf_id: "rent", owner_approved: true, duplicate_decision: "skip",
     });

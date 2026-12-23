@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { batchSummary, decisionsFor, filterRows, groupBySuggestion, reviewCounts } from "../src/features/import/bulk_review";
-import { applyBatch, createImportState, selectRows, setDuplicate, setRow } from "../src/features/import/import_state";
+import { applyBatch, createImportState, selectRows, setDuplicate, setLeftOut, setRow } from "../src/features/import/import_state";
 import { preview, row, suggestion } from "./import_fixtures";
 
 const values = { purposeLeafId: "rent", flowId: null, tagIds: [], merchantId: null, duplicate: null };
@@ -12,8 +12,8 @@ describe("bulk review", () => {
     const summary = batchSummary(state, values);
     expect(summary).toEqual({ count: 2, ids: ["a", "c"], values });
     state = applyBatch(state, values);
-    expect(state.rows.get("a")).toEqual({ values, approved: true });
-    expect(state.rows.get("c")).toEqual({ values, approved: true });
+    expect(state.rows.get("a")).toEqual({ values, approved: true, leftOut: false });
+    expect(state.rows.get("c")).toEqual({ values, approved: true, leftOut: false });
     expect(state.rows.get("b")!.approved).toBe(false);
     expect(state.rows.get("b")!.values.purposeLeafId).toBeNull();
   });
@@ -36,7 +36,7 @@ describe("bulk review", () => {
     const state = createImportState(preview([row("a", { suggestion: suggestion(), abstention_reason: null })]));
     expect(state.rows.get("a")).toEqual({
       values: { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null },
-      approved: false,
+      approved: false, leftOut: false,
     });
     expect(decisionsFor(state)[0]).toMatchObject({ owner_approved: false, purpose_leaf_id: null });
   });
@@ -44,10 +44,10 @@ describe("bulk review", () => {
   test("an owner decision already staged on the server is kept", () => {
     const decision = {
       transaction_id: "a", purpose_leaf_id: "rent", flow_id: null, tag_ids: ["t"], merchant_id: null,
-      owner_approved: true, duplicate_decision: null,
+      owner_approved: true, duplicate_decision: null, left_out: false,
     };
     const state = createImportState(preview([row("a", { decision })]));
-    expect(state.rows.get("a")).toEqual({ values: { ...values, tagIds: ["t"] }, approved: true });
+    expect(state.rows.get("a")).toEqual({ values: { ...values, tagIds: ["t"] }, approved: true, leftOut: false });
   });
 
   test("rows with different suggested merchants are not grouped for one batch", () => {
@@ -73,12 +73,12 @@ describe("bulk review", () => {
     expect(() => setDuplicate(createImportState(preview([row("x")])), "x", "skip")).toThrow();
   });
 
-  test("decisions send all seven keys, duplicate choice only for candidates", () => {
+  test("decisions send all eight keys, duplicate choice only for candidates", () => {
     let state = createImportState(preview([row("a", { duplicate_candidate: true }), row("b")]));
     state = setDuplicate(state, "a", "import");
     state = setRow(state, "b", values, true);
     const decisions = decisionsFor(state);
-    for (const d of decisions) expect(Object.keys(d)).toHaveLength(7);
+    for (const d of decisions) expect(Object.keys(d)).toHaveLength(8);
     expect(decisions[0]!.duplicate_decision).toBe("import");
     expect(decisions[1]).toMatchObject({ duplicate_decision: null, owner_approved: true, purpose_leaf_id: "rent" });
   });
@@ -104,6 +104,20 @@ describe("bulk review", () => {
     expect(filterRows(state, "abstained").map((r) => r.transaction_id)).toEqual(["unresolved", "dup"]);
     expect(filterRows(state, "duplicate").map((r) => r.transaction_id)).toEqual(["dup"]);
     expect(filterRows(state, "conflict").map((r) => r.transaction_id)).toEqual(["conflict"]);
-    expect(reviewCounts(state)).toEqual({ included: 3, skipped: 1, unresolved: 1, rule: 0, model: 1, manual: 1 });
+    expect(reviewCounts(state)).toEqual({ included: 3, skipped: 1, leftOut: 0, unresolved: 1, rule: 0, model: 1, manual: 1 });
+  });
+
+  test("a left-out row is not unresolved and is counted as left out", () => {
+    let state = createImportState(preview([row("a"), row("b")]));
+    state = setLeftOut(setRow(state, "a", values, true), ["b"], true);
+    expect(reviewCounts(state)).toMatchObject({ included: 1, leftOut: 1, unresolved: 0 });
+  });
+
+  test("decisionsFor never sends an approved left-out row", () => {
+    let state = setLeftOut(setRow(createImportState(preview([row("a")])), "a", values, true), ["a"], true);
+    expect(decisionsFor(state)[0]).toMatchObject({ left_out: true, owner_approved: false, duplicate_decision: null });
+    state = setLeftOut(state, ["a"], false);
+    expect(decisionsFor(state)[0]).toMatchObject({ left_out: false, owner_approved: true, purpose_leaf_id: "rent" });
   });
 });
+

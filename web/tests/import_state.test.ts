@@ -1,12 +1,12 @@
 import { describe, expect, test, vi } from "vitest";
 import { ApiProblem } from "../src/api/client";
 import {
-  applyAllowed, createImportState, draftsChanged, markStale, onApplyResult, pruneDrafts, purposesInUse, runApply, setRow, stageDecisions,
+  applyAllowed, createImportState, draftsChanged, importOnlySelected, includeAll, markStale, onApplyResult, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setLeftOut, setRow, stageDecisions,
 } from "../src/features/import/import_state";
 import { preview, row } from "./import_fixtures";
 
 const values = { purposeLeafId: "rent", flowId: null, tagIds: [], merchantId: null, duplicate: null };
-const applied = { workbook_applied: true, cache_status: "current" as const, included_count: 1, skipped_count: 0, refresh_required: false };
+const applied = { workbook_applied: true, cache_status: "current" as const, included_count: 1, skipped_count: 0, left_out_count: 0, refresh_required: false };
 const status = { ready: true, fingerprint: "f2", taxonomy_fingerprint: "tf", transaction_count: 4, cache_status: "current" as const };
 
 function stagedState() {
@@ -40,7 +40,7 @@ describe("import state", () => {
   test("stale result keeps the reviewer's choices", () => {
     const stale = onApplyResult(stagedState(), new ApiProblem(409, "stale_preview", "changed"));
     expect(stale.phase).toBe("stale");
-    expect(stale.rows.get("a")).toEqual({ values, approved: true });
+    expect(stale.rows.get("a")).toEqual({ values, approved: true, leftOut: false });
   });
 
   test("lost apply response refreshes status and never re-posts", async () => {
@@ -110,7 +110,7 @@ describe("import state", () => {
     expect(client.saveDecisions).toHaveBeenCalledWith("p1", expect.objectContaining({ source_fingerprint: "sf", taxonomy_fingerprint: "tf" }));
     expect(staged.phase).toBe("staged");
     expect(staged.canApply).toBe(true);
-    expect(staged.rows.get("a")).toEqual({ values, approved: true });
+    expect(staged.rows.get("a")).toEqual({ values, approved: true, leftOut: false });
   });
 
   test("staging a stale preview marks it stale", async () => {
@@ -213,4 +213,49 @@ describe("purposesInUse", () => {
     expect(purposesInUse(withRows(null, null), ["food"], "food").has("food")).toBe(false);
     expect(purposesInUse(withRows("food", "rent"), [null]).has("food")).toBe(true);
   });
+
 });
+
+describe("leaving rows out", () => {
+  const dup = (id: string, evidence: string[]) => row(id, { duplicate_candidate: true, duplicate_evidence: evidence });
+
+  test("only ledger evidence starts as Skip", () => {
+    const state = createImportState(preview([dup("r", ["receipt"]), dup("t", ["transaction id"]), dup("d", ["date", "expense"])]));
+    expect(state.rows.get("r")!.values.duplicate).toBe("skip");
+    expect(state.rows.get("t")!.values.duplicate).toBe("skip");
+    expect(state.rows.get("d")!.values.duplicate).toBeNull();
+  });
+
+  test("importOnlySelected leaves out every unselected, unskipped row", () => {
+    let state = createImportState(preview([row("a"), row("b"), row("c"), dup("s", ["date"])]));
+    state = setDuplicate(state, "s", "skip");
+    state = importOnlySelected(selectRows(state, ["a"], true));
+    expect(state.rows.get("a")!.leftOut).toBe(false);
+    expect(state.rows.get("b")!.leftOut).toBe(true);
+    expect(state.rows.get("c")!.leftOut).toBe(true);
+    expect(state.rows.get("s")!.leftOut).toBe(false);
+    expect(state.rows.get("s")!.values.duplicate).toBe("skip");
+    expect(state.phase).toBe("editing");
+  });
+
+  test("importOnlySelected with no selection throws", () => {
+    expect(() => importOnlySelected(createImportState(preview([row("a")])))).toThrow("Select the rows to import first.");
+  });
+
+  test("includeAll clears every leftOut", () => {
+    const state = includeAll(setLeftOut(createImportState(preview([row("a"), row("b")])), ["a", "b"], true));
+    expect([...state.rows.values()].map((r) => r.leftOut)).toEqual([false, false]);
+  });
+
+  test("createImportState reads left_out from the preview", () => {
+    expect(createImportState(preview([row("a", { left_out: true })])).rows.get("a")!.leftOut).toBe(true);
+  });
+
+  test("onApplyResult message names left-out rows", () => {
+    const done = onApplyResult(stagedState(), { ...applied, included_count: 2, skipped_count: 1, left_out_count: 3 });
+    expect(done.message).toBe("Applied 2 rows to the workbook, skipped 1 and left out 3 for later.");
+    expect(done.leftOutAfterApply).toBe(3);
+    expect(onApplyResult(stagedState(), applied).message).toBe("Applied 1 row to the workbook and skipped 0.");
+  });
+});
+

@@ -16,7 +16,7 @@ export function row(id: string, patch: Partial<Row> = {}): Row {
   return {
     transaction_id: id, date_iso: "2026-01-05", description: `Synthetic ${id}`, income_minor: null,
     expense_minor: 1000, destination_sheet: "January", suggestion: null, abstention_reason: "No evidence",
-    decision: null, duplicate_candidate: false, duplicate_evidence: [], duplicate_decision: null, ...patch,
+    decision: null, duplicate_candidate: false, duplicate_evidence: [], duplicate_decision: null, left_out: false, ...patch,
   };
 }
 

@@ -11,7 +11,7 @@ import { confirmAction } from "./apply_confirmation";
 import { batchSummary, groupBySuggestion, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
 import { describeValues, createImportTable, type Labels } from "./import_table";
 import {
-  applyAllowed, applyBatch, createImportState, draftsChanged, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setRow, stageDecisions,
+  applyAllowed, applyBatch, createImportState, draftsChanged, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setLeftOut, setRow, stageDecisions,
   type ImportReviewState,
 } from "./import_state";
 
@@ -177,6 +177,7 @@ export function createImportPage(client: ApiClient = apiClient) {
       onSelect: (id, selected) => update((s) => selectRows(s, [id], selected), false),
       onValues: (id, values, approved) => update((s) => setRow(s, id, values, approved)),
       onDuplicate: (id, choice) => update((s) => setDuplicate(s, id, choice)),
+      onLeaveOut: (id, leftOut) => update((s) => setLeftOut(s, [id], leftOut)),
       onUseSuggestion: (id) => update((s) => {
         const row = s.preview.rows.find((r) => r.transaction_id === id)!;
         return setRow(s, id, suggestionValues(row.suggestion!), true);

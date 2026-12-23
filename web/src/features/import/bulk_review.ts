@@ -24,6 +24,7 @@ function isSkipped(state: ImportReviewState, id: string): boolean {
 export function isUnresolved(state: ImportReviewState, row: Row): boolean {
   const choice = state.rows.get(row.transaction_id);
   if (!choice) return true;
+  if (choice.leftOut) return false;
   if (row.duplicate_candidate && choice.values.duplicate === null) return true;
   return choice.values.duplicate !== "skip" && !choice.approved;
 }
@@ -78,13 +79,17 @@ export function decisionsFor(state: ImportReviewState): AssignmentDecision[] {
   return state.preview.rows.map((row) => {
     const choice = state.rows.get(row.transaction_id)!;
     const values = { ...choice.values, duplicate: row.duplicate_candidate ? choice.values.duplicate : null };
-    return buildImportDecision(row.transaction_id, values, choice.approved);
+    return buildImportDecision(row.transaction_id, values, choice.approved, choice.leftOut);
   });
 }
 
 export function reviewCounts(state: ImportReviewState) {
-  const counts = { included: 0, skipped: 0, unresolved: 0, rule: 0, model: 0, manual: 0 };
+  const counts = { included: 0, skipped: 0, leftOut: 0, unresolved: 0, rule: 0, model: 0, manual: 0 };
   for (const row of state.preview.rows) {
+    if (state.rows.get(row.transaction_id)!.leftOut) {
+      counts.leftOut += 1;
+      continue;
+    }
     if (isSkipped(state, row.transaction_id)) counts.skipped += 1;
     else counts.included += 1;
     if (isUnresolved(state, row)) counts.unresolved += 1;

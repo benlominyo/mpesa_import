@@ -122,4 +122,26 @@ describe("import page", () => {
     expect(rowNotice().textContent).toContain("already chosen");
     expect(rowField.value).toBe("Rent › Deposit");
   });
+
+  test("Leave out for now marks the row left out and locks its form", async () => {
+    const client = {
+      taxonomy: vi.fn(async () => taxonomy),
+      createPreview: vi.fn(async () => preview([row("a"), row("b")])),
+    } as unknown as ApiClient;
+    const page = createImportPage(client);
+    document.body.replaceChildren(page.element);
+    const input = page.element.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { value: [new File(["%PDF"], "s.pdf")], configurable: true });
+    page.element.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+
+    const tr = page.element.querySelector<HTMLTableRowElement>('.import-table tr[data-transaction-id="a"]')!;
+    const leave = [...tr.querySelectorAll("label")].find((l) => l.textContent!.includes("Leave out for now"))!.querySelector("input")!;
+    leave.click();
+
+    expect(tr.classList.contains("left-out")).toBe(true);
+    expect(tr.querySelector(".row-state")!.textContent).toBe("Left out: not imported this time. Continue brings it back.");
+    expect(tr.querySelector<HTMLFieldSetElement>("fieldset")!.disabled).toBe(true);
+  });
 });
+
