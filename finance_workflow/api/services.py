@@ -29,7 +29,7 @@ from ..sqlite_store import (
 )
 from ..taxonomy import ClassificationAssignment, Merchant, TaxonomyNode, taxonomy_fingerprint
 from ..taxonomy_additions import TaxonomyAdditions, merged_registries, validate_additions
-from ..workbook import read_snapshot
+from ..workbook import read_snapshot, workbook_fingerprint
 from .previews import PreviewBusy, PreviewExpired, PreviewRegistry, PreviewRejected, PreviewSession, PreviewUnavailable
 from .schemas import (
     ApplyResponse,
@@ -166,9 +166,19 @@ class FinanceApiService:
         self.sqlite_path = Path(sqlite_path).expanduser().resolve(strict=False)
         self.previews = PreviewRegistry()
         self._rebuild_required = False
+        self._snapshot_cache = None
 
     def snapshot(self):
+        # Hashing is fast; a full openpyxl parse takes seconds, so reuse it while the bytes are unchanged.
+        try:
+            fingerprint = workbook_fingerprint(self.workbook_path)
+        except OSError:
+            fingerprint = None
+        cached = self._snapshot_cache
+        if fingerprint and cached is not None and cached.fingerprint_sha256 == fingerprint:
+            return cached
         snapshot = read_snapshot(self.workbook_path)
+        self._snapshot_cache = snapshot if snapshot.fingerprint_sha256 else None
         if not snapshot.fingerprint_sha256:
             raise ApiServiceError(409, "workbook_unavailable", "The configured workbook is unavailable or invalid.")
         return snapshot
