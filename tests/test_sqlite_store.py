@@ -601,7 +601,7 @@ def test_v2_index_upgrades_and_forces_refresh(tmp_path: Path) -> None:
     tfp = _taxonomy_fingerprint(snap.taxonomy_nodes, snap.merchant_aliases)
     assert _cache_status(db, snap.fingerprint_sha256, tfp) != "current"
     with _connect(db) as check:
-        assert check.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 4
+        assert check.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == sqlite_store.SCHEMA_VERSION
         assert check.execute("SELECT COUNT(*) FROM merchant_aliases WHERE alias_id = 'a1'").fetchone()[0] == 1
         check.execute(
             "INSERT INTO merchant_aliases VALUES ('a2', 'm1', 'shop', 'prefix', 1)"
@@ -679,7 +679,7 @@ def test_v3_index_upgrades_to_v4_and_forces_refresh(tmp_path: Path) -> None:
 
     assert _cache_status(db, snap.fingerprint_sha256, tfp) != "current"
     with sqlite3.connect(str(db)) as conn:
-        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 4
+        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == sqlite_store.SCHEMA_VERSION
     assert wb.read_bytes() == before
 
 
