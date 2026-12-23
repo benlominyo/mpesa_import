@@ -445,7 +445,7 @@ def _prepare_import_metadata(
         if transaction_id in known_transaction_ids or transaction_id in seen_transaction_ids:
             issues.append(_issue(
                 "duplicate_transaction_id",
-                "Import transaction ID is already present or duplicated",
+                "A row is already in the ledger or repeated in this import; choose Skip for rows already imported",
             ))
             continue
         seen_transaction_ids.add(transaction_id)

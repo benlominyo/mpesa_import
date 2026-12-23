@@ -368,6 +368,7 @@ class FinanceApiService:
         registry_nodes, registry_merchants = merged_registries(snapshot, additions)
         tx_to_index = _row_decision_index(session.preview)
         duplicate_indexes = {item.proposal_index for item in session.preview.duplicate_candidates}
+        ledger_ids = {tx.transaction_id for tx in snapshot.transactions if tx.transaction_id}
         seen: set[str] = set()
         domain_decisions: list[ImportDecision] = []
         for decision in request.decisions:
@@ -377,6 +378,8 @@ class FinanceApiService:
             index = tx_to_index[decision.transaction_id]
             if decision.duplicate_decision is not None and index not in duplicate_indexes:
                 raise ApiServiceError(422, "invalid_decision", "A duplicate choice was provided for a row without duplicate evidence.")
+            if decision.duplicate_decision == "import" and decision.transaction_id in ledger_ids:
+                raise ApiServiceError(422, "duplicate_in_ledger", "A row marked Import is already in the ledger. Choose Skip for it.")
             if decision.duplicate_decision == "skip" and decision.owner_approved:
                 raise ApiServiceError(422, "invalid_decision", "A skipped row cannot also receive an approved assignment.")
             if decision.owner_approved:

@@ -377,3 +377,19 @@ def test_apply_writes_draft_entry_and_its_label(tmp_path: Path, monkeypatch) -> 
     assert (node.dimension, node.display_name, node.parent_id) == ("purpose", "Groceries", "purpose_food")
     assert ("import-row-2", "purpose", pid) in {
         (l.transaction_id, l.dimension, l.label_id) for l in snapshot.transaction_labels}
+
+
+def test_import_choice_for_a_row_already_in_the_ledger_is_refused(tmp_path: Path, monkeypatch) -> None:
+    # Importing it would fail Apply for the whole batch with a duplicate Transaction ID.
+    client = _client(tmp_path, monkeypatch)
+    book = load_workbook(tmp_path / "ledger.xlsx")
+    book["January"]["H4"] = "import-row-1"
+    book.save(tmp_path / "ledger.xlsx")
+    body = _create_preview(client)
+
+    response = _put(client, body, [_draft_decision("import-row-1", "purpose_food", "import"),
+                                   _draft_decision("import-row-2", "purpose_food")])
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "duplicate_in_ledger"
+    assert "Skip" in response.json()["message"]
