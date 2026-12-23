@@ -77,7 +77,11 @@ export function createStartPage(options: { client: ApiClient; refresh: () => Pro
   let needsReview: number | null = null;
   const render = () => {
     const steps = startSteps(appStore.get().status, needsReview);
-    list.replaceChildren(...steps.map((step, index) => stepItem(step, index, options.refresh)));
+    const items = steps.map((step, index) => stepItem(step, index, options.refresh));
+    // Only the next thing to do is highlighted.
+    const next = steps.findIndex((step) => step.available && !step.done);
+    if (next >= 0) items[next]!.dataset.next = "true";
+    list.replaceChildren(...items);
   };
 
   const load = async () => {

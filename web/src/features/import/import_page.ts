@@ -1,4 +1,5 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
+import { scrollRegion } from "../../components/table_labels";
 import { createPageHeader } from "../../components/page_header";
 import type { components } from "../../api/types";
 import { helpDisclosure } from "../../components/help_disclosure";
@@ -184,7 +185,7 @@ export function createImportPage(client: ApiClient = apiClient) {
     });
 
     const draftList = createDraftList(drafts, (e) => describeEntry(tax, drafts.entries())(e));
-    review.replaceChildren(issues, draftList.element, summary, batch, filterWrap, table.element);
+    review.replaceChildren(issues, draftList.element, summary, batch, filterWrap, scrollRegion(table.element));
     unsubscribeDrafts?.();
     // A removed draft must leave every form and the saved choices, so its ID is never sent.
     // Any add or remove also voids the staged copy, so a new Save decisions is required.

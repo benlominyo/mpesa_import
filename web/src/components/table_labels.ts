@@ -7,3 +7,17 @@ export function labelCells(table: HTMLTableElement): void {
     }
   }
 }
+
+/**
+ * Wide tables scroll inside their own region instead of the page scrolling sideways.
+ * The region is focusable so keyboard users can scroll it, and named by the table caption.
+ */
+export function scrollRegion(table: HTMLTableElement): HTMLDivElement {
+  const region = document.createElement("div");
+  region.className = "table-scroll";
+  region.setAttribute("role", "region");
+  region.setAttribute("aria-label", table.caption?.textContent || "Table");
+  region.tabIndex = 0;
+  region.append(table);
+  return region;
+}

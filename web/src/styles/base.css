@@ -22,6 +22,11 @@ a:hover { text-decoration-thickness: 2px; }
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
+/* Date and month inputs move focus into inner segments, so :focus-visible never matches the input itself. */
+input[type="month"]:focus-within, input[type="date"]:focus-within {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
 
 input, select, textarea {
   font: inherit;

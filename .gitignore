@@ -50,3 +50,4 @@ web/dist/
 web/test-results/
 web/playwright-report/
 web/.e2e-data/
+web/.ui-check/

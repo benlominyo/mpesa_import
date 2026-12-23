@@ -202,7 +202,12 @@ Close the workbook in Excel, then start the local API:
 python -m finance_workflow.api --workbook data/workbooks/finance.xlsx
 ```
 
-Open <http://127.0.0.1:8765/> and select **Refresh from workbook**.
+Open <http://127.0.0.1:8765/> and select **Refresh from workbook** in the
+sidebar. While the workbook is empty, the app opens on **Get started**: four
+steps from loading the workbook to reading a month. The sidebar groups the
+pages under **Work** (Import, Organize, Ledger) and **Insight** (Analytics).
+Organize shows how many groups still need labels, and Ledger shows the row
+count. On a phone, open the pages with **Menu**.
 
 1. **Ledger** shows the indexed rows. **Edit** on a row changes its date,
    description or amounts (see section 6).

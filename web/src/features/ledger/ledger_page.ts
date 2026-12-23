@@ -1,4 +1,5 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
+import { scrollRegion } from "../../components/table_labels";
 import type { components } from "../../api/types";
 import { helpDisclosure } from "../../components/help_disclosure";
 import { createPageHeader } from "../../components/page_header";
@@ -21,7 +22,7 @@ export function createLedgerPage(client: ApiClient = apiClient) {
 
   const note = document.createElement("p");
   note.className = "page-note";
-  note.append("Edit a row's date, description or amounts with its Edit button. Set Purpose, Flow, Merchant or Tags on the ");
+  note.append("Set Purpose, Flow, Merchant or Tags on the ");
   const organize = document.createElement("a");
   organize.href = "#organize";
   organize.textContent = "Organize";
@@ -97,7 +98,8 @@ export function createLedgerPage(client: ApiClient = apiClient) {
   next.textContent = "Next page";
   pager.append(prev, pageText, next);
 
-  element.append(heading, note, search, state, editRegion, table.element, pager);
+  const tableRegion = scrollRegion(table.element);
+  element.append(heading, note, search, state, editRegion, tableRegion, pager);
 
   let page = 1;
   let query = "";
@@ -113,7 +115,7 @@ export function createLedgerPage(client: ApiClient = apiClient) {
       if (mine !== request) return;
       const pages = Math.max(1, Math.ceil(result.total / PAGE_SIZE));
       table.update(result.items, `Ledger transactions, page ${result.page} of ${pages}`);
-      table.element.hidden = result.items.length === 0;
+      tableRegion.hidden = result.items.length === 0;
       pageText.textContent = `Page ${result.page} of ${pages} · ${result.total} rows`;
       prev.disabled = page <= 1;
       next.disabled = page >= pages;

@@ -131,6 +131,7 @@ migration workflow needs a dedicated, verified entry point before use.
 ## Repository map
 
 - `mpesa_import.py` — preview-only command-line entry point; apply happens in the browser app
+- `web/` — the browser app: sidebar navigation, a Get started checklist, Import, Organize, Ledger and Analytics
 - `finance_workflow/models.py` — shared transaction, issue, preview, and result types
 - `finance_workflow/schema.py` — workbook structure inspection
 - `finance_workflow/statement.py` — parsing of one explicitly selected statement

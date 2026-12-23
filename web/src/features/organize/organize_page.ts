@@ -1,7 +1,7 @@
 import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
 import { createPageHeader } from "../../components/page_header";
 import { createStatusChip } from "../../components/status_chip";
-import { labelCells } from "../../components/table_labels";
+import { labelCells, scrollRegion } from "../../components/table_labels";
 import type { components } from "../../api/types";
 import { createDraftList } from "../../components/draft_list";
 import { helpDisclosure } from "../../components/help_disclosure";
@@ -128,7 +128,7 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   limitNote.setAttribute("role", "status");
   panel.append(panelHeading, selectedCount, form.element, draftList.element, summary, issues, replaceNote, limitNote, check, apply, reload);
 
-  controls.append(search, table, pager, panel);
+  controls.append(search, scrollRegion(table), pager, panel);
   element.append(heading, note, message, unidentified, controls);
 
   let state: OrganizeState | null = null;

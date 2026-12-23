@@ -69,9 +69,12 @@ describe("app shell", () => {
     const ledger = document.querySelector<HTMLElement>("[data-page='ledger'] .badge")!;
     expect(organize.hidden).toBe(false);
     expect(organize.textContent).toBe("12");
-    expect(organize.getAttribute("aria-label")).toBe("12 groups need review");
     expect(ledger.textContent).toBe("340");
-    expect(ledger.getAttribute("aria-label")).toBe("340 transactions");
+    // A span's aria-label is ignored in a link's name; the count is spoken from hidden text instead.
+    expect(organize.getAttribute("aria-hidden")).toBe("true");
+    const spoken = (page: string) => document.querySelector(`[data-page='${page}'] .visually-hidden`)!.textContent;
+    expect(spoken("organize")).toBe(", 12 groups need review");
+    expect(spoken("ledger")).toBe(", 340 transactions");
 
     await mount(client({ labelGroups: vi.fn(async () => { throw new Error("down"); }), status: vi.fn(async () => { throw new Error("down"); }) }));
     expect(document.querySelector<HTMLElement>("[data-page='organize'] .badge")!.hidden).toBe(true);
@@ -114,5 +117,16 @@ describe("app shell", () => {
   it("an empty hash lands on start for an empty workbook", async () => {
     await mount(client({ status: vi.fn(async () => status({ transaction_count: 0 })) }), "");
     expect(document.querySelector("main#main h1")!.textContent).toBe("Get started");
+  });
+});
+
+import { ApiProblem } from "../src/api/client";
+
+describe("app shell gateway errors", () => {
+  it("a proxy 502 reads as an unreachable API", async () => {
+    await mount(client({ status: vi.fn(async () => { throw new ApiProblem(502, "http_error", "Request failed with status 502."); }) }));
+    const line = document.querySelector<HTMLElement>(".sidebar [role='status']")!;
+    expect(line.textContent).toBe("The local API could not be reached.");
+    expect(line.dataset.tone).toBe("warn");
   });
 });

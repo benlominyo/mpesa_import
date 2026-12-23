@@ -12,8 +12,13 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
   return node;
 }
 
+const UNREACHABLE = "The local API could not be reached.";
+
 function errorText(error: unknown): string {
-  return error instanceof ApiProblem ? error.message : "The local API could not be reached.";
+  if (!(error instanceof ApiProblem)) return UNREACHABLE;
+  // A gateway status with no API error body means the dev proxy found no API behind it.
+  if (error.code === "http_error" && error.status >= 502 && error.status <= 504) return UNREACHABLE;
+  return error.message;
 }
 
 function renderStatus(target: HTMLElement, state: AppState) {
@@ -33,15 +38,17 @@ function renderStatus(target: HTMLElement, state: AppState) {
 }
 
 function setBadge(badge: HTMLElement, count: number | null, label: (n: number) => string) {
+  // The visible chip is decorative; the spoken count lives in the hidden text beside it.
+  const spoken = badge.nextElementSibling as HTMLElement | null;
   if (count === null || count <= 0) {
     badge.hidden = true;
     badge.textContent = "";
-    badge.removeAttribute("aria-label");
+    if (spoken) spoken.textContent = "";
     return;
   }
   badge.hidden = false;
   badge.textContent = String(count);
-  badge.setAttribute("aria-label", label(count));
+  if (spoken) spoken.textContent = `, ${label(count)}`;
 }
 
 /**
@@ -100,8 +107,9 @@ export function createAppShell(root: HTMLElement, pages: PageDef[], deps: { clie
       link.dataset.page = page.id;
       const badge = el("span", "badge");
       badge.hidden = true;
+      badge.setAttribute("aria-hidden", "true");
       badges.set(page.id, badge);
-      link.append(icon(page.icon), el("span", "nav-label", page.title), badge);
+      link.append(icon(page.icon), el("span", "nav-label", page.title), badge, el("span", "visually-hidden"));
       const item = el("li");
       item.append(link);
       list.append(item);

@@ -44,3 +44,18 @@ describe("labelCells", () => {
     expect([...tr.cells].map((c) => c.dataset.label)).toEqual(["Date", "Amount"]);
   });
 });
+
+import { scrollRegion } from "../src/components/table_labels";
+
+describe("scrollRegion", () => {
+  it("wraps a table in a keyboard-scrollable region named by its caption", () => {
+    const table = document.createElement("table");
+    table.createCaption().textContent = "Ledger transactions";
+    const region = scrollRegion(table);
+    expect(region.classList.contains("table-scroll")).toBe(true);
+    expect(region.getAttribute("role")).toBe("region");
+    expect(region.getAttribute("aria-label")).toBe("Ledger transactions");
+    expect(region.tabIndex).toBe(0);
+    expect(region.firstElementChild).toBe(table);
+  });
+});

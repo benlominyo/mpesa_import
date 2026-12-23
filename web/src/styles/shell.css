@@ -25,7 +25,8 @@
 .status-line[data-tone="ok"]::before { background: var(--action); }
 .status-line[data-tone="warn"] { color: var(--warn); }
 .status-line[data-tone="warn"]::before { background: var(--warn); }
-.refresh-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); margin: 0 var(--space-1); }
+.refresh-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); padding-inline: var(--space-2); font-size: var(--text-sm); white-space: nowrap; }
+.refresh-button svg { flex: none; }
 
 .sidebar-nav { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-2); }
 .nav-group-title { margin: 0 0 var(--space-1); padding: 0 var(--space-3); font-size: var(--text-sm); font-weight: 600; color: var(--muted); }
@@ -54,7 +55,8 @@
 .app-main { padding: var(--space-6); max-width: 72rem; width: 100%; outline: none; }
 
 @media (max-width: 48rem) {
-  #app { grid-template-columns: minmax(0, 1fr); }
+  /* align-content: short pages must not stretch the top bar to fill the viewport */
+  #app { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .topbar {
     display: flex; align-items: center; justify-content: space-between;
     position: sticky; top: 0; z-index: 20; padding: var(--space-2) var(--space-4);
