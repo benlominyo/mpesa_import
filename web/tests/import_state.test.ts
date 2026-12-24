@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { ApiProblem } from "../src/api/client";
 import {
-  applyAllowed, createImportState, draftsChanged, importOnlySelected, includeAll, markStale, onApplyResult, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setLeftOut, setRow, stageDecisions,
+  applyAllowed, createImportState, draftsChanged, importOnlyApproved, includeAll, markStale, onApplyResult, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setLeftOut, setRow, stageDecisions,
 } from "../src/features/import/import_state";
 import { preview, row } from "./import_fixtures";
 
@@ -226,20 +226,18 @@ describe("leaving rows out", () => {
     expect(state.rows.get("d")!.values.duplicate).toBeNull();
   });
 
-  test("importOnlySelected leaves out every unselected, unskipped row", () => {
+  test("importOnlyApproved includes approved rows and leaves out the rest", () => {
     let state = createImportState(preview([row("a"), row("b"), row("c"), dup("s", ["date"])]));
+    state = setLeftOut(setRow(state, "a", values, true), ["a"], true); // approved, but left out earlier
     state = setDuplicate(state, "s", "skip");
-    state = importOnlySelected(selectRows(state, ["a"], true));
-    expect(state.rows.get("a")!.leftOut).toBe(false);
-    expect(state.rows.get("b")!.leftOut).toBe(true);
-    expect(state.rows.get("c")!.leftOut).toBe(true);
-    expect(state.rows.get("s")!.leftOut).toBe(false);
+    state = importOnlyApproved(selectRows(state, ["b"], true)); // selection is ignored
+    expect(["a", "b", "c", "s"].map((id) => state.rows.get(id)!.leftOut)).toEqual([false, true, true, false]);
     expect(state.rows.get("s")!.values.duplicate).toBe("skip");
     expect(state.phase).toBe("editing");
   });
 
-  test("importOnlySelected with no selection throws", () => {
-    expect(() => importOnlySelected(createImportState(preview([row("a")])))).toThrow("Select the rows to import first.");
+  test("importOnlyApproved with nothing approved throws", () => {
+    expect(() => importOnlyApproved(createImportState(preview([row("a")])))).toThrow("Approve at least one row first.");
   });
 
   test("includeAll clears every leftOut", () => {

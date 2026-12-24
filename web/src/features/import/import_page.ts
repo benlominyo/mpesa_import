@@ -11,7 +11,7 @@ import { confirmAction } from "./apply_confirmation";
 import { batchSummary, groupBySuggestion, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
 import { describeValues, createImportTable, type Labels } from "./import_table";
 import {
-  applyAllowed, applyBatch, createImportState, draftsChanged, importOnlySelected, includeAll, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setLeftOut, setRow, stageDecisions,
+  applyAllowed, applyBatch, createImportState, draftsChanged, importOnlyApproved, includeAll, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setLeftOut, setRow, stageDecisions,
   type ImportReviewState,
 } from "./import_state";
 
@@ -166,7 +166,7 @@ export function createImportPage(client: ApiClient = apiClient) {
     const selectShown = button("Select all shown rows", true);
     const clearSelection = button("Clear selection", true);
     const setBatch = button("Set these values on selected rows");
-    const onlySelected = button("Import only selected rows", true);
+    const onlySelected = button("Import approved rows only", true);
     const includeEvery = button("Include all rows", true);
     batch.append(batchHeading, groups, selectedCount, selectShown, clearSelection, onlySelected, includeEvery, batchForm.element, setBatch);
 
@@ -240,7 +240,7 @@ export function createImportPage(client: ApiClient = apiClient) {
     selectShown.addEventListener("click", () => update((s) => selectRows(s,
       [...table.element.tBodies[0]!.rows].filter((tr) => !tr.hidden).map((tr) => tr.dataset.transactionId!), true), false));
     clearSelection.addEventListener("click", () => update((s) => selectRows(s, s.selected, false), false));
-    onlySelected.addEventListener("click", () => update(importOnlySelected));
+    onlySelected.addEventListener("click", () => update(importOnlyApproved));
     includeEvery.addEventListener("click", () => update(includeAll));
     continueRound.addEventListener("click", () => {
       if (statement) void loadPreview(statement, true);

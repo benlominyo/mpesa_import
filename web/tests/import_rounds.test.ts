@@ -55,11 +55,11 @@ async function saveAndApply(page: HTMLElement) {
 }
 
 describe("import in rounds", () => {
-  test("import only selected rows leaves the rest out", async () => {
-    const client = { taxonomy: vi.fn(async () => taxonomy), createPreview: vi.fn(async () => preview([row("a"), row("b"), row("c")])) };
+  test("import approved rows only leaves the rest out", async () => {
+    const client = { taxonomy: vi.fn(async () => taxonomy), createPreview: vi.fn(async () => preview([row("a", { decision: approved }), row("b"), row("c")])) };
     const { page } = await open(client);
-    page.querySelector<HTMLInputElement>('.import-table tr[data-transaction-id="a"] input[type="checkbox"]')!.click();
-    byText(page, "Import only selected rows")!.click();
+    page.querySelector<HTMLInputElement>('.import-table tr[data-transaction-id="b"] input[type="checkbox"]')!.click(); // selection is ignored
+    byText(page, "Import approved rows only")!.click();
 
     expect(countFor(page, "Left out for later")).toBe("2");
     expect(buttons(page).some((b) => b.textContent === "Apply 1 reviewed row")).toBe(true);

@@ -133,7 +133,7 @@ test("import in two rounds", async ({ page }) => {
   // Round 1: one approved row; the rest left out for later.
   await row(page, "Synthetic groceries").getByLabel("Skip").check();
   await approveTransport(page, "Synthetic market stall");
-  await page.getByRole("button", { name: "Import only selected rows" }).click();
+  await page.getByRole("button", { name: "Import approved rows only" }).click();
   await expect(row(page, "Synthetic bus fare")).toHaveClass(/left-out/);
   await saveAndApplyOne(page);
   await expect(page.locator(".load-state")).toHaveText("Applied 1 row to the workbook, skipped 1 and left out 1 for later.");

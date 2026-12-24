@@ -175,12 +175,13 @@ export function setLeftOut(state: ImportReviewState, ids: Iterable<string>, left
   return edited(state, rows);
 }
 
-/** Selected rows are included; every other row is left out, except skipped duplicates, which stay skipped. */
-export function importOnlySelected(state: ImportReviewState): ImportReviewState {
+/** Approved rows are included; every other row is left out, except skipped duplicates, which stay skipped. */
+export function importOnlyApproved(state: ImportReviewState): ImportReviewState {
   assertEditable(state);
-  if (state.selected.size === 0) throw new Error("Select the rows to import first.");
-  const out = [...state.rows].filter(([id, r]) => !state.selected.has(id) && r.values.duplicate !== "skip").map(([id]) => id);
-  return setLeftOut(setLeftOut(state, state.selected, false), out, true);
+  const approved = [...state.rows].filter(([, r]) => r.approved).map(([id]) => id);
+  if (approved.length === 0) throw new Error("Approve at least one row first.");
+  const out = [...state.rows].filter(([, r]) => !r.approved && r.values.duplicate !== "skip").map(([id]) => id);
+  return setLeftOut(setLeftOut(state, approved, false), out, true);
 }
 
 export function includeAll(state: ImportReviewState): ImportReviewState {
