@@ -10,7 +10,7 @@ describe("bulk review", () => {
     let state = createImportState(preview([row("a"), row("b"), row("c")]));
     state = selectRows(state, ["a", "c"], true);
     const summary = batchSummary(state, values);
-    expect(summary).toEqual({ count: 2, ids: ["a", "c"], values });
+    expect(summary).toEqual({ count: 2, ids: ["a", "c"], values, lockedCount: 0 });
     state = applyBatch(state, values);
     expect(state.rows.get("a")).toEqual({ values, approved: true, leftOut: false });
     expect(state.rows.get("c")).toEqual({ values, approved: true, leftOut: false });
@@ -60,6 +60,15 @@ describe("bulk review", () => {
     const groups = groupBySuggestion(createImportState(preview(rows)));
     expect(groups.map((g) => g.ids)).toEqual([["a", "c"], ["b"]]);
     expect(groups[0]!.values).toMatchObject({ merchantId: "m1", purposeLeafId: "groceries" });
+  });
+
+  test("a batch skips approved rows", () => {
+    let state = selectRows(setRow(createImportState(preview([row("a"), row("b")])), "a", values, true), ["a", "b"], true);
+    const groceries = { ...values, purposeLeafId: "groceries" };
+    expect(batchSummary(state, groceries)).toMatchObject({ count: 1, ids: ["b"], lockedCount: 1 });
+    state = applyBatch(state, groceries);
+    expect(state.rows.get("a")!.values.purposeLeafId).toBe("rent");
+    expect(state.rows.get("b")!.values.purposeLeafId).toBe("groceries");
   });
 
   test("groups exclude approved, left-out and skipped rows", () => {

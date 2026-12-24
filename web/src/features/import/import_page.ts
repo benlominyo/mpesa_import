@@ -261,9 +261,16 @@ export function createImportPage(client: ApiClient = apiClient) {
         say("Choose a Purpose in the batch form before setting values on selected rows.", "warn");
         return;
       }
+      if (plan.count === 0 && plan.lockedCount > 0) {
+        say("All selected rows are approved. Untick I approve this classification on a row to change it.", "warn");
+        return;
+      }
       const ok = await confirmAction({
         title: `Set and approve these values on ${plan.count} ${plan.count === 1 ? "row" : "rows"}?`,
-        lines: [describeValues(labels, values), "Skipped duplicates stay skipped. Nothing is written until you apply."],
+        lines: [
+          describeValues(labels, values), "Skipped duplicates stay skipped. Nothing is written until you apply.",
+          ...(plan.lockedCount > 0 ? ["Approved rows are locked. Untick I approve this classification to change one."] : []),
+        ],
         confirmLabel: `Set on ${plan.count} ${plan.count === 1 ? "row" : "rows"}`,
       });
       if (ok) update((s) => {

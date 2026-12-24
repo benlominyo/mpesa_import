@@ -165,7 +165,8 @@ export function createImportTable(preview: components["schemas"]["ImportPreview"
       view.tr.classList.toggle("left-out", out);
       view.leave.checked = out;
       view.leave.disabled = locked;
-      view.form.element.disabled = locked || skipped || out;
+      // An approved row is locked; unticking I approve unlocks it.
+      view.form.element.disabled = locked || skipped || out || choice.approved;
       view.approve.disabled = locked || skipped || out || choice.values.purposeLeafId === null;
       view.select.disabled = locked;
       for (const radio of view.duplicates) radio.disabled = locked || out;

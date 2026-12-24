@@ -121,5 +121,43 @@ describe("import in rounds", () => {
     expect(page.querySelector<HTMLInputElement>('.import-table tr[data-transaction-id="a"] input[id$="-flow-input"]')!.value).toBe("Expense");
     expect(page.querySelector(".groups li")).toBeNull(); // b is approved now, so no undecided row is left in a group
   });
+
+  async function approveRent(page: HTMLElement, id: string) {
+    const tr = `.import-table tr[data-transaction-id="${id}"]`;
+    const purpose = page.querySelector<HTMLInputElement>(`${tr} input[id$="-purpose-input"]`)!;
+    purpose.value = "Rent";
+    purpose.dispatchEvent(new Event("input", { bubbles: true }));
+    page.querySelector<HTMLElement>(`${tr} ul[id$='-purpose-list'] li`)!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    page.querySelector<HTMLInputElement>(`${tr} .approve input`)!.click();
+    return page.querySelector<HTMLTableRowElement>(tr)!;
+  }
+
+  test("an approved row's form is locked until unapproved", async () => {
+    const client = { taxonomy: vi.fn(async () => taxonomy), createPreview: vi.fn(async () => preview([row("a")])) };
+    const { page } = await open(client);
+    const tr = await approveRent(page, "a");
+    const form = tr.querySelector<HTMLFieldSetElement>("fieldset.classification-form")!;
+    const approve = tr.querySelector<HTMLInputElement>(".approve input")!;
+    expect(form.disabled).toBe(true);
+    expect(approve.disabled).toBe(false);
+    approve.click();
+    expect(form.disabled).toBe(false);
+  });
+
+  test("a batch on only approved rows changes nothing and says so", async () => {
+    const client = { taxonomy: vi.fn(async () => taxonomy), createPreview: vi.fn(async () => preview([row("a")])) };
+    const { page } = await open(client);
+    const tr = await approveRent(page, "a");
+    tr.querySelector<HTMLInputElement>('input[aria-label^="Select"]')!.click();
+    const purpose = page.querySelector<HTMLInputElement>('.batch input[id$="-purpose-input"]')!;
+    purpose.value = "Rent";
+    purpose.dispatchEvent(new Event("input", { bubbles: true }));
+    page.querySelector<HTMLElement>(".batch ul[id$='-purpose-list'] li")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    byText(page, "Set these values on selected rows")!.click();
+    await flush();
+
+    expect(page.querySelector(".load-state")!.textContent).toBe("All selected rows are approved. Untick I approve this classification on a row to change it.");
+    expect(tr.querySelector(".row-state")!.textContent).toBe("Approved.");
+  });
 });
 

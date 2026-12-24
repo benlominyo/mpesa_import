@@ -73,9 +73,11 @@ export function groupBySuggestion(state: ImportReviewState): SuggestionGroup[] {
   return [...groups.values()];
 }
 
+/** Selected rows a batch will change; approved rows are locked and only counted. */
 export function batchSummary(state: ImportReviewState, values: ClassificationValues) {
-  const ids = state.preview.rows.map((r) => r.transaction_id).filter((id) => state.selected.has(id));
-  return { count: ids.length, ids, values };
+  const selected = state.preview.rows.map((r) => r.transaction_id).filter((id) => state.selected.has(id));
+  const ids = selected.filter((id) => !state.rows.get(id)?.approved);
+  return { count: ids.length, ids, values, lockedCount: selected.length - ids.length };
 }
 
 /** One decision per preview row, every key present; duplicate choice only on candidates. */

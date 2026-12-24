@@ -141,14 +141,14 @@ export function setRow(state: ImportReviewState, id: string, values: Classificat
   return edited(state, rows);
 }
 
-/** Sets Purpose, Flow, Tags and Merchant on the selected rows and approves them. */
+/** Sets Purpose, Flow, Tags and Merchant on the selected rows and approves them. Approved rows are locked and skipped. */
 export function applyBatch(state: ImportReviewState, values: ClassificationValues): ImportReviewState {
   assertEditable(state);
   if (!values.purposeLeafId) throw new Error("Choose a Purpose before applying a batch.");
   const rows = new Map(state.rows);
   for (const id of state.selected) {
     const current = rows.get(id);
-    if (!current) continue;
+    if (!current || current.approved) continue;
     rows.set(id, choice({ ...values, tagIds: [...values.tagIds], duplicate: current.values.duplicate }, true, current.leftOut));
   }
   return edited(state, rows);
