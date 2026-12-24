@@ -120,7 +120,7 @@ def _ledger_with_rows(path: Path, rows: int) -> Path:
     return wb
 
 
-def _best_read_seconds(workbook: Path, runs: int = 2) -> float:
+def _best_read_seconds(workbook: Path, runs: int = 3) -> float:
     timings = []
     for _ in range(runs):
         started = time.perf_counter()
@@ -131,11 +131,12 @@ def _best_read_seconds(workbook: Path, runs: int = 2) -> float:
 
 def test_snapshot_read_time_scales_linearly(tmp_path: Path) -> None:
     # A ratio, not a fixed limit: machine load slows both reads alike.
-    # Linear reads give about 2; the old per-row header lookup gave about 4.
-    small = _best_read_seconds(_ledger_with_rows(tmp_path / "small.xlsx", 1500))
-    large = _best_read_seconds(_ledger_with_rows(tmp_path / "large.xlsx", 3000))
+    # 4x the rows: linear reads give about 4, quadratic (the old per-row header lookup) about 16.
+    # The wide gap keeps shared CI runners' timing noise from failing a linear read.
+    small = _best_read_seconds(_ledger_with_rows(tmp_path / "small.xlsx", 1000))
+    large = _best_read_seconds(_ledger_with_rows(tmp_path / "large.xlsx", 4000))
 
-    assert large / small < 3.0
+    assert large / small < 8.0
 
 def test_workbook_is_closed_when_row_parsing_raises(tmp_path: Path, monkeypatch) -> None:
     wb = create_supported_workbook(tmp_path / "finance.xlsx")
