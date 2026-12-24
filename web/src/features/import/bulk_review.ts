@@ -55,11 +55,15 @@ export interface SuggestionGroup {
   ids: string[];
 }
 
-/** Rows grouped only when every suggested facet, Merchant included, is identical. */
-export function groupBySuggestion(rows: Row[]): SuggestionGroup[] {
+/**
+ * Undecided rows grouped only when every suggested facet, Merchant included, is identical.
+ * Approved, left-out and skipped rows are never grouped, so accepting a group cannot overwrite them.
+ */
+export function groupBySuggestion(state: ImportReviewState): SuggestionGroup[] {
   const groups = new Map<string, SuggestionGroup>();
-  for (const row of rows) {
-    if (!row.suggestion) continue;
+  for (const row of state.preview.rows) {
+    const choice = state.rows.get(row.transaction_id);
+    if (!row.suggestion || !choice || choice.approved || choice.leftOut || choice.values.duplicate === "skip") continue;
     const values = suggestionValues(row.suggestion);
     const key = JSON.stringify([values.purposeLeafId, values.flowId, values.merchantId, [...values.tagIds].sort(), row.suggestion.assignment_method]);
     const group = groups.get(key) ?? { key, values, method: row.suggestion.assignment_method, ids: [] };

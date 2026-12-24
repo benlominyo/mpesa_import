@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import type { ApiClient } from "../src/api/client";
 import { createImportPage } from "../src/features/import/import_page";
-import { preview, row } from "./import_fixtures";
+import { preview, row, suggestion } from "./import_fixtures";
 
 vi.mock("../src/features/import/apply_confirmation", () => ({ confirmAction: async () => true }));
 
@@ -91,4 +91,35 @@ describe("import in rounds", () => {
     expect((client.createPreview.mock.calls[1] as unknown[])[0]).toBe(file);
     expect(page.querySelector<HTMLSelectElement>("#row-filter")!.value).toBe("unresolved");
   });
+
+  test("a batch clears the selection", async () => {
+    const client = { taxonomy: vi.fn(async () => taxonomy), createPreview: vi.fn(async () => preview([row("a"), row("b")])) };
+    const { page } = await open(client);
+    for (const id of ["a", "b"]) page.querySelector<HTMLInputElement>(`.import-table tr[data-transaction-id="${id}"] input[type="checkbox"]`)!.click();
+    const purpose = page.querySelector<HTMLInputElement>('.batch input[id$="-purpose-input"]')!;
+    purpose.value = "Rent";
+    purpose.dispatchEvent(new Event("input", { bubbles: true }));
+    page.querySelector<HTMLElement>(".batch ul[id$='-purpose-list'] li")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    byText(page, "Set these values on selected rows")!.click();
+    await flush();
+
+    expect(page.querySelector(".selected-count")!.textContent).toBe("0 selected");
+    expect([...page.querySelectorAll<HTMLInputElement>('.import-table input[aria-label^="Select"]')].every((c) => !c.checked)).toBe(true);
+  });
+
+  test("accepting a suggestion leaves an approved row as it is", async () => {
+    const suggested = { suggestion: suggestion({ purpose_leaf_id: "rent", merchant_id: null }) };
+    const client = {
+      taxonomy: vi.fn(async () => ({ ...taxonomy, flow_choices: [{ id: "flow_expense", display_name: "Expense" }] })),
+      createPreview: vi.fn(async () => preview([row("a", { ...suggested, decision: { ...approved, flow_id: "flow_expense" } }), row("b", suggested)])),
+    };
+    const { page } = await open(client);
+    expect(page.querySelector(".groups li")!.textContent).toContain("1 row with the same suggestion");
+    byText(page, "Accept this suggestion for these rows")!.click();
+    await flush();
+
+    expect(page.querySelector<HTMLInputElement>('.import-table tr[data-transaction-id="a"] input[id$="-flow-input"]')!.value).toBe("Expense");
+    expect(page.querySelector(".groups li")).toBeNull(); // b is approved now, so no undecided row is left in a group
+  });
 });
+

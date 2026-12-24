@@ -139,27 +139,34 @@ export function createImportPage(client: ApiClient = apiClient) {
     const batchHeading = el("h3", undefined, "Decide several rows at once");
     batchHeading.id = "batch-heading";
     const groups = el("ul", "groups");
-    for (const group of groupBySuggestion(initial.preview.rows)) {
-      const li = el("li");
-      const text = `${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"} with the same suggestion: ${describeValues(labels, group.values)}`;
-      const pick = button("Select these rows", true);
-      pick.addEventListener("click", () => update((s) => selectRows(selectRows(s, s.selected, false), group.ids, true)));
-      const accept = button("Accept this suggestion for these rows", true);
-      accept.disabled = !group.values.purposeLeafId;
-      accept.addEventListener("click", async () => {
-        if (!state) return;
-        const ok = await confirmAction({
-          title: `Approve the suggestion for ${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"}?`,
-          lines: [describeValues(labels, group.values), "This approves the values on each row. Nothing is written until you apply."],
-          confirmLabel: `Approve ${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"}`,
+    // Rebuilt on every render: a row leaves its group once approved, left out or skipped.
+    const renderGroups = (review: ImportReviewState) => {
+      groups.replaceChildren();
+      for (const group of groupBySuggestion(review)) {
+        const li = el("li");
+        const text = `${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"} with the same suggestion: ${describeValues(labels, group.values)}`;
+        const pick = button("Select these rows", true);
+        pick.addEventListener("click", () => update((s) => selectRows(selectRows(s, s.selected, false), group.ids, true)));
+        const accept = button("Accept this suggestion for these rows", true);
+        accept.disabled = !group.values.purposeLeafId;
+        accept.addEventListener("click", async () => {
+          if (!state) return;
+          const ok = await confirmAction({
+            title: `Approve the suggestion for ${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"}?`,
+            lines: [describeValues(labels, group.values), "This approves the values on each row. Nothing is written until you apply."],
+            confirmLabel: `Approve ${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"}`,
+          });
+          if (ok) update((s) => {
+            const next = applyBatch(selectRows(selectRows(s, s.selected, false), group.ids, true), suggestionValues(
+              s.preview.rows.find((r) => r.transaction_id === group.ids[0])!.suggestion!,
+            ));
+            return selectRows(next, next.selected, false);
+          });
         });
-        if (ok) update((s) => applyBatch(selectRows(selectRows(s, s.selected, false), group.ids, true), suggestionValues(
-          s.preview.rows.find((r) => r.transaction_id === group.ids[0])!.suggestion!,
-        )));
-      });
-      li.append(text, " ", pick, " ", accept);
-      groups.append(li);
-    }
+        li.append(text, " ", pick, " ", accept);
+        groups.append(li);
+      }
+    };
     const inUse = (own: string | null): ReadonlySet<string> => (state ? purposesInUse(state, [batchForm.values().purposeLeafId], own) : new Set());
     const batchForm = createClassificationForm(() => tax, { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null }, undefined, { drafts, purposeInUse: inUse });
     const selectedCount = el("p", "selected-count");
@@ -230,6 +237,7 @@ export function createImportPage(client: ApiClient = apiClient) {
       draftList.setDisabled(locked);
       filterSelect.value = filter;
       table.sync(state, filter);
+      renderGroups(state);
       if (state.message) say(state.message, state.phase === "applied" || state.phase === "staged" ? "ok" : "warn");
     };
 
@@ -258,7 +266,10 @@ export function createImportPage(client: ApiClient = apiClient) {
         lines: [describeValues(labels, values), "Skipped duplicates stay skipped. Nothing is written until you apply."],
         confirmLabel: `Set on ${plan.count} ${plan.count === 1 ? "row" : "rows"}`,
       });
-      if (ok) update((s) => applyBatch(s, values));
+      if (ok) update((s) => {
+        const next = applyBatch(s, values);
+        return selectRows(next, next.selected, false);
+      });
     });
     stage.addEventListener("click", async () => {
       if (!state) return;

@@ -57,9 +57,18 @@ describe("bulk review", () => {
       row("c", { suggestion: suggestion({ merchant_id: "m1" }) }),
       row("d"),
     ];
-    const groups = groupBySuggestion(rows);
+    const groups = groupBySuggestion(createImportState(preview(rows)));
     expect(groups.map((g) => g.ids)).toEqual([["a", "c"], ["b"]]);
     expect(groups[0]!.values).toMatchObject({ merchantId: "m1", purposeLeafId: "groceries" });
+  });
+
+  test("groups exclude approved, left-out and skipped rows", () => {
+    const same = { suggestion: suggestion() };
+    let state = createImportState(preview([
+      row("a", same), row("b", same), row("c", { ...same, duplicate_candidate: true, duplicate_evidence: ["date"] }), row("d", same),
+    ]));
+    state = setLeftOut(setDuplicate(setRow(state, "a", values, true), "c", "skip"), ["b"], true);
+    expect(groupBySuggestion(state).flatMap((g) => g.ids)).toEqual(["d"]);
   });
 
   test("duplicate choices are independent per row", () => {
