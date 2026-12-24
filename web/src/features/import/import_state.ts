@@ -89,12 +89,9 @@ function choice(values: ClassificationValues, approved: boolean, leftOut = false
   return { values, approved: approved && values.purposeLeafId !== null && values.duplicate !== "skip", leftOut };
 }
 
-const DRAFT_ID = /^(purpose|flow|tag|merchant)-[0-9a-f]{32}$/;
-
 /** Clears any chosen draft the owner has since removed, so its ID is never sent. */
 export function pruneDrafts(state: ImportReviewState): ImportReviewState {
-  const live = new Set(state.drafts.entries().map((e) => e.id));
-  const gone = (id: string | null) => id !== null && DRAFT_ID.test(id) && !live.has(id);
+  const gone = (id: string | null) => id !== null && state.drafts.wasRemoved(id);
   let changed = false;
   const rows = new Map(state.rows);
   for (const [id, row] of state.rows) {

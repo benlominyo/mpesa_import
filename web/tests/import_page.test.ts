@@ -143,5 +143,43 @@ describe("import page", () => {
     expect(tr.querySelector(".row-state")!.textContent).toBe("Left out: not imported this time. Continue brings it back.");
     expect(tr.querySelector<HTMLFieldSetElement>("fieldset")!.disabled).toBe(true);
   });
+
+  test.each([["an existing Flow", "Expense", false], ["a Flow created earlier", "Savings move", true]])(
+    "creating a Flow on one row keeps %s on an approved row", async (_name, flowText, create) => {
+      const client = {
+        taxonomy: vi.fn(async () => ({ ...taxonomy, flow_choices: [{ id: "flow-0123456789abcdef0123456789abcdef", display_name: "Expense" }] })),
+        createPreview: vi.fn(async () => preview([row("a"), row("b")])),
+        saveDecisions: vi.fn(async (_id: string, body: { decisions: unknown[]; new_entries: never[] }) =>
+          preview([row("a", { decision: body.decisions[0] as never }), row("b", { decision: body.decisions[1] as never })], { new_entries: body.new_entries })),
+      } as unknown as ApiClient;
+      const page = createImportPage(client);
+      document.body.replaceChildren(page.element);
+      const input = page.element.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(input, "files", { value: [new File(["%PDF"], "s.pdf")], configurable: true });
+      page.element.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      await flush();
+
+      const rowScope = (id: string) => `.import-table tr[data-transaction-id="${id}"]`;
+      const choose = (id: string, field: string, text: string, createNew: boolean) => {
+        const box = page.element.querySelector<HTMLInputElement>(`${rowScope(id)} input[id$="-${field}-input"]`)!;
+        box.value = text;
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        const items = [...page.element.querySelectorAll<HTMLElement>(`${rowScope(id)} ul[id$='-${field}-list'] li`)];
+        const item = createNew ? items.find((li) => li.textContent!.startsWith("Create"))! : items[0]!;
+        item.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+        return box;
+      };
+      choose("a", "purpose", "Rent", false);
+      const flowA = choose("a", "flow", flowText, create);
+      page.element.querySelector<HTMLInputElement>(`${rowScope("a")} .approve input`)!.click();
+      expect(flowA.value).toBe(flowText);
+      [...page.element.querySelectorAll("button")].find((b) => b.textContent === "Save decisions")!.click();
+      await flush();
+
+      choose("b", "flow", "Brand new flow", true);
+
+      expect(flowA.value).toBe(flowText);
+      expect(page.element.querySelector(`${rowScope("a")} .row-state`)!.textContent).toBe("Approved.");
+    });
 });
 

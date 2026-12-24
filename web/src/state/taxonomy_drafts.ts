@@ -30,6 +30,8 @@ export function purposesHeldByOthers(all: readonly (string | null)[], own: strin
 /** Page-level store of entries the owner invented; they travel with the next write. */
 export function createDraftStore() {
   let drafts: NewEntry[] = [];
+  // IDs the owner removed; only these are cleared from choices. A written entry keeps its draft-shaped ID.
+  const removed = new Set<string>();
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((fn) => fn());
 
@@ -145,8 +147,10 @@ export function createDraftStore() {
         }
       }
       drafts = drafts.filter((e) => !gone.has(e.id));
+      gone.forEach((g) => removed.add(g));
       notify();
     },
+    wasRemoved: (id: string) => removed.has(id),
     /**
      * Drops the drafts whose IDs the taxonomy now holds (they were written). No
      * cascade: a pending child of a written parent stays valid under the real node.
