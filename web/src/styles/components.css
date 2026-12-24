@@ -43,6 +43,7 @@ h2 { margin: 0 0 0.5rem; }
 .ledger-table th, .ledger-table td { padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .ledger-table th { font-weight: 600; border-bottom-width: 2px; }
 .ledger-table th.amount, .ledger-table td.amount { text-align: right; }
+.ledger-table tr.month-heading th { font-family: var(--font-serif); font-size: var(--text-md); padding-top: var(--space-4); background: var(--bg); }
 
 .pager { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.75rem; }
 

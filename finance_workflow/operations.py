@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
 
@@ -714,6 +714,39 @@ def _write_row_values(sheet, target_row: int, after: Mapping[str, object]) -> No
         balance_cell.value = f"=SUM($E$4:E{target_row})-SUM($F$4:F{target_row})"
 
 
+def _row_used(sheet, row: int, last_column: int) -> bool:
+    # Column 7 (Balance) holds a formula on every template row and is rewritten on write, so it never marks a row as used.
+    return any(sheet.cell(row, column).value is not None for column in range(1, last_column + 1) if column != 7)
+
+
+def sort_ledger_rows(sheet, header_row: int) -> bool:
+    """Re-pack a month sheet's rows from just under the header, oldest date first.
+
+    Values move with their row; Balance is rewritten. A row without a stored
+    Transaction ID (column 8) could lose its labels if moved, so such a sheet is left as it is.
+    """
+    last_column = max(sheet.max_column, 9)
+    used = [row for row in range(header_row + 1, sheet.max_row + 1) if _row_used(sheet, row, last_column)]
+    if any(sheet.cell(row, 8).value in (None, "") for row in used):
+        return False
+    columns = [column for column in range(1, last_column + 1) if column != 7]
+    records = [[sheet.cell(row, column).value for column in columns] for row in used]
+    def when(i: int):
+        value = records[i][1]
+        return (parse_ledger_date(value) or date.max, value.time() if isinstance(value, datetime) else time.min, i)
+
+    order = sorted(range(len(records)), key=when)
+    for row in used:
+        for column in columns:
+            sheet.cell(row, column).value = None
+    for offset, index in enumerate(order):
+        row = header_row + 1 + offset
+        for column, value in zip(columns, records[index]):
+            sheet.cell(row, column).value = value
+        sheet.cell(row, 7).value = f"=SUM($E$4:E{row})-SUM($F$4:F{row})"
+    return True
+
+
 def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan: _ApplyPlan, temp_path: Path) -> None:
     """Write approved rows, labels, aliases and the summary into temp_path. The workbook is not replaced here."""
     applicable_rows = plan.applicable_rows
@@ -731,7 +764,7 @@ def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan:
                 header_row = header_rows[proposal.destination_sheet]
                 target_row = header_row + 1
                 for candidate_row in range(header_row + 1, sheet.max_row + 1):
-                    if not any(sheet.cell(candidate_row, column).value is not None for column in range(1, 9)):
+                    if not _row_used(sheet, candidate_row, 9):
                         target_row = candidate_row
                         break
                 else:
@@ -754,6 +787,10 @@ def _write_temporary_workbook(workbook_path: Path, preview: ChangePreview, plan:
                         end_row = int("".join(filter(str.isdigit, end)))
                         if target_row > end_row:
                             table.ref = f"{start}:{end[0]}{target_row}" if end[0].isalpha() else f"{start}:G{target_row}"
+
+        # Appended rows land in the first empty row; re-sort so each month reads in date order.
+        for sheet_name in {p.destination_sheet for p in applicable_rows if not p.destination_row}:
+            sort_ledger_rows(workbook[sheet_name], header_rows[sheet_name])
 
         label_rows = tuple(
             {

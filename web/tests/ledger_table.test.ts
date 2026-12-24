@@ -31,6 +31,32 @@ describe("ledger table", () => {
   });
 });
 
+describe("ledger month headings", () => {
+  it("adds a month heading row where the month changes, and removes it when gone", () => {
+    const table = createLedgerTable(() => undefined);
+    const at = (id: string, day: string): Row => ({ ...row, transaction_id: id, date_iso: day, period: day.slice(0, 7) });
+    table.update([at("a", "2026-01-02"), at("b", "2026-01-09"), at("c", "2025-12-30")], "c");
+    const headings = () => [...table.element.querySelectorAll("tbody tr.month-heading th")].map((th) => th.textContent);
+    expect(headings()).toEqual(["January 2026", "December 2025"]);
+    expect(table.element.querySelectorAll("tbody tr[data-transaction-id]")).toHaveLength(3);
+    expect(table.element.querySelector<HTMLTableCellElement>("tr.month-heading th")!.colSpan).toBe(10);
+
+    table.update([at("a", "2026-01-02")], "c");
+    expect(headings()).toEqual(["January 2026"]);
+    expect(table.element.querySelectorAll("tbody tr")).toHaveLength(2);
+  });
+
+  it("Edit opens the row now shown, after headings shift rows", () => {
+    const edited: string[] = [];
+    const table = createLedgerTable((r) => edited.push(r.transaction_id));
+    const at = (id: string, day: string): Row => ({ ...row, transaction_id: id, date_iso: day, period: day.slice(0, 7) });
+    table.update([at("a", "2026-01-02"), at("b", "2026-02-09")], "c");
+    table.update([at("x", "2026-01-02"), at("y", "2026-01-03"), at("z", "2026-02-01")], "c");
+    for (const button of table.element.querySelectorAll<HTMLButtonElement>("tbody button")) button.click();
+    expect(edited).toEqual(["x", "y", "z"]);
+  });
+});
+
 import { labelCells } from "../src/components/table_labels";
 
 describe("labelCells", () => {

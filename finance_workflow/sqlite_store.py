@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from .models import LedgerTransaction, WorkbookSnapshot
 from .schema import parse_ledger_date, transaction_period
-from .taxonomy import TaxonomyNode
+from .taxonomy import MerchantAlias, TaxonomyNode
 
 DEFAULT_SQLITE_PATH = Path(__file__).resolve().parents[1] / "local-data" / "finance.sqlite3"
 SCHEMA_VERSION = 5
@@ -602,7 +602,7 @@ def query_transactions(
                    t.income_minor, t.expense_minor
             FROM transactions t
             {where_sql}
-            ORDER BY t.date_iso ASC, t.source_row ASC, t.transaction_id ASC
+            ORDER BY substr(t.date_iso, 1, 4) DESC, t.date_iso ASC, t.source_row ASC, t.transaction_id ASC
             LIMIT ? OFFSET ?
             """,
             [*params, page_size, offset],
@@ -614,6 +614,17 @@ def query_transactions(
                 "SELECT label_id, display_name, parent_id FROM taxonomy_nodes"
             ).fetchall()
         }
+
+        aliases = [
+            (MerchantAlias(a["alias_id"], a["merchant_id"], a["normalized_pattern"], a["match_type"], True), a["display_name"])
+            for a in conn.execute(
+                """
+                SELECT a.alias_id, a.merchant_id, a.normalized_pattern, a.match_type, m.display_name
+                FROM merchant_aliases a JOIN merchants m ON m.merchant_id = a.merchant_id
+                WHERE a.active = 1 AND m.active = 1
+                """
+            ).fetchall()
+        ]
 
         tx_ids = [r["transaction_id"] for r in rows]
         labels_by_tx: dict[str, list[sqlite3.Row]] = {tid: [] for tid in tx_ids}
@@ -629,6 +640,14 @@ def query_transactions(
             ).fetchall()
             for lr in label_rows:
                 labels_by_tx[lr["transaction_id"]].append(lr)
+
+    from .operations import alias_matches_description, normalized_alias_pattern  # lazy: operations is heavy
+
+    def merchant_for(description: str) -> str | None:
+        # Merchants are stored as description aliases, not per-row labels; show one only when exactly one matches.
+        norm = normalized_alias_pattern(description)
+        names = {name for alias, name in aliases if alias_matches_description(alias, norm)}
+        return next(iter(names)) if len(names) == 1 else None
 
     items: list[dict[str, Any]] = []
     for r in rows:
@@ -662,7 +681,7 @@ def query_transactions(
                 "expense_minor": r["expense_minor"],
                 "purpose_path": _purpose_path(purpose_id, nodes_by_id),
                 "flow": flow_name,
-                "merchant": None,
+                "merchant": merchant_for(r["description"]),
                 "tag_names": tag_names,
                 "review_status": review_status,
                 "assignment_method": assignment_method,

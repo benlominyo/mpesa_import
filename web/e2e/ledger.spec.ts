@@ -19,7 +19,8 @@ test("text-dated rows show ISO dates in order", async ({ page }) => {
 
 test("ledger rows offer an Edit button and the note says R is analytics only", async ({ page }) => {
   await page.goto("/#ledger");
-  await expect(page.locator(".ledger-table tbody tr")).toHaveCount(2);
+  await expect(page.locator(".ledger-table tbody tr[data-transaction-id]")).toHaveCount(2);
+  await expect(page.locator(".ledger-table tbody tr.month-heading")).toHaveText(["January 2026", "February 2026"]);
   await expect(page.locator(".ledger-table tbody").getByRole("button", { name: /^Edit row/ })).toHaveCount(2);
   await expect(page.locator(".page-note")).toContainText("The R dashboard shows analytics only.");
 });

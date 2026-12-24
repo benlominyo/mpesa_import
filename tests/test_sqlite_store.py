@@ -733,3 +733,27 @@ def test_index_from_older_schema_is_stale_until_refreshed(tmp_path) -> None:
 
     refresh_from_snapshot(db_path, snapshot, taxonomy_fingerprint="tax-1")
     assert cache_status(db_path, "fp-1", "tax-1") == "current"
+
+
+def test_query_transactions_shows_merchant_from_alias(tmp_path) -> None:
+    db_path = tmp_path / "finance.sqlite3"
+    refresh_from_snapshot(db_path, _synthetic_snapshot(), taxonomy_fingerprint="tax-1")
+
+    items = {i["description"]: i for i in query_transactions(db_path, TransactionFilters(page=1, page_size=25)).items}
+
+    assert items["Synthetic Grocer A"]["merchant"] == "Synthetic Grocer"
+    assert items["Synthetic Salary"]["merchant"] is None
+
+
+def test_query_transactions_orders_newest_year_first_then_by_date(tmp_path) -> None:
+    from dataclasses import replace
+
+    snapshot = _synthetic_snapshot()
+    days = (date(2025, 3, 1), date(2026, 1, 5), date(2025, 1, 2))
+    rows = tuple(replace(tx, date=d, period=f"{d:%Y-%m}") for tx, d in zip(snapshot.transactions, days))
+    db_path = tmp_path / "finance.sqlite3"
+    refresh_from_snapshot(db_path, replace(snapshot, transactions=rows), taxonomy_fingerprint="tax-1")
+
+    items = query_transactions(db_path, TransactionFilters(page=1, page_size=25)).items
+
+    assert [i["date_iso"] for i in items] == ["2026-01-05", "2025-01-02", "2025-03-01"]

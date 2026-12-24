@@ -30,6 +30,12 @@ function cells(row: Row): string[] {
   ];
 }
 
+/** "January 2026" from "2026-01-…". */
+function monthHeading(dateIso: string): string {
+  const [year, month] = dateIso.split("-").map(Number);
+  return new Date(Date.UTC(year!, month! - 1)).toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
 /** Rows are updated in place, never rebuilt wholesale. Each row has an Edit button when onEdit is given. */
 export function createLedgerTable(onEdit?: (row: Row, index: number) => void) {
   let current: Row[] = [];
@@ -50,8 +56,28 @@ export function createLedgerTable(onEdit?: (row: Row, index: number) => void) {
   const update = (rows: Row[], captionText: string) => {
     current = rows;
     caption.textContent = captionText;
+    // A heading row opens each month; data rows sit between them by position.
+    let pos = 0;
+    let month: string | null = null;
     rows.forEach((row, index) => {
-      const tr = body.rows[index] ?? body.insertRow();
+      const heading = monthHeading(row.date_iso);
+      if (heading !== month) {
+        month = heading;
+        let head = body.rows[pos];
+        if (!head?.classList.contains("month-heading")) {
+          head = body.insertRow(pos);
+          head.className = "month-heading";
+          const th = document.createElement("th");
+          th.scope = "rowgroup";
+          th.colSpan = COLUMNS.length;
+          head.append(th);
+        }
+        head.cells[0]!.textContent = heading;
+        pos += 1;
+      }
+      let tr = body.rows[pos];
+      if (!tr || tr.classList.contains("month-heading")) tr = body.insertRow(pos);
+      pos += 1;
       tr.dataset.transactionId = row.transaction_id;
       tr.dataset.review = row.review_status;
       cells(row).forEach((text, col) => {
@@ -78,15 +104,18 @@ export function createLedgerTable(onEdit?: (row: Row, index: number) => void) {
           button.textContent = "Edit";
           // Reads the row at click time, so in-place updates never leave a stale handler.
           button.addEventListener("click", () => {
-            const target = current[index];
-            if (target) onEdit(target, index);
+            const at = Number(button!.dataset.index);
+            const target = current[at];
+            if (target) onEdit(target, at);
           });
           actionCell.append(button);
         }
+        // Rows shift when month headings move, so the button carries its current index.
+        button.dataset.index = String(index);
         button.setAttribute("aria-label", `Edit ${rowLabel(index, row)}`);
       }
     });
-    while (body.rows.length > rows.length) body.deleteRow(-1);
+    while (body.rows.length > pos) body.deleteRow(-1);
   };
   return { element: table, update };
 }

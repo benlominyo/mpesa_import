@@ -821,3 +821,81 @@ def test_reimport_of_row_with_edited_amount_is_a_duplicate(tmp_path: Path, monke
     preview = preview_import(tmp_path / "statement.pdf", wb)
 
     assert [c.evidence for c in preview.duplicate_candidates] == ["transaction id"]
+
+
+def test_template_append_fills_first_table_row_despite_balance_formulas(tmp_path: Path) -> None:
+    # Every template row has a Balance formula; that alone must not make the row count as used.
+    (tmp_path / "data" / "workbooks").mkdir(parents=True)
+    wb = create_finance_template(tmp_path / "data" / "workbooks" / "finance.xlsx")
+
+    first = apply_preview(wb, _receipt_append_preview(wb, "SYN0001"), confirmed=True)
+    second = apply_preview(wb, _receipt_append_preview(wb, "SYN0002"), confirmed=True)
+
+    assert first.success and second.success
+    assert [row.source_row for row in read_snapshot(wb).transactions] == [4, 5]
+    sheet = load_workbook(wb)["January"]
+    assert sheet.tables["Ledger_January"].ref == "A3:I203"
+
+
+def _dated_append_preview(workbook: Path, receipt: str, day: str) -> ChangePreview:
+    after = {
+        "Month": "January", "Date": day, "Description": f"Synthetic {receipt}",
+        "Category": "Food", "Income": None, "Expenses": 10.0, "Balance": None, "Receipt No": receipt,
+    }
+    return ChangePreview(
+        source_fingerprint=workbook_fingerprint(workbook),
+        row_proposals=(RowProposal(destination_sheet="January", destination_row=0, after=after),),
+    )
+
+
+def test_apply_inserts_rows_in_date_order_across_years(tmp_path: Path) -> None:
+    (tmp_path / "data" / "workbooks").mkdir(parents=True)
+    wb = create_finance_template(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    for receipt, day in (("SYN0003", "2026-01-20"), ("SYN0001", "2026-01-05"), ("SYN0002", "2025-01-15")):
+        assert apply_preview(wb, _dated_append_preview(wb, receipt, day), confirmed=True).success
+
+    rows = read_snapshot(wb).transactions
+    assert [(r.source_row, r.receipt_number) for r in rows] == [(4, "SYN0002"), (5, "SYN0001"), (6, "SYN0003")]
+    sheet = load_workbook(wb)["January"]
+    assert [sheet.cell(r, 7).value for r in (4, 5, 6)] == [f"=SUM($E$4:E{r})-SUM($F$4:F{r})" for r in (4, 5, 6)]
+
+
+def test_sort_ledger_rows_moves_rows_below_the_table_up(tmp_path: Path) -> None:
+    from finance_workflow.operations import sort_ledger_rows
+
+    (tmp_path / "data" / "workbooks").mkdir(parents=True)
+    wb = create_finance_template(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    sheet = load_workbook(wb)["January"]
+    for row, (day, tx) in zip((204, 205), (("2026-01-09", "tx-b"), ("2026-01-02", "tx-a"))):
+        for column, value in zip((1, 2, 3, 6, 8), ("January", day, f"Synthetic {tx}", 5.0, tx)):
+            sheet.cell(row, column).value = value
+
+    assert sort_ledger_rows(sheet, 3) is True
+    assert [sheet.cell(r, 8).value for r in (4, 5)] == ["tx-a", "tx-b"]
+    assert all(sheet.cell(r, c).value is None for r in (204, 205) for c in (1, 2, 3, 6, 8))
+
+
+def test_sort_ledger_rows_leaves_sheet_with_an_unidentified_row(tmp_path: Path) -> None:
+    from finance_workflow.operations import sort_ledger_rows
+
+    (tmp_path / "data" / "workbooks").mkdir(parents=True)
+    wb = create_finance_template(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    sheet = load_workbook(wb)["January"]
+    sheet.cell(4, 2).value, sheet.cell(4, 3).value, sheet.cell(4, 8).value = "2026-01-09", "Synthetic b", "tx-b"
+    sheet.cell(5, 2).value, sheet.cell(5, 3).value = "2026-01-02", "Synthetic typed by hand"
+
+    assert sort_ledger_rows(sheet, 3) is False
+    assert sheet.cell(4, 8).value == "tx-b"
+
+
+def test_sort_ledger_rows_orders_same_day_rows_by_time(tmp_path: Path) -> None:
+    from finance_workflow.operations import sort_ledger_rows
+
+    (tmp_path / "data" / "workbooks").mkdir(parents=True)
+    wb = create_finance_template(tmp_path / "data" / "workbooks" / "finance.xlsx")
+    sheet = load_workbook(wb)["January"]
+    for row, (when, tx) in zip((4, 5), ((_real_datetime(2026, 1, 1, 18, 0), "tx-late"), (_real_datetime(2026, 1, 1, 7, 30), "tx-early"))):
+        sheet.cell(row, 2).value, sheet.cell(row, 3).value, sheet.cell(row, 8).value = when, f"Synthetic {tx}", tx
+
+    assert sort_ledger_rows(sheet, 3) is True
+    assert [sheet.cell(r, 8).value for r in (4, 5)] == ["tx-early", "tx-late"]
