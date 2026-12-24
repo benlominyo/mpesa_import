@@ -53,6 +53,7 @@ interface RowView {
   state: HTMLElement;
   duplicates: HTMLInputElement[];
   leave: HTMLInputElement;
+  use: HTMLButtonElement | null;
 }
 
 /** One table per preview. Controls are built once and synced in place. */
@@ -96,8 +97,9 @@ export function createImportTable(preview: components["schemas"]["ImportPreview"
       ? suggestionText(labels, row.suggestion)
       : `No suggestion: ${row.abstention_reason ?? "no evidence."}`;
     suggestionCell.append(suggestionBox);
+    let use: HTMLButtonElement | null = null;
     if (row.suggestion?.purpose_leaf_id) {
-      const use = document.createElement("button");
+      use = document.createElement("button");
       use.type = "button";
       use.className = "button secondary small";
       use.textContent = "Use this suggestion";
@@ -144,7 +146,7 @@ export function createImportTable(preview: components["schemas"]["ImportPreview"
     leave.addEventListener("change", () => handlers.onLeaveOut(id, leave.checked));
     leaveLabel.append(leave, " Leave out for now");
     decision.append(state, form.element, approveLabel, leaveLabel);
-    views.set(id, { tr, select, form, approve, state, duplicates, leave });
+    views.set(id, { tr, select, form, approve, state, duplicates, leave, use });
   }
 
   const sync = (review: ImportReviewState, filter: RowFilter) => {
@@ -167,6 +169,7 @@ export function createImportTable(preview: components["schemas"]["ImportPreview"
       view.leave.disabled = locked;
       // An approved row is locked; unticking I approve unlocks it.
       view.form.element.disabled = locked || skipped || out || choice.approved;
+      if (view.use) view.use.disabled = view.form.element.disabled;
       view.approve.disabled = locked || skipped || out || choice.values.purposeLeafId === null;
       view.select.disabled = locked;
       for (const radio of view.duplicates) radio.disabled = locked || out;

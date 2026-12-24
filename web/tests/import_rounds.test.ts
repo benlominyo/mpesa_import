@@ -159,5 +159,17 @@ describe("import in rounds", () => {
     expect(page.querySelector(".load-state")!.textContent).toBe("All selected rows are approved. Untick I approve this classification on a row to change it.");
     expect(tr.querySelector(".row-state")!.textContent).toBe("Approved.");
   });
+
+  test("Use this suggestion is off on approved and left-out rows", async () => {
+    const suggested = { suggestion: suggestion({ purpose_leaf_id: "rent", merchant_id: null }) };
+    const client = {
+      taxonomy: vi.fn(async () => taxonomy),
+      createPreview: vi.fn(async () => preview([row("a", { ...suggested, decision: approved }), row("b", { ...suggested, left_out: true }), row("c", suggested)])),
+    };
+    const { page } = await open(client);
+    const use = (id: string) => [...page.querySelectorAll<HTMLButtonElement>(`.import-table tr[data-transaction-id="${id}"] button`)]
+      .find((b) => b.textContent === "Use this suggestion")!;
+    expect([use("a").disabled, use("b").disabled, use("c").disabled]).toEqual([true, true, false]);
+  });
 });
 
