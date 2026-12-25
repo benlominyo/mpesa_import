@@ -11,7 +11,8 @@ from typing import Callable, TypeVar
 
 from ..models import ChangePreview
 
-PREVIEW_TTL_SECONDS = 30 * 60
+# Idle limit: every read, save or apply renews it, so an active review never expires.
+PREVIEW_TTL_SECONDS = 12 * 60 * 60
 MAX_ACTIVE_PREVIEWS = 20
 T = TypeVar("T")
 
@@ -69,7 +70,7 @@ class PreviewRegistry:
                 raise PreviewBusy("Preview capacity has been reached.")
             session = PreviewSession(
                 preview_id=uuid.uuid4(),
-                expires_at=datetime.now(timezone.utc) + timedelta(seconds=self._ttl_seconds),
+                expires_at=self._deadline(now),
                 preview=preview,
                 pdf_digest=pdf_digest,
             )
@@ -86,7 +87,11 @@ class PreviewRegistry:
             session = self._sessions.get(preview_id)
             if session is None:
                 raise PreviewUnavailable("Preview is unavailable.")
+            session.expires_at = self._deadline(time.time())
             return session
+
+    def _deadline(self, now: float) -> datetime:
+        return datetime.fromtimestamp(now, timezone.utc) + timedelta(seconds=self._ttl_seconds)
 
     def resolve(self, preview_id: uuid.UUID, preview: ChangePreview) -> PreviewSession:
         with self._lock:

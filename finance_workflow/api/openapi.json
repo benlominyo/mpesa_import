@@ -94,7 +94,7 @@
       "post": {
         "operationId": "createImportPreview",
         "summary": "Parse a selected PDF into an in-memory review preview",
-        "description": "Accepts one PDF up to 25 MiB. The implementation streams to a private temporary file for parsing and deletes the file when parsing finishes. Preview decisions remain in memory and expire after 30 minutes or server restart.",
+        "description": "Accepts one PDF up to 25 MiB. The implementation streams to a private temporary file for parsing and deletes the file when parsing finishes. Preview decisions remain in memory and expire after 12 hours without activity or on server restart.",
         "requestBody": {
           "required": true,
           "content": {
