@@ -83,10 +83,12 @@ export interface SuggestionGroup {
 /**
  * Undecided rows grouped only when every suggested facet, Merchant included, is identical.
  * Approved, left-out and skipped rows are never grouped, so accepting a group cannot overwrite them.
+ * A null month means all months.
  */
-export function groupBySuggestion(state: ImportReviewState): SuggestionGroup[] {
+export function groupBySuggestion(state: ImportReviewState, month: string | null = null): SuggestionGroup[] {
   const groups = new Map<string, SuggestionGroup>();
   for (const row of state.preview.rows) {
+    if (month !== null && monthOf(row) !== month) continue;
     const choice = state.rows.get(row.transaction_id);
     if (!row.suggestion || !choice || choice.approved || choice.leftOut || choice.values.duplicate === "skip") continue;
     const values = suggestionValues(row.suggestion);

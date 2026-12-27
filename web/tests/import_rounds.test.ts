@@ -1,9 +1,10 @@
 import { describe, expect, test, vi } from "vitest";
 import type { ApiClient } from "../src/api/client";
+import { confirmAction } from "../src/features/import/apply_confirmation";
 import { createImportPage } from "../src/features/import/import_page";
 import { preview, row, suggestion } from "./import_fixtures";
 
-vi.mock("../src/features/import/apply_confirmation", () => ({ confirmAction: async () => true }));
+vi.mock("../src/features/import/apply_confirmation", () => ({ confirmAction: vi.fn(async () => true) }));
 
 const taxonomy = {
   purpose_tree: [{ label_id: "rent", display_name: "Rent", parent_id: null, active: true, children: [] }],
@@ -219,5 +220,23 @@ describe("import in rounds", () => {
     byText(page, "Continue with the 1 left-out row")!.click();
     await flush();
     expect(page.querySelector<HTMLSelectElement>("#month-filter")!.value).toBe(expected);
+  });
+
+  test("accepting a suggestion with a month chosen approves only that month", async () => {
+    const suggested = { suggestion: suggestion({ purpose_leaf_id: "rent", merchant_id: null }) };
+    const client = {
+      taxonomy: vi.fn(async () => taxonomy),
+      createPreview: vi.fn(async () => preview([row("a", suggested), row("b", { ...suggested, date_iso: "2026-03-05" })])),
+    };
+    const { page } = await open(client);
+    choose(page, "#month-filter", "2026-03");
+    expect(page.querySelector(".groups li")!.textContent).toContain("1 row in March 2026 with the same suggestion");
+    byText(page, "Accept this suggestion for these rows")!.click();
+    await flush();
+    expect(confirmAction).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Approve the suggestion for 1 row in March 2026?" }));
+    const rowState = (id: string) => page.querySelector(`.import-table tr[data-transaction-id="${id}"] .row-state`)!.textContent;
+    expect([rowState("a"), rowState("b")]).toEqual(["Needs a decision.", "Approved."]);
+    choose(page, "#month-filter", "");
+    expect(page.querySelector(".groups li")!.textContent).toContain("1 row with the same suggestion");
   });
 });

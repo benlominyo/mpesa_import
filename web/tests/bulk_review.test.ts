@@ -82,6 +82,13 @@ describe("bulk review", () => {
     expect(groupBySuggestion(state).flatMap((g) => g.ids)).toEqual(["d"]);
   });
 
+  test("groups follow the chosen month", () => {
+    const same = { suggestion: suggestion() };
+    const state = createImportState(preview([row("a", same), row("b", { ...same, date_iso: "2026-03-05" })]));
+    expect(groupBySuggestion(state, "2026-03").map((g) => g.ids)).toEqual([["b"]]);
+    expect(groupBySuggestion(state).map((g) => g.ids)).toEqual([["a", "b"]]);
+  });
+
   test("duplicate choices are independent per row", () => {
     let state = createImportState(preview([
       row("a", { duplicate_candidate: true }), row("b", { duplicate_candidate: true }),

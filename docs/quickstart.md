@@ -236,7 +236,9 @@ count. On a phone, open the pages with **Menu**.
    suggestion groups and repeat. Model suggestions appear once the ledger has
    at least 2 different Purposes and the model is at least 75% sure; a Merchant
    rule suggests at once. To finish one month at a time, choose it in **Month**
-   beside **Show**. Each month shows how many rows are left, or **done**.
+   beside **Show**. Each month shows how many rows are left, or **done**. The
+   suggestion groups then cover only that month; **All months** covers the whole
+   statement.
 3. **Analytics** shows Trends and Unusual expenses for the whole ledger, and
    monthly totals for a chosen month. Choose a Food Purpose group and four
    different Flows to see the food share.

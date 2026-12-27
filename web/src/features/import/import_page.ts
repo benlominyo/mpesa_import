@@ -153,12 +153,13 @@ export function createImportPage(client: ApiClient = apiClient) {
     const batchHeading = el("h3", undefined, "Decide several rows at once");
     batchHeading.id = "batch-heading";
     const groups = el("ul", "groups");
-    // Rebuilt on every render: a row leaves its group once approved, left out or skipped.
+    // Rebuilt on every render: a row leaves its group once approved, left out or skipped, and groups follow the chosen month.
     const renderGroups = (review: ImportReviewState) => {
       groups.replaceChildren();
-      for (const group of groupBySuggestion(review)) {
+      const scope = month ? ` in ${monthHeading(month)}` : "";
+      for (const group of groupBySuggestion(review, month)) {
         const li = el("li");
-        const text = `${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"} with the same suggestion: ${describeValues(labels, group.values)}`;
+        const text = `${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"}${scope} with the same suggestion: ${describeValues(labels, group.values)}`;
         const pick = button("Select these rows", true);
         pick.addEventListener("click", () => update((s) => selectRows(selectRows(s, s.selected, false), group.ids, true)));
         const accept = button("Accept this suggestion for these rows", true);
@@ -166,7 +167,7 @@ export function createImportPage(client: ApiClient = apiClient) {
         accept.addEventListener("click", async () => {
           if (!state) return;
           const ok = await confirmAction({
-            title: `Approve the suggestion for ${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"}?`,
+            title: `Approve the suggestion for ${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"}${scope}?`,
             lines: [describeValues(labels, group.values), "This approves the values on each row. Nothing is written until you apply."],
             confirmLabel: `Approve ${group.ids.length} ${group.ids.length === 1 ? "row" : "rows"}`,
           });
