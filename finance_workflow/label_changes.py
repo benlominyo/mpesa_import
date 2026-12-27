@@ -11,9 +11,13 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 from openpyxl import load_workbook
-from openpyxl.utils.cell import get_column_letter, range_boundaries
 
-from .guarded_write import WORKBOOK_LOCKED_MESSAGE, append_table_rows, guarded_workbook_write
+from .guarded_write import (
+    WORKBOOK_LOCKED_MESSAGE,
+    append_table_rows,
+    guarded_workbook_write,
+    replace_table_rows,
+)
 from .labels import approve_classification, validate_import_assignment
 from .models import ApplyResult, LedgerTransaction, ValidationIssue, WorkbookSnapshot
 from .operations import _alias_matches_description, _normalized_alias_pattern, _write_row_values
@@ -324,42 +328,6 @@ def check_label_changes(workbook_path: Path, change_set: LabelChangeSet) -> tupl
     return _evaluate(Path(workbook_path), change_set)[0]
 
 
-def _replace_label_rows(workbook, replace_ids: set[str], new_rows: Sequence[Mapping[str, object]]) -> None:
-    """Drop body rows for replace_ids, keep the rest in order, append new_rows, and resize the table."""
-    sheet = workbook["Transaction Labels"]
-    table = sheet.tables["TransactionLabelsTable"]
-    min_col, header_row, max_col, end_row = range_boundaries(table.ref)
-    columns = range(min_col, max_col + 1)
-    if tuple(sheet.cell(header_row, column).value for column in columns) != LABEL_HEADERS:
-        raise ValueError("Classification table headers do not match the supported schema")
-
-    body = [
-        tuple(sheet.cell(row, column).value for column in columns)
-        for row in range(header_row + 1, end_row + 1)
-    ]
-    # Match the snapshot reader, which strips Transaction IDs.
-    kept = [values for values in body if str(values[0] or "").strip() not in replace_ids]
-    new_body = kept + [tuple(record[header] for header in LABEL_HEADERS) for record in new_rows]
-    new_end = header_row + len(new_body)
-
-    used_columns = max(sheet.max_column, max_col)
-    if any(
-        sheet.cell(row, column).value is not None
-        for row in range(end_row + 1, new_end + 1)
-        for column in range(1, used_columns + 1)
-    ):
-        raise ValueError("Classification table cannot be safely extended")
-
-    for row, values in enumerate(new_body, start=header_row + 1):
-        for column, value in zip(columns, values):
-            sheet.cell(row, column).value = value
-    for row in range(new_end + 1, end_row + 1):
-        for column in columns:
-            sheet.cell(row, column).value = None
-    # An empty body leaves a header-only ref, as template.py creates it.
-    table.ref = f"{get_column_letter(min_col)}{header_row}:{get_column_letter(max_col)}{new_end}"
-
-
 def _facts(row: LedgerTransaction) -> tuple[object, ...]:
     return (parse_ledger_date(row.date), row.description, to_minor_units(row.income), to_minor_units(row.expenses))
 
@@ -404,13 +372,18 @@ def apply_label_changes(workbook_path: Path, change_set: LabelChangeSet, *, conf
         try:
             write_additions(workbook, additions)
             if changed_ids:
-                _replace_label_rows(workbook, changed_ids, [
-                    dict(zip(LABEL_HEADERS, (
-                        label.transaction_id, label.dimension, label.label_id,
-                        label.assignment_method, label.review_status,
-                    )))
-                    for label in plan.new_labels
-                ])
+                replace_table_rows(
+                    workbook, "Transaction Labels", "TransactionLabelsTable", LABEL_HEADERS,
+                    # Match the snapshot reader, which strips Transaction IDs.
+                    drop=lambda values: str(values[0] or "").strip() in changed_ids,
+                    new_rows=[
+                        dict(zip(LABEL_HEADERS, (
+                            label.transaction_id, label.dimension, label.label_id,
+                            label.assignment_method, label.review_status,
+                        )))
+                        for label in plan.new_labels
+                    ],
+                )
             append_table_rows(
                 workbook, "Merchant Aliases", "MerchantAliasesTable", ALIAS_HEADERS,
                 [
