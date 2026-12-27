@@ -141,8 +141,9 @@ test("import in two rounds", async ({ page }) => {
   // Round 2: same statement, no new upload; the applied row is already in the ledger.
   await page.getByRole("button", { name: "Continue with the 1 left-out row" }).click();
   await expect(page.locator(".load-state")).toHaveText("Preview ready: 2 rows need a decision. Rows already in the ledger are set to Skip.");
-  await page.locator("#row-filter").selectOption("all");
+  await page.locator("#row-filter").selectOption("ledger");
   await expect(row(page, "Synthetic market stall").getByText("Skipped: this row will not be imported.")).toBeVisible();
+  await page.locator("#row-filter").selectOption("all");
   await row(page, "Synthetic groceries").getByLabel("Skip").check();
   await approveTransport(page, "Synthetic bus fare");
   await saveAndApplyOne(page);

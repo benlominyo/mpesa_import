@@ -178,7 +178,8 @@ export function createImportTable(preview: components["schemas"]["ImportPreview"
         : isUnresolved(review, row) ? "Needs a decision." : "Approved.";
       view.state.dataset.tone = out || skipped ? "muted" : isUnresolved(review, row) ? "warn" : "ok";
     }
-    caption.textContent = `Statement rows: showing ${shown.size} of ${review.preview.rows.length}`;
+    const inLedger = filterRows(review, "ledger").length;
+    caption.textContent = `Statement rows: showing ${shown.size} of ${review.preview.rows.length}${inLedger ? ` · ${inLedger} already in the ledger` : ""}`;
     labelCells(table);
   };
 

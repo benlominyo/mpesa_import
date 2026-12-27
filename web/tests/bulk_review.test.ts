@@ -4,6 +4,8 @@ import { applyBatch, createImportState, selectRows, setDuplicate, setLeftOut, se
 import { preview, row, suggestion } from "./import_fixtures";
 
 const values = { purposeLeafId: "rent", flowId: null, tagIds: [], merchantId: null, duplicate: null };
+const inLedger = { duplicate_candidate: true, duplicate_evidence: ["receipt"] };
+const ids = (rows: { transaction_id: string }[]) => rows.map((r) => r.transaction_id);
 
 describe("bulk review", () => {
   test("bulk decision only updates selected rows", () => {
@@ -123,6 +125,25 @@ describe("bulk review", () => {
     expect(filterRows(state, "duplicate").map((r) => r.transaction_id)).toEqual(["dup"]);
     expect(filterRows(state, "conflict").map((r) => r.transaction_id)).toEqual(["conflict"]);
     expect(reviewCounts(state)).toEqual({ included: 3, skipped: 1, leftOut: 0, unresolved: 1, rule: 0, model: 1, manual: 1 });
+  });
+
+  test("rows already in the ledger show only under their own filter", () => {
+    const state = createImportState(preview([
+      row("new", { suggestion: suggestion() }),
+      row("old", { ...inLedger, suggestion: suggestion() }),
+      row("same-id", { ...inLedger, duplicate_evidence: ["transaction id"] }),
+      row("maybe", { duplicate_candidate: true, duplicate_evidence: ["date", "expense"] }),
+    ]));
+    expect(ids(filterRows(state, "all"))).toEqual(["new", "maybe"]);
+    expect(ids(filterRows(state, "suggested"))).toEqual(["new"]);
+    expect(ids(filterRows(state, "abstained"))).toEqual(["maybe"]);
+    expect(ids(filterRows(state, "duplicate"))).toEqual(["maybe"]);
+    expect(ids(filterRows(state, "ledger"))).toEqual(["old", "same-id"]);
+  });
+
+  test("a ledger row set to Import returns to the main table", () => {
+    const state = setDuplicate(createImportState(preview([row("old", inLedger)])), "old", "import");
+    for (const filter of ["all", "unresolved", "ledger"] as const) expect(ids(filterRows(state, filter))).toEqual(["old"]);
   });
 
   test("a left-out row is not unresolved and is counted as left out", () => {

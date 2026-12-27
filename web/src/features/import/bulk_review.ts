@@ -5,7 +5,14 @@ import type { ImportReviewState } from "./import_state";
 type Row = components["schemas"]["ImportRow"];
 type Suggestion = components["schemas"]["Suggestion"];
 
-export type RowFilter = "all" | "unresolved" | "suggested" | "abstained" | "duplicate" | "conflict";
+export type RowFilter = "all" | "unresolved" | "suggested" | "abstained" | "duplicate" | "conflict" | "ledger";
+
+/** Evidence that proves the row is already in the ledger; a fuzzy date match does not. */
+const IN_LEDGER = ["receipt", "transaction id"];
+
+export function isInLedger(row: Row): boolean {
+  return row.duplicate_candidate && row.duplicate_evidence.some((e) => IN_LEDGER.includes(e));
+}
 
 export function suggestionValues(s: Suggestion): ClassificationValues {
   return { purposeLeafId: s.purpose_leaf_id, flowId: s.flow_id, tagIds: [...s.tag_ids], merchantId: s.merchant_id, duplicate: null };
@@ -36,8 +43,10 @@ export function isConflict(state: ImportReviewState, row: Row): boolean {
   return !sameClassification(choice.values, suggestionValues(row.suggestion));
 }
 
+/** Ledger rows have their own filter. One the owner sets to Import needs a decision, so it shows in the others too. */
 export function filterRows(state: ImportReviewState, filter: RowFilter): Row[] {
-  const rows = state.preview.rows;
+  if (filter === "ledger") return state.preview.rows.filter(isInLedger);
+  const rows = state.preview.rows.filter((r) => !(isInLedger(r) && isSkipped(state, r.transaction_id)));
   switch (filter) {
     case "all": return rows;
     case "unresolved": return rows.filter((r) => isUnresolved(state, r));

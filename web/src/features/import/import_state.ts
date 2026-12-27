@@ -2,7 +2,7 @@ import { ApiProblem, type ApiClient } from "../../api/client";
 import type { components } from "../../api/types";
 import type { ClassificationValues, DuplicateChoice } from "../review/review_state";
 import { createDraftStore, purposesHeldByOthers, type DraftStore } from "../../state/taxonomy_drafts";
-import { decisionsFor } from "./bulk_review";
+import { decisionsFor, isInLedger } from "./bulk_review";
 
 type Preview = components["schemas"]["ImportPreview"];
 type ApplyResponse = components["schemas"]["ApplyResponse"];
@@ -35,12 +35,9 @@ export interface ImportReviewState {
 
 const EMPTY: ClassificationValues = { purposeLeafId: null, flowId: null, tagIds: [], merchantId: null, duplicate: null };
 
-/** Evidence that proves the row is already in the ledger; a fuzzy date match does not. */
-const IN_LEDGER = ["receipt", "transaction id"];
-
 function startingDuplicate(row: Preview["rows"][number]): DuplicateChoice | null {
   if (row.duplicate_decision !== null) return row.duplicate_decision;
-  return row.duplicate_candidate && row.duplicate_evidence.some((e) => IN_LEDGER.includes(e)) ? "skip" : null;
+  return isInLedger(row) ? "skip" : null;
 }
 
 /** Rows start from the owner's staged decision only. A suggestion never pre-fills a choice. */

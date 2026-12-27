@@ -8,7 +8,7 @@ import { createClassificationForm } from "../review/classification_form";
 import { activePurposeLeaves } from "../review/review_state";
 import { createDraftList } from "../../components/draft_list";
 import { confirmAction } from "./apply_confirmation";
-import { batchSummary, groupBySuggestion, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
+import { batchSummary, filterRows, groupBySuggestion, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
 import { describeValues, createImportTable, type Labels } from "./import_table";
 import {
   applyAllowed, applyBatch, createImportState, draftsChanged, importOnlyApproved, includeAll, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setLeftOut, setRow, stageDecisions,
@@ -18,8 +18,9 @@ import {
 type Taxonomy = components["schemas"]["TaxonomyResponse"];
 
 const FILTERS: [RowFilter, string][] = [
-  ["all", "All rows"], ["unresolved", "Needs a decision"], ["suggested", "Has a suggestion"],
+  ["all", "All rows to review"], ["unresolved", "Needs a decision"], ["suggested", "Has a suggestion"],
   ["abstained", "No suggestion"], ["duplicate", "Possible duplicates"], ["conflict", "Differs from suggestion"],
+  ["ledger", "Already in the ledger"],
 ];
 
 // Built on each call so labels include drafts made after the preview loaded.
@@ -183,7 +184,8 @@ export function createImportPage(client: ApiClient = apiClient) {
     const filterSelect = el("select");
     filterSelect.id = "row-filter";
     filterLabel.htmlFor = filterSelect.id;
-    for (const [value, text] of FILTERS) filterSelect.append(new Option(text, value));
+    const inLedger = filterRows(initial, "ledger").length;
+    for (const [value, text] of FILTERS) filterSelect.append(new Option(value === "ledger" ? `${text} (${inLedger})` : text, value));
     filterWrap.append(filterLabel, filterSelect);
 
     const table = createImportTable(initial.preview, () => tax, drafts, labels, {
@@ -340,7 +342,9 @@ export function createImportPage(client: ApiClient = apiClient) {
         const n = reviewCounts(next).unresolved;
         say(`Preview ready: ${n} ${n === 1 ? "row needs" : "rows need"} a decision. Rows already in the ledger are set to Skip.`, "ok");
       } else {
-        say(`Preview ready: ${preview.rows.length} ${preview.rows.length === 1 ? "row" : "rows"} to review.`, "ok");
+        const inLedger = filterRows(next, "ledger").length;
+        const n = preview.rows.length - inLedger;
+        say(`Preview ready: ${n} ${n === 1 ? "row" : "rows"} to review.${inLedger ? ` ${inLedger} already in the ledger.` : ""}`, "ok");
       }
     } catch (error) {
       say(error instanceof ApiProblem ? error.message : "The local API could not be reached.", "warn");

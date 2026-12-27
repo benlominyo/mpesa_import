@@ -45,6 +45,13 @@ const buttons = (root: HTMLElement) => [...root.querySelectorAll("button")];
 const byText = (root: HTMLElement, text: string) => buttons(root).find((b) => b.textContent === text);
 const countFor = (root: HTMLElement, term: string) =>
   [...root.querySelectorAll(".counts dt")].find((dt) => dt.textContent === term)?.nextElementSibling?.textContent;
+const inLedger = { duplicate_candidate: true, duplicate_evidence: ["receipt"] };
+const shownRows = (root: HTMLElement) => root.querySelectorAll(".import-table tbody tr:not([hidden])").length;
+function choose(root: HTMLElement, selector: string, value: string) {
+  const select = root.querySelector<HTMLSelectElement>(selector)!;
+  select.value = value;
+  select.dispatchEvent(new Event("change"));
+}
 
 async function saveAndApply(page: HTMLElement) {
   byText(page, "Save decisions")!.click();
@@ -171,5 +178,15 @@ describe("import in rounds", () => {
       .find((b) => b.textContent === "Use this suggestion")!;
     expect([use("a").disabled, use("b").disabled, use("c").disabled]).toEqual([true, true, false]);
   });
-});
 
+  test("a statement that is all in the ledger says so and lists the rows on request", async () => {
+    const client = { taxonomy: vi.fn(async () => taxonomy), createPreview: vi.fn(async () => preview([row("a", inLedger), row("b", inLedger)])) };
+    const { page } = await open(client);
+    expect(page.querySelector(".load-state")!.textContent).toBe("Preview ready: 0 rows to review. 2 already in the ledger.");
+    expect(shownRows(page)).toBe(0);
+    expect([...page.querySelector<HTMLSelectElement>("#row-filter")!.options].at(-1)!.text).toBe("Already in the ledger (2)");
+    choose(page, "#row-filter", "ledger");
+    expect(shownRows(page)).toBe(2);
+    expect(page.querySelector(".import-table caption")!.textContent).toBe("Statement rows: showing 2 of 2 · 2 already in the ledger");
+  });
+});
