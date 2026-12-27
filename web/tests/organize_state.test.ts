@@ -3,7 +3,7 @@ import { ApiProblem } from "../src/api/client";
 import type { components } from "../src/api/types";
 import { createDraftStore, type NewEntry } from "../src/state/taxonomy_drafts";
 import {
-  applyErrorMessage, buildLedgerChange, canApply, clampPage, reloadFailedMessage, choiceFor, createOrganizeState, isReady, markChecked, needsReplaceNote, selectGroup,
+  applyErrorMessage, buildLedgerChange, canApply, clampPage, reloadFailedMessage, choiceFor, createOrganizeState, isReady, markChecked, selectGroup,
   selectionLimitMessage, selectionSummary, setValues, withPage,
 } from "../src/features/organize/organize_state";
 
@@ -97,8 +97,6 @@ describe("organize state", () => {
     expect(choiceFor(other, "g9").selected).toBe(false);
     const reloaded = withPage(other, page([group("g1", ["t1", "t2", "t5"], "partial")]));
     expect(buildLedgerChange(reloaded, drafts(), "check").label_changes.map((c) => c.transaction_id)).toEqual(["t1", "t2", "t5", "t3"]);
-    expect(needsReplaceNote(s)).toBe(false);
-    expect(needsReplaceNote(reloaded)).toBe(true);
   });
 });
 

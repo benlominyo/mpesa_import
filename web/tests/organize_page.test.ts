@@ -81,6 +81,23 @@ describe("organize page", () => {
     expect(root.querySelector('tr[data-group-key="plain"]')!.textContent).not.toContain("no usable description");
   });
 
+  test("rows that lost their Purpose show what they still have, and Apply says it replaces that", async () => {
+    const choices = { ...taxonomy, flow_choices: [{ id: "expense", display_name: "Expense" }], tag_choices: [{ id: "weekly", display_name: "Weekly" }] };
+    const { root, box } = await mount(
+      [group("kept", ["t1"], { flow_id: "expense", tag_ids: ["weekly"] }), group("bare", ["t2"])],
+      { taxonomy: vi.fn(async () => choices) });
+    const current = (key: string) => root.querySelector<HTMLTableRowElement>(`tr[data-group-key="${key}"]`)!.cells[4]!.textContent;
+    expect(current("kept")).toContain("Expense");
+    expect(current("kept")).toContain("Weekly");
+    expect(current("bare")).toBe("—");
+    const note = [...root.querySelectorAll<HTMLElement>(".help-text")]
+      .find((p) => p.textContent === "Applying replaces any Purpose, Flow and Tags already on these rows.")!;
+    expect(note.hidden).toBe(true);
+    // A mixed group cannot show every value, so the note does not depend on what the cell shows.
+    box("bare").click();
+    expect(note.hidden).toBe(false);
+  });
+
   test("more than 5,000 selected rows disables Check and says so", async () => {
     const ids = (p: string, n: number) => Array.from({ length: n }, (_, i) => `${p}${i}`);
     const { root, box, button, choosePurpose } = await mount([group("a", ids("a", 3000)), group("b", ids("b", 2001))]);

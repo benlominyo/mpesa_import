@@ -129,10 +129,15 @@ def test_deleting_every_merchant_leaves_a_working_empty_table(tmp_path):
     assert _delete(path, "merchant", "shop").success
     assert _delete(path, "merchant", "safa").success
     book = load_workbook(path)
-    assert book["Merchants"].tables["MerchantsTable"].ref == "A1:C1"
+    # Excel calls a table without a data row corrupt, so one blank row stays; the next term fills it.
+    assert book["Merchants"].tables["MerchantsTable"].ref == "A1:C2"
+    assert book["Merchant Aliases"].tables["MerchantAliasesTable"].ref == "A1:E2"
     append_table_rows(book, "Merchants", "MerchantsTable", MER, [dict(zip(MER, ("new", "New", True)))])
     book.save(path)
+    assert load_workbook(path)["Merchants"].tables["MerchantsTable"].ref == "A1:C2"
     assert [m.merchant_id for m in read_snapshot(path).merchants] == ["new"]
+    assert _delete(path, "merchant", "new").success
+    assert load_workbook(path)["Merchants"].tables["MerchantsTable"].ref == "A1:C2"
 
 
 def test_only_the_named_kind_and_id_go(tmp_path):
@@ -146,6 +151,19 @@ def test_only_the_named_kind_and_id_go(tmp_path):
     snap = read_snapshot(path)
     assert "safa" in {n.label_id for n in snap.taxonomy_nodes}
     assert {m.merchant_id for m in snap.merchants} == {"shop", "safa2"}
+
+
+def test_one_id_used_by_two_kinds_loses_only_the_chosen_kind(tmp_path):
+    path = _workbook(tmp_path)
+    book = load_workbook(path)
+    append_table_rows(book, "Taxonomy", "TaxonomyTable", TAX,
+                      [dict(zip(TAX, ("flow_tar", "tag", "Holiday", None, True)))])
+    book.save(path)
+    names = {(t.dimension, t.name) for t in list_saved_terms(read_snapshot(path)) if t.term_id == "flow_tar"}
+    assert names == {("flow", "tar"), ("tag", "Holiday")}
+    assert _delete(path, "flow", "flow_tar").success
+    assert [(n.dimension, n.display_name) for n in read_snapshot(path).taxonomy_nodes if n.label_id == "flow_tar"] == [
+        ("tag", "Holiday")]
 
 
 def test_parent_goes_only_after_its_children_even_inactive_ones(tmp_path):

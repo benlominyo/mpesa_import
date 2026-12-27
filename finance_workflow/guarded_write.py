@@ -44,9 +44,13 @@ def append_table_rows(
     if actual_headers != expected_headers or len(actual_headers) != len(expected_headers):
         raise ValueError("Classification table headers do not match the supported schema")
 
-    first_row = table_end_row + 1
-    last_row = first_row + len(rows) - 1
     used_columns = max(sheet.max_column, max_col)
+    # An emptied table holds one blank row (see replace_table_rows): fill it instead of leaving a gap.
+    only_blank_row = table_end_row == header_row + 1 and all(
+        sheet.cell(table_end_row, column).value is None for column in range(1, used_columns + 1)
+    )
+    first_row = table_end_row if only_blank_row else table_end_row + 1
+    last_row = first_row + len(rows) - 1
     if any(
         sheet.cell(row_index, column).value is not None
         for row_index in range(first_row, last_row + 1)
@@ -86,7 +90,7 @@ def replace_table_rows(
         tuple(sheet.cell(row, column).value for column in columns)
         for row in range(header_row + 1, end_row + 1)
     ]
-    new_body = [values for values in body if not drop(values)]
+    new_body = [values for values in body if any(value is not None for value in values) and not drop(values)]
     new_body += [tuple(record[header] for header in headers) for record in new_rows]
     new_end = header_row + len(new_body)
 
@@ -104,8 +108,8 @@ def replace_table_rows(
     for row in range(new_end + 1, end_row + 1):
         for column in columns:
             sheet.cell(row, column).value = None
-    # An empty body leaves a header-only ref, as template.py creates it.
-    table.ref = f"{get_column_letter(min_col)}{header_row}:{get_column_letter(max_col)}{new_end}"
+    # Excel calls a table without a data row corrupt, so an empty body keeps one blank row.
+    table.ref = f"{get_column_letter(min_col)}{header_row}:{get_column_letter(max_col)}{max(new_end, header_row + 1)}"
 
 
 def guarded_workbook_write(

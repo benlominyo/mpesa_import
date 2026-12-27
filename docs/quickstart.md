@@ -289,8 +289,10 @@ then **Saved terms**.
    workbook is backed up first.
 
 Transactions are never deleted. Rows that used the term lose only that value,
-and rows that lose their Purpose go back to **Needs labels**. A Merchant's
-matching rules go with it. Delete a Purpose's sub-categories before the Purpose.
+and rows that lose their Purpose go back to **Needs labels**. When you label
+those rows again, choose their Flow and Tags again too: Apply replaces all
+three. A Merchant's matching rules go with it. Delete a Purpose's
+sub-categories before the Purpose.
 
 Excel can still edit the Taxonomy and Merchants tables. Rename, retire and move
 are Excel-only for now. Labels are set on **Organize**; a row's date,

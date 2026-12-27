@@ -15,7 +15,6 @@ export interface GroupChoice {
 
 interface Selected {
   transactionIds: string[];
-  status: Group["status"];
 }
 
 export interface OrganizeState {
@@ -42,7 +41,7 @@ export function createOrganizeState(page: Schemas["LabelGroupPage"]): OrganizeSt
 export function withPage(state: OrganizeState, page: Schemas["LabelGroupPage"]): OrganizeState {
   const selected = new Map(state.selected);
   for (const g of page.items) {
-    if (selected.has(g.group_key)) selected.set(g.group_key, { transactionIds: [...g.transaction_ids], status: g.status });
+    if (selected.has(g.group_key)) selected.set(g.group_key, { transactionIds: [...g.transaction_ids] });
   }
   const sameSource = page.source_fingerprint === state.page.source_fingerprint
     && page.taxonomy_fingerprint === state.page.taxonomy_fingerprint;
@@ -52,7 +51,7 @@ export function withPage(state: OrganizeState, page: Schemas["LabelGroupPage"]):
 export function selectGroup(state: OrganizeState, group: Group, on: boolean): OrganizeState {
   if (on && !group.bulk_labelable) return state;
   const selected = new Map(state.selected);
-  if (on) selected.set(group.group_key, { transactionIds: [...group.transaction_ids], status: group.status });
+  if (on) selected.set(group.group_key, { transactionIds: [...group.transaction_ids] });
   else selected.delete(group.group_key);
   return { ...state, selected, checkedSignature: null };
 }
@@ -78,11 +77,6 @@ export function selectionSummary(state: OrganizeState) {
   let rows = 0;
   for (const s of state.selected.values()) rows += s.transactionIds.length;
   return { groups: state.selected.size, rows };
-}
-
-/** Applying replaces existing labels, so say so when a selected group already has some. */
-export function needsReplaceNote(state: OrganizeState): boolean {
-  return [...state.selected.values()].some((s) => s.status !== "unlabeled");
 }
 
 export function isReady(state: OrganizeState): boolean {

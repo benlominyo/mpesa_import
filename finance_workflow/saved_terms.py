@@ -49,25 +49,26 @@ def _merchant_row_counts(snapshot: WorkbookSnapshot) -> Counter[str]:
 
 def list_saved_terms(snapshot: WorkbookSnapshot) -> tuple[SavedTerm, ...]:
     """Every saved term, inactive ones included, by name."""
-    nodes = {node.label_id: node for node in snapshot.taxonomy_nodes}
+    # Keyed by kind too: a hand-edited sheet can use one ID for two kinds.
+    nodes = {(node.dimension, node.label_id): node for node in snapshot.taxonomy_nodes}
     parents = {node.parent_id for node in snapshot.taxonomy_nodes}
     rows: dict[tuple[str, str], set[str]] = defaultdict(set)
     for label in snapshot.transaction_labels:
         rows[label.dimension, label.label_id].add(label.transaction_id)
 
-    def path(label_id: str) -> str:
+    def path(dimension: str, label_id: str) -> str:
         names: list[str] = []
         seen: set[str] = set()
         cursor: str | None = label_id
-        while cursor in nodes and cursor not in seen:
+        while (dimension, cursor) in nodes and cursor not in seen:
             seen.add(cursor)
-            names.append(nodes[cursor].display_name)
-            cursor = nodes[cursor].parent_id
+            names.append(nodes[dimension, cursor].display_name)
+            cursor = nodes[dimension, cursor].parent_id
         return " › ".join(reversed(names))
 
     merchant_rows = _merchant_row_counts(snapshot)
     terms = [
-        SavedTerm(n.label_id, n.dimension, path(n.label_id), n.active,
+        SavedTerm(n.label_id, n.dimension, path(n.dimension, n.label_id), n.active,
                   len(rows[n.dimension, n.label_id]), n.label_id in parents)
         for n in snapshot.taxonomy_nodes
     ] + [
@@ -116,7 +117,7 @@ def delete_saved_term(
         merchants = tuple(m for m in merchants if m.merchant_id != term_id)
         aliases = tuple(a for a in aliases if a.merchant_id != term_id)
     else:
-        nodes = tuple(n for n in nodes if n.label_id != term_id)
+        nodes = tuple(n for n in nodes if (n.dimension, n.label_id) != (dimension, term_id))
         labels = tuple(l for l in labels if (l.dimension, l.label_id) != (dimension, term_id))
 
     def write(source: Path, temp: Path) -> None:
@@ -129,8 +130,10 @@ def delete_saved_term(
                     replace_table_rows(workbook, "Merchant Aliases", "MerchantAliasesTable", ALIAS_HEADERS,
                                        drop=lambda values: _text(values[1]) == term_id)
             else:
-                replace_table_rows(workbook, "Taxonomy", "TaxonomyTable", TAXONOMY_HEADERS,
-                                   drop=lambda values: _text(values[0]) == term_id)
+                replace_table_rows(
+                    workbook, "Taxonomy", "TaxonomyTable", TAXONOMY_HEADERS,
+                    drop=lambda values: (_text(values[1]).lower(), _text(values[0])) == (dimension, term_id),
+                )
                 if labels != snapshot.transaction_labels:
                     replace_table_rows(
                         workbook, "Transaction Labels", "TransactionLabelsTable", LABEL_HEADERS,

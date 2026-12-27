@@ -169,6 +169,7 @@ export function createSavedTerms(ctx: SavedTermsContext) {
       });
       const next = result.cache_status === "rebuild_required" ? " Refresh from the workbook to update the index." : "";
       await ctx.reload(`Deleted ${label}.${next}`);
+      ctx.setBusy(true); // the reload unlocked the page, but this list is still the old one
       await refresh();
       ctx.client.status().then((s) => appStore.set({ status: s, statusError: null }), () => undefined);
       window.dispatchEvent(new CustomEvent("finance:refreshed"));
@@ -176,6 +177,7 @@ export function createSavedTerms(ctx: SavedTermsContext) {
       failed = true;
       if (error instanceof ApiProblem && error.code === "stale_change") {
         const reloaded = await ctx.reload();
+        ctx.setBusy(true);
         await refresh();
         if (reloaded) ctx.say(STALE, "warn");
       } else ctx.say(error instanceof ApiProblem ? error.message : LOST, "warn");

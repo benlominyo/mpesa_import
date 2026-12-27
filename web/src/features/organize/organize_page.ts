@@ -14,7 +14,7 @@ import { createClassificationForm } from "../review/classification_form";
 import type { ClassificationValues } from "../review/review_state";
 import { bindOrganizeActions, type Tone } from "./organize_actions";
 import {
-  canApply, choiceFor, clampPage, createOrganizeState, isReady, needsReplaceNote, reloadFailedMessage, selectGroup, selectionLimitMessage,
+  canApply, choiceFor, clampPage, createOrganizeState, isReady, reloadFailedMessage, selectGroup, selectionLimitMessage,
   selectionSummary, setValues, withPage, type OrganizeState,
 } from "./organize_state";
 import { createSavedTerms } from "./saved_terms";
@@ -117,7 +117,7 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   );
   const form = createClassificationForm(() => taxonomy, blank, (values) => edit((s) => setValues(s, values)), { drafts, purposeInUse: suggestedPurposes });
   const draftList = createDraftList(drafts, (e) => describeEntry(taxonomy, drafts.entries())(e));
-  const replaceNote = el("p", "help-text", "Applying replaces the existing labels on these rows.");
+  const replaceNote = el("p", "help-text", "Applying replaces any Purpose, Flow and Tags already on these rows.");
   const check = button("Check");
   const apply = button("Apply");
   const reload = button("Reload groups", true);
@@ -167,7 +167,7 @@ export function createOrganizePage(client: ApiClient = apiClient) {
     const s = state;
     const { groups, rows } = s ? selectionSummary(s) : { groups: 0, rows: 0 };
     selectedCount.textContent = `${plural(groups, "group", "groups")} selected (${plural(rows, "row", "rows")})`;
-    replaceNote.hidden = !s || !needsReplaceNote(s);
+    replaceNote.hidden = groups === 0;
     limitNote.textContent = (s && selectionLimitMessage(s)) ?? "";
     check.disabled = !s || !isReady(s);
     apply.disabled = !s || !canApply(s, drafts);
@@ -187,7 +187,8 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   }
 
   const currentText = (g: Group) => {
-    if (g.status === "unlabeled") return "—";
+    // A row can keep its Flow and Tags after its Purpose was deleted.
+    if (g.status === "unlabeled" && !g.flow_id && !g.merchant_id && g.tag_ids.length === 0) return "—";
     if (g.mixed) return "Mixed";
     const text = describeValues(labels, { purposeLeafId: g.purpose_leaf_id, flowId: g.flow_id, tagIds: g.tag_ids, merchantId: g.merchant_id, duplicate: null });
     return g.status === "partial" ? `Some rows: ${text}` : text;

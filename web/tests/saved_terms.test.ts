@@ -265,6 +265,24 @@ describe("deleting a saved term", () => {
     expect(summary.textContent).toBe("");
   });
 
+  test("the page stays busy until the list has reloaded too", async () => {
+    const w = world();
+    const p = await mount(w);
+    p.choose("flow");
+    let arrive = () => {};
+    w.client.savedTerms.mockImplementationOnce(() => new Promise((resolve) => {
+      arrive = () => resolve({ items: w.now.terms, source_fingerprint: "sf2" });
+    }));
+    p.del("tar").click();
+    await p.answer("Delete");
+    expect(p.message().textContent).toBe("Deleted the Flow “tar”.");
+    expect(p.kind.matches(":disabled")).toBe(true);
+    arrive();
+    await flush();
+    expect(p.kind.matches(":disabled")).toBe(false);
+    expect(document.activeElement).toBe(p.del("tarr"));
+  });
+
   test("a deleted term that the form holds is dropped from the form", async () => {
     const p = await mount();
     const flow = document.querySelector<HTMLInputElement>('input[id$="-flow-input"]')!;
