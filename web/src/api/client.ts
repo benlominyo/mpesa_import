@@ -57,6 +57,9 @@ export const apiClient = {
   transactions: (query: TransactionQuery) =>
     request<Schemas["TransactionPage"]>(withQuery("/api/v1/transactions", query)),
   taxonomy: () => request<Schemas["TaxonomyResponse"]>("/api/v1/taxonomy"),
+  savedTerms: () => request<Schemas["SavedTermList"]>("/api/v1/taxonomy/terms"),
+  deleteSavedTerm: (body: Schemas["DeleteTermRequest"]) =>
+    sendJson<Schemas["DeleteTermResponse"]>("POST", "/api/v1/taxonomy/terms/delete", body),
   createPreview: (file: File) => {
     const form = new FormData();
     form.append("statement", file, file.name);

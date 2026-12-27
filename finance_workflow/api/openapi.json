@@ -90,6 +90,42 @@
         }
       }
     },
+    "/api/v1/taxonomy/terms": {
+      "get": {
+        "operationId": "listSavedTerms",
+        "summary": "List every saved Purpose, Flow, Merchant and Tag with its use",
+        "description": "Inactive terms are included. row_count is the number of ledger rows with the term. A Purpose name is its full path.",
+        "responses": {
+          "200": {
+            "description": "The saved terms by name, with the fingerprint to send back with a delete.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SavedTermList"}}}
+          },
+          "409": {"$ref": "#/components/responses/SafeError"},
+          "default": {"$ref": "#/components/responses/SafeError"}
+        }
+      }
+    },
+    "/api/v1/taxonomy/terms/delete": {
+      "post": {
+        "operationId": "deleteSavedTerm",
+        "summary": "Delete one saved term",
+        "description": "Rows with the term lose only that value, and a Merchant's matching rules go with it. Transactions are never deleted. Returns 404 term_not_found, or 409 stale_change, term_has_children, workbook_locked, unsupported_feature or change_rejected, without writing.",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DeleteTermRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "The term was deleted, with the query-index refresh status.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DeleteTermResponse"}}}
+          },
+          "404": {"$ref": "#/components/responses/SafeError"},
+          "409": {"$ref": "#/components/responses/SafeError"},
+          "422": {"$ref": "#/components/responses/SafeError"},
+          "default": {"$ref": "#/components/responses/SafeError"}
+        }
+      }
+    },
     "/api/v1/imports/preview": {
       "post": {
         "operationId": "createImportPreview",
@@ -472,6 +508,47 @@
           "tag_choices": {"type": "array", "items": {"$ref": "#/components/schemas/Choice"}},
           "merchant_choices": {"type": "array", "items": {"$ref": "#/components/schemas/Choice"}},
           "taxonomy_fingerprint": {"type": "string"}
+        },
+        "additionalProperties": false
+      },
+      "SavedTermOut": {
+        "type": "object",
+        "required": ["term_id", "dimension", "name", "active", "row_count", "has_children"],
+        "properties": {
+          "term_id": {"type": "string"},
+          "dimension": {"type": "string", "enum": ["purpose", "flow", "merchant", "tag"]},
+          "name": {"type": "string"},
+          "active": {"type": "boolean"},
+          "row_count": {"type": "integer", "minimum": 0},
+          "has_children": {"type": "boolean"}
+        },
+        "additionalProperties": false
+      },
+      "SavedTermList": {
+        "type": "object",
+        "required": ["items", "source_fingerprint"],
+        "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/SavedTermOut"}},
+          "source_fingerprint": {"type": "string"}
+        },
+        "additionalProperties": false
+      },
+      "DeleteTermRequest": {
+        "type": "object",
+        "required": ["confirmed", "source_fingerprint", "dimension", "term_id"],
+        "properties": {
+          "confirmed": {"type": "boolean", "const": true},
+          "source_fingerprint": {"type": "string", "minLength": 1, "maxLength": 128},
+          "dimension": {"type": "string", "enum": ["purpose", "flow", "merchant", "tag"]},
+          "term_id": {"type": "string", "minLength": 1, "maxLength": 128}
+        },
+        "additionalProperties": false
+      },
+      "DeleteTermResponse": {
+        "type": "object",
+        "required": ["cache_status"],
+        "properties": {
+          "cache_status": {"type": "string", "enum": ["current", "rebuild_required"]}
         },
         "additionalProperties": false
       },

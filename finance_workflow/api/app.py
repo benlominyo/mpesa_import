@@ -21,6 +21,8 @@ from .schemas import (
     ApplyRequest,
     ApplyResponse,
     DecisionRequest,
+    DeleteTermRequest,
+    DeleteTermResponse,
     HealthResponse,
     ImportPreview,
     LabelGroupPage,
@@ -29,6 +31,7 @@ from .schemas import (
     MonthlyAnalytics,
     TrendsResponse,
     RefreshResponse,
+    SavedTermList,
     TaxonomyResponse,
     TransactionPage,
     WorkbookStatus,
@@ -221,6 +224,14 @@ def create_app(
     @app.get("/api/v1/taxonomy", response_model=TaxonomyResponse)
     def taxonomy() -> TaxonomyResponse:
         return service.taxonomy()
+
+    @app.get("/api/v1/taxonomy/terms", response_model=SavedTermList)
+    def list_saved_terms() -> SavedTermList:
+        return service.saved_terms()
+
+    @app.post("/api/v1/taxonomy/terms/delete", response_model=DeleteTermResponse)
+    def delete_saved_term(body: DeleteTermRequest) -> DeleteTermResponse:
+        return service.delete_term(body)
 
     @app.post("/api/v1/imports/preview", response_model=ImportPreview, status_code=201)
     def create_import_preview(statement: UploadFile = File(...)) -> ImportPreview:

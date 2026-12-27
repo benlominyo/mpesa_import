@@ -18,6 +18,7 @@ from ..label_groups import build_label_groups
 from ..labels import validate_import_assignment
 from ..models import ChangePreview, ClassificationSuggestion, ImportDecision
 from ..operations import apply_preview, preview_import, resolve_import_decisions
+from ..saved_terms import delete_saved_term, list_saved_terms
 from ..sqlite_store import (
     DEFAULT_SQLITE_PATH,
     TransactionFilters,
@@ -37,6 +38,8 @@ from .schemas import (
     AssignmentDecision,
     Choice,
     ClusterSummary,
+    DeleteTermRequest,
+    DeleteTermResponse,
     FoodShareResponse,
     ImportPreview,
     ImportRow,
@@ -51,6 +54,8 @@ from .schemas import (
     UnusualExpenseResponse,
     NewEntry,
     PreviewIssue,
+    SavedTermList,
+    SavedTermOut,
     Suggestion,
     TaxonomyNodeResponse,
     TaxonomyResponse,
@@ -103,6 +108,13 @@ _LEDGER_MESSAGES = {
     "edit_conflict": "A row's description and its Merchant cannot be changed in the same request.",
 }
 _LEDGER_FALLBACK = "This change needs correction before apply."
+_TERM_MESSAGES = {
+    "stale_change": "The workbook changed after this list was loaded. Reload and try again.",
+    "term_not_found": "This term is no longer in the workbook.",
+    "term_has_children": "This Purpose has sub-categories. Delete those first.",
+    "workbook_locked": WORKBOOK_LOCKED_MESSAGE,
+    "unsupported_feature": _LEDGER_MESSAGES["unsupported_feature"],
+}
 
 
 class ApiServiceError(Exception):
@@ -573,6 +585,30 @@ class FinanceApiService:
             applied=applied, can_apply=not blocking, affected_transaction_count=affected,
             new_entry_count=len(request.new_entries), issues=out, cache_status=cache,
         )
+
+    def saved_terms(self) -> SavedTermList:
+        snapshot = self.snapshot()
+        return SavedTermList(
+            items=[
+                SavedTermOut(**asdict(term)) for term in list_saved_terms(snapshot)
+                if term.dimension in ("purpose", "flow", "merchant", "tag")
+            ],
+            source_fingerprint=snapshot.fingerprint_sha256,
+        )
+
+    def delete_term(self, request: DeleteTermRequest) -> DeleteTermResponse:
+        result = delete_saved_term(
+            self.workbook_path, request.source_fingerprint, request.dimension, request.term_id,
+            confirmed=request.confirmed,
+        )
+        if not result.success:
+            code = next((issue.code for issue in result.issues if issue.code in _TERM_MESSAGES), None)
+            if code is None:
+                raise ApiServiceError(
+                    409, "change_rejected", "Nothing was deleted. The workbook has a problem that needs fixing first.")
+            raise ApiServiceError(404 if code == "term_not_found" else 409, code, _TERM_MESSAGES[code])
+        cache, _ = self._refresh_after_write()
+        return DeleteTermResponse(cache_status=cache)
 
     def apply(self, preview_id, request) -> ApplyResponse:
         session, snapshot = self._current_preview_session(

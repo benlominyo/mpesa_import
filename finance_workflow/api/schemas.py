@@ -87,6 +87,31 @@ class TaxonomyResponse(ApiModel):
     taxonomy_fingerprint: str
 
 
+class SavedTermOut(ApiModel):
+    term_id: str
+    dimension: Literal["purpose", "flow", "merchant", "tag"]
+    name: str
+    active: bool
+    row_count: conint(ge=0)
+    has_children: bool
+
+
+class SavedTermList(ApiModel):
+    items: List[SavedTermOut]
+    source_fingerprint: str
+
+
+class DeleteTermRequest(ApiModel):
+    confirmed: Literal[True]
+    source_fingerprint: constr(min_length=1, max_length=128)
+    dimension: Literal["purpose", "flow", "merchant", "tag"]
+    term_id: constr(min_length=1, max_length=128)
+
+
+class DeleteTermResponse(ApiModel):
+    cache_status: Literal["current", "rebuild_required"]
+
+
 class Suggestion(ApiModel):
     purpose_leaf_id: Optional[str] = Field(...)
     flow_id: Optional[str] = Field(...)

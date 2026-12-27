@@ -95,6 +95,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/taxonomy/terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List every saved Purpose, Flow, Merchant and Tag with its use
+         * @description Inactive terms are included. row_count is the number of ledger rows with the term. A Purpose name is its full path.
+         */
+        get: operations["listSavedTerms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/taxonomy/terms/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete one saved term
+         * @description Rows with the term lose only that value, and a Merchant's matching rules go with it. Transactions are never deleted. Returns 404 term_not_found, or 409 stale_change, term_has_children, workbook_locked, unsupported_feature or change_rejected, without writing.
+         */
+        post: operations["deleteSavedTerm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/imports/preview": {
         parameters: {
             query?: never;
@@ -324,6 +364,31 @@ export interface components {
             tag_choices: components["schemas"]["Choice"][];
             merchant_choices: components["schemas"]["Choice"][];
             taxonomy_fingerprint: string;
+        };
+        SavedTermOut: {
+            term_id: string;
+            /** @enum {string} */
+            dimension: "purpose" | "flow" | "merchant" | "tag";
+            name: string;
+            active: boolean;
+            row_count: number;
+            has_children: boolean;
+        };
+        SavedTermList: {
+            items: components["schemas"]["SavedTermOut"][];
+            source_fingerprint: string;
+        };
+        DeleteTermRequest: {
+            /** @constant */
+            confirmed: true;
+            source_fingerprint: string;
+            /** @enum {string} */
+            dimension: "purpose" | "flow" | "merchant" | "tag";
+            term_id: string;
+        };
+        DeleteTermResponse: {
+            /** @enum {string} */
+            cache_status: "current" | "rebuild_required";
         };
         Suggestion: {
             purpose_leaf_id: string | null;
@@ -664,6 +729,56 @@ export interface operations {
                     "application/json": components["schemas"]["TaxonomyResponse"];
                 };
             };
+            default: components["responses"]["SafeError"];
+        };
+    };
+    listSavedTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The saved terms by name, with the fingerprint to send back with a delete. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedTermList"];
+                };
+            };
+            409: components["responses"]["SafeError"];
+            default: components["responses"]["SafeError"];
+        };
+    };
+    deleteSavedTerm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteTermRequest"];
+            };
+        };
+        responses: {
+            /** @description The term was deleted, with the query-index refresh status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteTermResponse"];
+                };
+            };
+            404: components["responses"]["SafeError"];
+            409: components["responses"]["SafeError"];
+            422: components["responses"]["SafeError"];
             default: components["responses"]["SafeError"];
         };
     };
