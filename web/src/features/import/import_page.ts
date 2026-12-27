@@ -12,7 +12,7 @@ import { confirmAction } from "./apply_confirmation";
 import { batchSummary, filterRows, groupBySuggestion, monthCounts, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
 import { describeValues, createImportTable, type Labels } from "./import_table";
 import {
-  applyAllowed, applyBatch, createImportState, draftsChanged, importOnlyApproved, includeAll, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setLeftOut, setRow, stageDecisions,
+  applyAllowed, applyBatch, createImportState, draftsChanged, importOnlyApproved, includeAll, NOTHING_TO_IMPORT, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setLeftOut, setRow, stageDecisions,
   type ImportReviewState,
 } from "./import_state";
 
@@ -240,7 +240,7 @@ export function createImportPage(client: ApiClient = apiClient) {
       applyNote.textContent = state.phase === "editing"
         ? "Save decisions first. The server then checks that every row is ready."
         : state.phase === "staged" && !state.canApply
-          ? "Apply stays off until every included row has an approved Purpose and every duplicate has Import or Skip. Leave out rows you want to do later."
+          ? c.included === 0 ? NOTHING_TO_IMPORT : "Apply stays off until every included row has an approved Purpose and every duplicate has Import or Skip. Leave out rows you want to do later."
           : "";
       const left = state.phase === "applied" ? state.leftOutAfterApply : 0;
       continueRound.hidden = left === 0;

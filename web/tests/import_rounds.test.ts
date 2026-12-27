@@ -239,4 +239,17 @@ describe("import in rounds", () => {
     choose(page, "#month-filter", "");
     expect(page.querySelector(".groups li")!.textContent).toContain("1 row with the same suggestion");
   });
+
+  test("saving a statement with nothing to import says so instead of asking for decisions", async () => {
+    const client = {
+      taxonomy: vi.fn(async () => taxonomy),
+      createPreview: vi.fn(async () => preview([row("a", inLedger), row("b", inLedger)])),
+      saveDecisions: vi.fn(async () => preview([row("a", inLedger), row("b", inLedger)], { can_apply: false })),
+    };
+    const { page } = await open(client);
+    byText(page, "Save decisions")!.click();
+    await flush();
+    expect(page.querySelector(".load-state")!.textContent).toBe("Decisions staged. Nothing to import: every row is skipped or left out.");
+    expect(page.querySelector(".summary .help-text")!.textContent).toBe("Nothing to import: every row is skipped or left out.");
+  });
 });

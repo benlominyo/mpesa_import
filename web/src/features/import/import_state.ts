@@ -2,7 +2,7 @@ import { ApiProblem, type ApiClient } from "../../api/client";
 import type { components } from "../../api/types";
 import type { ClassificationValues, DuplicateChoice } from "../review/review_state";
 import { createDraftStore, purposesHeldByOthers, type DraftStore } from "../../state/taxonomy_drafts";
-import { decisionsFor, isInLedger } from "./bulk_review";
+import { decisionsFor, isInLedger, reviewCounts } from "./bulk_review";
 
 type Preview = components["schemas"]["ImportPreview"];
 type ApplyResponse = components["schemas"]["ApplyResponse"];
@@ -238,6 +238,9 @@ export function onApplyResult(state: ImportReviewState, result: ApplyResponse | 
   };
 }
 
+/** The server also refuses Apply when no row is left to import, which is not a missing decision. */
+export const NOTHING_TO_IMPORT = "Nothing to import: every row is skipped or left out.";
+
 type StageClient = Pick<ApiClient, "saveDecisions">;
 type ApplyClient = Pick<ApiClient, "apply" | "status">;
 type WorkbookStatus = components["schemas"]["WorkbookStatus"];
@@ -253,7 +256,9 @@ export async function stageDecisions(state: ImportReviewState, client: StageClie
     });
     return {
       ...state, preview: updated, phase: "staged", canApply: updated.can_apply,
-      message: updated.can_apply ? "Decisions staged. Review the summary, then apply." : "Decisions staged. Some rows still need a decision.",
+      message: updated.can_apply ? "Decisions staged. Review the summary, then apply."
+        : reviewCounts(state).included === 0 ? `Decisions staged. ${NOTHING_TO_IMPORT}`
+        : "Decisions staged. Some rows still need a decision.",
     };
   } catch (error) {
     if (error instanceof ApiProblem) {

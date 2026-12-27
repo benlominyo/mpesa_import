@@ -223,7 +223,8 @@ count. On a phone, open the pages with **Menu**.
    possible duplicate. Select **Save decisions**, check the summary, then
    select **Apply** and confirm. A duplicate with evidence `receipt` has the
    same M-Pesa Receipt No and amount as a ledger row: it was almost certainly
-   imported already, so choose Skip. A transaction charge shares its payment's
+   imported already, so it starts as Skip and is listed under
+   **Show: Already in the ledger**. A transaction charge shares its payment's
    Receipt No but has its own amount, so it is not flagged.
 
    **Import in rounds.** You do not have to decide every row at once. Approve
