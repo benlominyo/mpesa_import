@@ -43,18 +43,34 @@ export function isConflict(state: ImportReviewState, row: Row): boolean {
   return !sameClassification(choice.values, suggestionValues(row.suggestion));
 }
 
-/** Ledger rows have their own filter. One the owner sets to Import needs a decision, so it shows in the others too. */
-export function filterRows(state: ImportReviewState, filter: RowFilter): Row[] {
-  if (filter === "ledger") return state.preview.rows.filter(isInLedger);
-  const rows = state.preview.rows.filter((r) => !(isInLedger(r) && isSkipped(state, r.transaction_id)));
+/** The row's month as YYYY-MM. */
+const monthOf = (row: Row) => row.date_iso.slice(0, 7);
+
+/**
+ * Ledger rows have their own filter. One the owner sets to Import needs a decision, so it shows in the others too.
+ * A null month means all months.
+ */
+export function filterRows(state: ImportReviewState, filter: RowFilter, month: string | null = null): Row[] {
+  const rows = state.preview.rows.filter((r) => (month === null || monthOf(r) === month)
+    && (filter === "ledger" ? isInLedger(r) : !(isInLedger(r) && isSkipped(state, r.transaction_id))));
   switch (filter) {
-    case "all": return rows;
+    case "all": case "ledger": return rows;
     case "unresolved": return rows.filter((r) => isUnresolved(state, r));
     case "suggested": return rows.filter((r) => r.suggestion !== null);
     case "abstained": return rows.filter((r) => r.suggestion === null);
     case "duplicate": return rows.filter((r) => r.duplicate_candidate);
     case "conflict": return rows.filter((r) => isConflict(state, r));
   }
+}
+
+/** Every month in the statement, oldest first, with its unfinished rows. A row left out for later is unfinished. */
+export function monthCounts(state: ImportReviewState): { month: string; left: number }[] {
+  const counts = new Map<string, number>();
+  for (const row of state.preview.rows) {
+    const left = state.rows.get(row.transaction_id)?.leftOut ? !isInLedger(row) : isUnresolved(state, row);
+    counts.set(monthOf(row), (counts.get(monthOf(row)) ?? 0) + (left ? 1 : 0));
+  }
+  return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([month, left]) => ({ month, left }));
 }
 
 export interface SuggestionGroup {

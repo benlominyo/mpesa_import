@@ -189,4 +189,35 @@ describe("import in rounds", () => {
     expect(shownRows(page)).toBe(2);
     expect(page.querySelector(".import-table caption")!.textContent).toBe("Statement rows: showing 2 of 2 · 2 already in the ledger");
   });
+
+  test("Month narrows the table, and its counts follow the decisions", async () => {
+    const march = { date_iso: "2026-03-05" };
+    const client = { taxonomy: vi.fn(async () => taxonomy), createPreview: vi.fn(async () => preview([row("b", march), row("c", march), row("a")])) };
+    const { page } = await open(client);
+    const months = () => [...page.querySelector<HTMLSelectElement>("#month-filter")!.options].map((o) => o.text);
+    expect(months()).toEqual(["All months", "January 2026 · 1 left", "March 2026 · 2 left"]);
+    choose(page, "#month-filter", "2026-03");
+    expect(shownRows(page)).toBe(2);
+    byText(page, "Select all shown rows")!.click();
+    expect(page.querySelector(".selected-count")!.textContent).toBe("2 selected");
+    await approveRent(page, "a");
+    expect(months()[1]).toBe("January 2026 · done");
+    expect(page.querySelector<HTMLSelectElement>("#month-filter")!.value).toBe("2026-03");
+  });
+
+  test.each([["2026-03", "2026-03"], ["2026-01", ""]])('Continue from %s opens on month "%s"', async (chosen, expected) => {
+    const march = { date_iso: "2026-03-05" };
+    const client = fakeClient(async () => ({
+      workbook_applied: true, cache_status: "current", included_count: 1, skipped_count: 0, left_out_count: 1, refresh_required: false,
+    }));
+    const first = preview([row("a", { decision: approved }), row("b", { ...march, left_out: true })]);
+    client.createPreview.mockResolvedValueOnce(first).mockResolvedValueOnce(preview([row("a", inLedger), row("b", march)]));
+    client.saveDecisions.mockResolvedValue({ ...first, can_apply: true });
+    const { page } = await open(client);
+    choose(page, "#month-filter", chosen);
+    await saveAndApply(page);
+    byText(page, "Continue with the 1 left-out row")!.click();
+    await flush();
+    expect(page.querySelector<HTMLSelectElement>("#month-filter")!.value).toBe(expected);
+  });
 });

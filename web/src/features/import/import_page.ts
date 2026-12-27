@@ -2,13 +2,14 @@ import { ApiProblem, apiClient, type ApiClient } from "../../api/client";
 import { scrollRegion } from "../../components/table_labels";
 import { createPageHeader } from "../../components/page_header";
 import type { components } from "../../api/types";
+import { monthHeading } from "../../format/month";
 import { helpDisclosure } from "../../components/help_disclosure";
 import { appStore } from "../../state/app_state";
 import { createClassificationForm } from "../review/classification_form";
 import { activePurposeLeaves } from "../review/review_state";
 import { createDraftList } from "../../components/draft_list";
 import { confirmAction } from "./apply_confirmation";
-import { batchSummary, filterRows, groupBySuggestion, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
+import { batchSummary, filterRows, groupBySuggestion, monthCounts, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
 import { describeValues, createImportTable, type Labels } from "./import_table";
 import {
   applyAllowed, applyBatch, createImportState, draftsChanged, importOnlyApproved, includeAll, pruneDrafts, purposesInUse, runApply, selectRows, setDuplicate, setLeftOut, setRow, stageDecisions,
@@ -64,6 +65,16 @@ function button(text: string, secondary = false) {
   return b;
 }
 
+function filterField(id: string, text: string) {
+  const wrap = el("div", "filter");
+  const label = el("label", undefined, text);
+  const select = el("select");
+  select.id = id;
+  label.htmlFor = id;
+  wrap.append(label, select);
+  return { wrap, select };
+}
+
 function formatSize(bytes: number) {
   return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
@@ -98,6 +109,7 @@ export function createImportPage(client: ApiClient = apiClient) {
   let taxonomy: Taxonomy | null = null;
   let state: ImportReviewState | null = null;
   let filter: RowFilter = "all";
+  let month: string | null = null;
   let render: (() => void) | null = null;
   let unsubscribeDrafts: (() => void) | null = null;
   // shortcut: the File is kept in memory (never storage) so Continue can re-preview it; cleared on the next upload.
@@ -108,9 +120,10 @@ export function createImportPage(client: ApiClient = apiClient) {
     message.dataset.tone = tone;
   };
 
-  const showReview = (initial: ImportReviewState, tax: Taxonomy, startFilter: RowFilter = "all") => {
+  const showReview = (initial: ImportReviewState, tax: Taxonomy, startFilter: RowFilter = "all", startMonth: string | null = null) => {
     state = initial;
     filter = startFilter;
+    month = startMonth;
     const drafts = initial.drafts;
     const withDrafts = () => drafts.withDrafts(tax);
     const labels = labelsFor(withDrafts);
@@ -178,15 +191,14 @@ export function createImportPage(client: ApiClient = apiClient) {
     const includeEvery = button("Include all rows", true);
     batch.append(batchHeading, groups, selectedCount, selectShown, clearSelection, onlySelected, includeEvery, batchForm.element, setBatch);
 
-    // Filter
-    const filterWrap = el("div", "filter");
-    const filterLabel = el("label", undefined, "Show");
-    const filterSelect = el("select");
-    filterSelect.id = "row-filter";
-    filterLabel.htmlFor = filterSelect.id;
+    // Filters
+    const { wrap: showWrap, select: filterSelect } = filterField("row-filter", "Show");
     const inLedger = filterRows(initial, "ledger").length;
     for (const [value, text] of FILTERS) filterSelect.append(new Option(value === "ledger" ? `${text} (${inLedger})` : text, value));
-    filterWrap.append(filterLabel, filterSelect);
+    const { wrap: monthWrap, select: monthSelect } = filterField("month-filter", "Month");
+    monthSelect.append(new Option("All months", ""), ...monthCounts(initial).map((m) => new Option(monthHeading(m.month), m.month)));
+    const filters = el("div", "filters");
+    filters.append(showWrap, monthWrap);
 
     const table = createImportTable(initial.preview, () => tax, drafts, labels, {
       onSelect: (id, selected) => update((s) => selectRows(s, [id], selected), false),
@@ -201,7 +213,7 @@ export function createImportPage(client: ApiClient = apiClient) {
     });
 
     const draftList = createDraftList(drafts, (e) => describeEntry(tax, drafts.entries())(e));
-    review.replaceChildren(issues, draftList.element, summary, batch, filterWrap, scrollRegion(table.element));
+    review.replaceChildren(issues, draftList.element, summary, batch, filters, scrollRegion(table.element));
     unsubscribeDrafts?.();
     // A removed draft must leave every form and the saved choices, so its ID is never sent.
     // Any add or remove also voids the staged copy, so a new Save decisions is required.
@@ -238,13 +250,22 @@ export function createImportPage(client: ApiClient = apiClient) {
       batchForm.element.disabled = locked;
       draftList.setDisabled(locked);
       filterSelect.value = filter;
-      table.sync(state, filter);
+      // Only the text changes, so an open menu stays put. Option 0 is All months.
+      monthCounts(state).forEach((m, i) => {
+        monthSelect.options[i + 1]!.text = `${monthHeading(m.month)} · ${m.left ? `${m.left} left` : "done"}`;
+      });
+      monthSelect.value = month ?? "";
+      table.sync(state, filter, month);
       renderGroups(state);
       if (state.message) say(state.message, state.phase === "applied" || state.phase === "staged" ? "ok" : "warn");
     };
 
     filterSelect.addEventListener("change", () => {
       filter = filterSelect.value as RowFilter;
+      render?.();
+    });
+    monthSelect.addEventListener("change", () => {
+      month = monthSelect.value || null;
       render?.();
     });
     selectShown.addEventListener("click", () => update((s) => selectRows(s,
@@ -337,7 +358,9 @@ export function createImportPage(client: ApiClient = apiClient) {
       taxonomy = await client.taxonomy();
       const preview = await client.createPreview(chosen);
       const next = createImportState(preview);
-      showReview(next, taxonomy, continuing ? "unresolved" : "all");
+      // Continue stays on the chosen month until nothing is left in it.
+      const keepMonth = continuing && monthCounts(next).some((m) => m.month === month && m.left > 0);
+      showReview(next, taxonomy, continuing ? "unresolved" : "all", keepMonth ? month : null);
       if (continuing) {
         const n = reviewCounts(next).unresolved;
         say(`Preview ready: ${n} ${n === 1 ? "row needs" : "rows need"} a decision. Rows already in the ledger are set to Skip.`, "ok");

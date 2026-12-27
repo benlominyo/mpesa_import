@@ -110,6 +110,9 @@ test("on a phone, the row filter hides the rows it filters out", async ({ page }
   await page.getByLabel("Show").selectOption("duplicate");
   await expect(page.locator(".import-table tbody tr:visible")).toHaveCount(1);
   await expect(row(page, "Synthetic groceries")).toBeVisible();
+  await page.locator("#month-filter").selectOption("2026-01");
+  await expect(page.locator(".import-table tbody tr:visible")).toHaveCount(1);
+  expect(await page.locator(".filters").evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
 });
 
 async function approveTransport(page: Page, description: string) {

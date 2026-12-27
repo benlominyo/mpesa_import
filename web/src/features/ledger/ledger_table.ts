@@ -1,6 +1,7 @@
 import type { components } from "../../api/types";
 import { createStatusChip } from "../../components/status_chip";
 import { formatSignedKes } from "../../format/money";
+import { monthHeading } from "../../format/month";
 
 type Row = components["schemas"]["TransactionRow"];
 
@@ -28,12 +29,6 @@ function cells(row: Row): string[] {
     formatSignedKes(null, row.expense_minor),
     row.review_status === "owner-approved" ? "Approved" : "Pending review",
   ];
-}
-
-/** "January 2026" from "2026-01-…". */
-function monthHeading(dateIso: string): string {
-  const [year, month] = dateIso.split("-").map(Number);
-  return new Date(Date.UTC(year!, month! - 1)).toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 }
 
 /** Rows are updated in place, never rebuilt wholesale. Each row has an Edit button when onEdit is given. */

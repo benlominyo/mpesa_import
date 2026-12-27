@@ -232,9 +232,11 @@ count. On a phone, open the pages with **Menu**.
    marked **Leave out for now**. Save and apply. Then choose **Continue with the
    left-out rows**: the same statement is previewed again, rows already in the
    ledger start as Skip and move to **Show: Already in the ledger**, and the
-   rest show suggestions learned from what you just applied. Accept the good suggestion groups and repeat. Model
-   suggestions appear once the ledger has at least 2 different Purposes and the
-   model is at least 75% sure; a Merchant rule suggests at once.
+   rest show suggestions learned from what you just applied. Accept the good
+   suggestion groups and repeat. Model suggestions appear once the ledger has
+   at least 2 different Purposes and the model is at least 75% sure; a Merchant
+   rule suggests at once. To finish one month at a time, choose it in **Month**
+   beside **Show**. Each month shows how many rows are left, or **done**.
 3. **Analytics** shows Trends and Unusual expenses for the whole ledger, and
    monthly totals for a chosen month. Choose a Food Purpose group and four
    different Flows to see the food share.

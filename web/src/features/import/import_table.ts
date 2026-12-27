@@ -149,8 +149,8 @@ export function createImportTable(preview: components["schemas"]["ImportPreview"
     views.set(id, { tr, select, form, approve, state, duplicates, leave, use });
   }
 
-  const sync = (review: ImportReviewState, filter: RowFilter) => {
-    const shown = new Set(filterRows(review, filter).map((r) => r.transaction_id));
+  const sync = (review: ImportReviewState, filter: RowFilter, month: string | null) => {
+    const shown = new Set(filterRows(review, filter, month).map((r) => r.transaction_id));
     const locked = review.phase !== "editing" && review.phase !== "staged";
     for (const row of review.preview.rows) {
       const view = views.get(row.transaction_id)!;

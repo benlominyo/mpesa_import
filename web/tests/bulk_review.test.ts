@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { batchSummary, decisionsFor, filterRows, groupBySuggestion, reviewCounts } from "../src/features/import/bulk_review";
+import { batchSummary, decisionsFor, filterRows, groupBySuggestion, monthCounts, reviewCounts } from "../src/features/import/bulk_review";
 import { applyBatch, createImportState, selectRows, setDuplicate, setLeftOut, setRow } from "../src/features/import/import_state";
 import { preview, row, suggestion } from "./import_fixtures";
 
@@ -144,6 +144,28 @@ describe("bulk review", () => {
   test("a ledger row set to Import returns to the main table", () => {
     const state = setDuplicate(createImportState(preview([row("old", inLedger)])), "old", "import");
     for (const filter of ["all", "unresolved", "ledger"] as const) expect(ids(filterRows(state, filter))).toEqual(["old"]);
+  });
+
+  test("months are listed in date order with what is left in each", () => {
+    let state = createImportState(preview([
+      row("jan27", { date_iso: "2027-01-02" }), row("mar", { date_iso: "2026-03-05" }),
+      row("jan26", { date_iso: "2026-01-05" }), row("old", { ...inLedger, date_iso: "2026-02-01" }),
+    ]));
+    state = setRow(state, "jan26", values, true);
+    const expected = [
+      { month: "2026-01", left: 0 }, { month: "2026-02", left: 0 }, { month: "2026-03", left: 1 }, { month: "2027-01", left: 1 },
+    ];
+    expect(monthCounts(state)).toEqual(expected);
+    // Left out for later is not done; a ledger row stays done either way.
+    expect(monthCounts(setLeftOut(state, ["mar", "old"], true))).toEqual(expected);
+  });
+
+  test("Month combines with Show", () => {
+    let state = createImportState(preview([row("a"), row("b"), row("c", { date_iso: "2026-03-05" })]));
+    state = setRow(state, "a", values, true);
+    expect(ids(filterRows(state, "all", "2026-01"))).toEqual(["a", "b"]);
+    expect(ids(filterRows(state, "unresolved", "2026-01"))).toEqual(["b"]);
+    expect(ids(filterRows(state, "unresolved", null))).toEqual(["b", "c"]);
   });
 
   test("a left-out row is not unresolved and is counted as left out", () => {
