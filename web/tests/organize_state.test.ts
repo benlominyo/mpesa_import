@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { ApiProblem } from "../src/api/client";
 import type { components } from "../src/api/types";
+import { createDraftStore, type NewEntry } from "../src/state/taxonomy_drafts";
 import {
   applyErrorMessage, buildLedgerChange, canApply, clampPage, reloadFailedMessage, choiceFor, createOrganizeState, isReady, markChecked, needsReplaceNote, selectGroup,
   selectionLimitMessage, selectionSummary, setValues, withPage,
@@ -25,9 +26,14 @@ function page(items: Group[], fingerprints = { source: "src-1", taxonomy: "tax-1
   };
 }
 
-const values = { purposeLeafId: "leaf", flowId: "flow-x", tagIds: ["tag-a"], merchantId: null, duplicate: null };
 const draft = { id: "purpose-0123456789abcdef0123456789abcdef", dimension: "purpose" as const, display_name: "Snacks", parent_id: null };
-const drafts = (entries = [draft]) => ({ entries: () => entries });
+const values = { purposeLeafId: draft.id, flowId: "flow-x", tagIds: ["tag-a"], merchantId: null, duplicate: null };
+const typo = { id: "flow-0123456789abcdef0123456789abcdef", dimension: "flow" as const, display_name: "tar", parent_id: null };
+const drafts = (entries: NewEntry[] = [draft]) => {
+  const store = createDraftStore();
+  store.replace(entries);
+  return store;
+};
 const clean = { applied: false, can_apply: true, affected_transaction_count: 3, new_entry_count: 1, issues: [], cache_status: "not_applicable" as const };
 
 function readyState() {
@@ -43,10 +49,14 @@ describe("organize state", () => {
     expect(body.mode).toBe("check");
     expect(body.label_changes.map((c) => c.transaction_id)).toEqual(["t1", "t2", "t3"]);
     for (const change of body.label_changes) {
-      expect(change).toEqual({ transaction_id: change.transaction_id, purpose_leaf_id: "leaf", flow_id: "flow-x", tag_ids: ["tag-a"], merchant_id: null });
+      expect(change).toEqual({ transaction_id: change.transaction_id, purpose_leaf_id: draft.id, flow_id: "flow-x", tag_ids: ["tag-a"], merchant_id: null });
     }
     expect(body.new_entries).toEqual([draft]);
     expect(selectionSummary(readyState())).toEqual({ groups: 2, rows: 3 });
+  });
+
+  test("a new entry that no value uses is not sent", () => {
+    expect(buildLedgerChange(readyState(), drafts([draft, typo]), "apply").new_entries).toEqual([draft]);
   });
 
   test("the request carries the page's fingerprints", () => {

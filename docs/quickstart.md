@@ -255,7 +255,8 @@ applied.
 **While importing.** Type in a Purpose, Flow, Merchant or Tag field to search.
 If the name does not exist, choose `Create "<your text>"` to add it. For Purpose, `>`
 makes a sub-category (`Food > Groceries`); a `/` stays part of the name. New
-entries are saved only when you select **Apply**, together with the import.
+entries are saved only when you select **Apply**, together with the import, and
+only if a row in that import uses them.
 Until then, remove one from the **New entries** list; each entry there has its
 own **Remove** button. Adding or removing an entry after **Save decisions**
 turns Apply off until you save again. You can add a sub-category under any

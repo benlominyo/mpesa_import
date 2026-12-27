@@ -10,6 +10,7 @@ describe("draft list", () => {
     store.add("tag", "Safari", null);
     expect(list.element.hidden).toBe(false);
     expect(list.element.querySelector("h3")!.textContent).toBe("New entries (1)");
+    expect(list.element.textContent).toContain("Only entries that a row uses are saved.");
     const remove = list.element.querySelector("button")!;
     expect(remove.getAttribute("aria-label")).toBe("Remove tag: Safari");
     remove.click();

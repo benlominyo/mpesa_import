@@ -128,15 +128,29 @@ describe("import drafts", () => {
     expect(state.drafts.entries()).toEqual([entry]);
   });
 
-  test("saveDecisions sends the drafts, and stale keeps choices and drafts", async () => {
-    const state = setRow(createImportState(preview([row("a")])), "a", values, true);
-    state.drafts.add("tag", "Safari", null);
+  test("saveDecisions sends only drafts used by a row that will be written", async () => {
+    let state = createImportState(preview([row("a"), row("b"), row("c")]));
+    const [used, , unapproved, leftOut] = ["used", "unused", "unapproved", "left out"].map((n) => state.drafts.add("flow", n, null));
+    state = setRow(state, "a", { ...values, flowId: used!.id }, true);
+    state = setRow(state, "b", { ...values, flowId: unapproved!.id }, false);
+    state = setLeftOut(setRow(state, "c", { ...values, flowId: leftOut!.id }, true), ["c"], true);
     const client = fakeClient(async () => applied);
     await stageDecisions(state, client);
-    expect(client.saveDecisions).toHaveBeenCalledWith("p1", expect.objectContaining({ new_entries: state.drafts.entries() }));
+    const body = (client.saveDecisions.mock.calls[0] as unknown[])[1] as { new_entries: unknown[] };
+    expect(body.new_entries).toEqual([used]);
+  });
+
+  test("saveDecisions sends the drafts, and stale keeps choices and drafts", async () => {
+    const base = createImportState(preview([row("a")]));
+    const tag = base.drafts.add("tag", "Safari", null);
+    const chosen = { ...values, tagIds: [tag.id] };
+    const state = setRow(base, "a", chosen, true);
+    const client = fakeClient(async () => applied);
+    await stageDecisions(state, client);
+    expect(client.saveDecisions).toHaveBeenCalledWith("p1", expect.objectContaining({ new_entries: [tag] }));
     const stale = await stageDecisions(state, { ...client, saveDecisions: vi.fn(async () => { throw new ApiProblem(409, "stale_preview", "x"); }) });
     expect(stale.phase).toBe("stale");
-    expect(stale.rows.get("a")!.values).toEqual(values);
+    expect(stale.rows.get("a")!.values).toEqual(chosen);
     expect(stale.drafts.entries()).toHaveLength(1);
   });
 

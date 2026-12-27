@@ -157,6 +157,19 @@ describe("purposesHeldByOthers", () => {
   });
 });
 
+describe("usedBy", () => {
+  test("returns the used drafts with their draft parents, and leaves out the rest", () => {
+    const s = createDraftStore();
+    const snacks = s.add("purpose", "Snacks", null);
+    const unused = s.add("flow", "tar", null);
+    const chips = s.add("purpose", "Chips", snacks.id);
+    const tag = s.add("tag", "Trip", null);
+    expect(s.usedBy([chips.id, null, "food", tag.id]).map((e) => e.id)).toEqual([snacks.id, chips.id, tag.id]);
+    expect(s.usedBy([])).toEqual([]);
+    expect(s.entries().map((e) => e.id)).toContain(unused.id); // still on the page, only not sent
+  });
+});
+
 describe("dropHeld", () => {
   test("removes only drafts the taxonomy now holds and keeps a pending child of an applied parent", () => {
     const s = createDraftStore();

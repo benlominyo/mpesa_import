@@ -23,7 +23,7 @@ export interface ImportReviewState {
   taxonomyFingerprint: string;
   preview: Preview;
   rows: Map<string, RowChoice>;
-  /** Entries the owner invented this session; sent with every save. */
+  /** Entries the owner invented this session; a save sends those its written rows use. */
   drafts: DraftStore;
   selected: Set<string>;
   phase: Phase;
@@ -245,6 +245,12 @@ type StageClient = Pick<ApiClient, "saveDecisions">;
 type ApplyClient = Pick<ApiClient, "apply" | "status">;
 type WorkbookStatus = components["schemas"]["WorkbookStatus"];
 
+/** Every term chosen on a row that this apply would write. */
+function writtenTerms(state: ImportReviewState): (string | null)[] {
+  return [...state.rows.values()].filter((r) => r.approved && !r.leftOut)
+    .flatMap(({ values: v }) => [v.purposeLeafId, v.flowId, v.merchantId, ...v.tagIds]);
+}
+
 export async function stageDecisions(state: ImportReviewState, client: StageClient): Promise<ImportReviewState> {
   assertEditable(state);
   try {
@@ -252,7 +258,7 @@ export async function stageDecisions(state: ImportReviewState, client: StageClie
       source_fingerprint: state.sourceFingerprint,
       taxonomy_fingerprint: state.taxonomyFingerprint,
       decisions: decisionsFor(state),
-      new_entries: state.drafts.entries(),
+      new_entries: state.drafts.usedBy(writtenTerms(state)),
     });
     return {
       ...state, preview: updated, phase: "staged", canApply: updated.can_apply,

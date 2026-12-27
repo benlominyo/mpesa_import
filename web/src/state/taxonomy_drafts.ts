@@ -150,6 +150,15 @@ export function createDraftStore() {
       gone.forEach((g) => removed.add(g));
       notify();
     },
+    /** The drafts these IDs name, plus the draft Purposes above them. Only these are worth saving. */
+    usedBy(ids: Iterable<string | null>): NewEntry[] {
+      const byId = new Map(drafts.map((e) => [e.id, e]));
+      const used = new Set<string>();
+      for (const start of ids) {
+        for (let e = byId.get(start ?? ""); e && !used.has(e.id); e = byId.get(e.parent_id ?? "")) used.add(e.id);
+      }
+      return drafts.filter((e) => used.has(e.id));
+    },
     wasRemoved: (id: string) => removed.has(id),
     /**
      * Drops the drafts whose IDs the taxonomy now holds (they were written). No

@@ -10,6 +10,9 @@ export function createDraftList(store: DraftStore, describe: (entry: NewEntry) =
     element.hidden = entries.length === 0;
     const heading = document.createElement("h3");
     heading.textContent = `New entries (${entries.length})`;
+    const note = document.createElement("p");
+    note.className = "help-text";
+    note.textContent = "Only entries that a row uses are saved.";
     const list = document.createElement("ul");
     for (const entry of entries) {
       const text = describe(entry);
@@ -26,7 +29,7 @@ export function createDraftList(store: DraftStore, describe: (entry: NewEntry) =
       li.append(span, " ", remove);
       list.append(li);
     }
-    element.replaceChildren(heading, list);
+    element.replaceChildren(heading, note, list);
   };
   store.subscribe(render);
   render();

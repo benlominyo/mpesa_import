@@ -1,6 +1,6 @@
 import { ApiProblem } from "../../api/client";
 import type { components } from "../../api/types";
-import type { NewEntry } from "../../state/taxonomy_drafts";
+import type { DraftStore } from "../../state/taxonomy_drafts";
 import type { ClassificationValues } from "../review/review_state";
 
 type Schemas = components["schemas"];
@@ -105,7 +105,7 @@ export function clampPage(page: number, total: number, pageSize: number): number
 }
 
 export function buildLedgerChange(
-  state: OrganizeState, drafts: { entries(): NewEntry[] }, mode: LedgerChangeRequest["mode"],
+  state: OrganizeState, drafts: Pick<DraftStore, "usedBy">, mode: LedgerChangeRequest["mode"],
 ): LedgerChangeRequest {
   const purpose = state.values.purposeLeafId;
   if (!isReady(state) || purpose === null) throw new RangeError("Select a group and choose a Purpose first.");
@@ -117,23 +117,23 @@ export function buildLedgerChange(
     mode,
     source_fingerprint: state.page.source_fingerprint,
     taxonomy_fingerprint: state.page.taxonomy_fingerprint,
-    new_entries: drafts.entries(),
+    new_entries: drafts.usedBy([purpose, flowId, merchantId, ...tagIds]),
     label_changes,
   };
 }
 
-const signature = (state: OrganizeState, drafts: { entries(): NewEntry[] }) =>
+const signature = (state: OrganizeState, drafts: Pick<DraftStore, "usedBy">) =>
   JSON.stringify(buildLedgerChange(state, drafts, "check"));
 
 /** Records a check. Only a check the server says can apply enables Apply. */
 export function markChecked(
-  state: OrganizeState, drafts: { entries(): NewEntry[] }, result: Schemas["LedgerChangeResponse"],
+  state: OrganizeState, drafts: Pick<DraftStore, "usedBy">, result: Schemas["LedgerChangeResponse"],
 ): OrganizeState {
   return { ...state, checkedSignature: result.can_apply && isReady(state) ? signature(state, drafts) : null };
 }
 
 /** Apply is valid only for the exact request the last clean check ran on. */
-export function canApply(state: OrganizeState, drafts: { entries(): NewEntry[] }): boolean {
+export function canApply(state: OrganizeState, drafts: Pick<DraftStore, "usedBy">): boolean {
   return state.checkedSignature !== null && isReady(state) && state.checkedSignature === signature(state, drafts);
 }
 
