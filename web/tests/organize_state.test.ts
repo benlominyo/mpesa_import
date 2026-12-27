@@ -114,7 +114,7 @@ describe("organize messages", () => {
 
   test("a failed reload after apply keeps the success and adds what to do", () => {
     expect(reloadFailedMessage("Labelled 3 rows.")).toBe(
-      "Labelled 3 rows. The labels were saved, but the groups could not be reloaded. Use Reload groups.");
+      "Labelled 3 rows. The change was saved, but the groups could not be reloaded. Use Reload groups.");
   });
 });
 

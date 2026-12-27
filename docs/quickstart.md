@@ -279,6 +279,19 @@ changed (an Excel save, or an import in another tab), Apply is refused and your
 choices stay on screen: reload the groups and check again. If the workbook is
 open in Excel, Check and Apply say so: close it, then check again.
 
+**Delete a term you do not want**, such as a typing mistake. Open **Organize**,
+then **Saved terms**.
+
+1. Choose the kind: Purpose, Flow, Merchant or Tag. **Only unused** hides the
+   terms that rows still use.
+2. If an import review is open, apply it first. A delete makes it out of date.
+3. Close the workbook in Excel, then select **Delete** and confirm. The
+   workbook is backed up first.
+
+Transactions are never deleted. Rows that used the term lose only that value,
+and rows that lose their Purpose go back to **Needs labels**. A Merchant's
+matching rules go with it. Delete a Purpose's sub-categories before the Purpose.
+
 Excel can still edit the Taxonomy and Merchants tables. Rename, retire and move
 are Excel-only for now. Labels are set on **Organize**; a row's date,
 description and amounts are edited on **Ledger**.

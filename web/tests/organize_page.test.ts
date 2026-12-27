@@ -51,6 +51,7 @@ async function mount(items: Group[], extra: Partial<Record<keyof ApiClient, unkn
     taxonomy: vi.fn(async () => taxonomy),
     labelGroups: vi.fn(async () => pageOf(items)),
     status: vi.fn(async () => ({ ready: true })),
+    savedTerms: vi.fn(async () => ({ items: [], source_fingerprint: "sf" })),
     ...extra,
   } as unknown as ApiClient;
   const page = createOrganizePage(client);

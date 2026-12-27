@@ -59,7 +59,7 @@ h3 { margin: 0.75rem 0 0.4rem; }
 .file-info { flex-basis: 100%; margin: 0; color: var(--muted); }
 .issues { padding-left: 1.2rem; }
 .issue.error { color: var(--warn); font-weight: 600; }
-.summary, .batch { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0.5rem 0.75rem; margin: 0.75rem 0; }
+.summary, .batch, .saved-terms { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0.5rem 0.75rem; margin: 0.75rem 0; }
 .counts { display: grid; grid-template-columns: max-content max-content; gap: 0.15rem 1rem; margin: 0 0 0.5rem; }
 .counts dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
 .summary .button, .batch .button { margin: 0.25rem 0.4rem 0.25rem 0; }
@@ -85,7 +85,7 @@ h3 { margin: 0.75rem 0 0.4rem; }
 .duplicate-choice label { margin-right: 1rem; }
 .approve { display: block; margin-top: 0.3rem; font-weight: 600; }
 
-.confirm-dialog { border: 1px solid var(--line); border-radius: var(--radius); max-width: 32rem; color: var(--ink); }
+.confirm-dialog { border: 1px solid var(--line); border-radius: var(--radius); max-width: 32rem; color: var(--ink); overflow-wrap: anywhere; }
 .confirm-dialog::backdrop { background: var(--overlay); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
 

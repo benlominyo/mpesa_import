@@ -95,3 +95,47 @@ test("a workbook change between check and apply keeps the choices", async ({ pag
   await page.getByRole("button", { name: "Check" }).click();
   await expect(page.getByRole("button", { name: "Apply" })).toBeEnabled();
 });
+
+test("delete saved terms: one that is unused, then one in use", async ({ page }) => {
+  await open(page);
+  const message = page.locator(".organize-page .load-state");
+  const terms = page.locator(".saved-terms");
+  const term = (name: string) => terms.getByRole("row", { name });
+  const confirm = page.getByRole("dialog").getByRole("button", { name: "Delete" });
+  await terms.getByText("Saved terms").first().click();
+
+  // An unused Flow: Cancel keeps the workbook as it is; Delete removes it.
+  await terms.getByLabel("Kind").selectOption("Flow");
+  await expect(term("Expnse")).toContainText("Not used");
+  const before = await sha256(WORKBOOK);
+  await terms.getByRole("button", { name: "Delete Expnse" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  expect(await sha256(WORKBOOK)).toBe(before);
+  await terms.getByRole("button", { name: "Delete Expnse" }).click();
+  await confirm.click();
+  await expect(message).toHaveText("Deleted the Flow “Expnse”.");
+  await expect(terms.getByText("No Flows are saved yet.")).toBeVisible();
+  await expect(terms.getByLabel("Kind")).toBeFocused();
+  expect(await sha256(WORKBOOK)).not.toBe(before);
+
+  // A Purpose in use: its row goes back to Needs labels, and stays in the ledger.
+  await group(page, "Synthetic rent").getByRole("checkbox").check();
+  await page.getByRole("combobox", { name: "Purpose (required)" }).fill("Food > Snacks");
+  await page.getByRole("option", { name: /^Create/ }).click();
+  await page.getByRole("button", { name: "Check" }).click();
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(message).toHaveText("Labelled 1 row.");
+  await expect(group(page, "Synthetic rent")).toHaveCount(0);
+  await terms.getByLabel("Kind").selectOption("Purpose");
+  await expect(terms.getByRole("button", { name: "Delete Food", exact: true })).toBeDisabled();
+  await expect(term("Food › Snacks")).toContainText("1 row");
+  await terms.getByRole("button", { name: "Delete Food › Snacks" }).click();
+  await expect(page.getByRole("dialog")).toContainText("1 row loses this Purpose and goes back to Needs labels.");
+  await confirm.click();
+  await expect(message).toHaveText("Deleted the Purpose “Food › Snacks”.");
+  await expect(group(page, "Synthetic rent")).toHaveCount(1);
+  await page.goto("/#ledger");
+  const row = page.locator(".ledger-page .ledger-table tbody tr", { hasText: "Synthetic rent" });
+  await expect(row).toHaveCount(1);
+  await expect(row).not.toContainText("Snacks");
+});

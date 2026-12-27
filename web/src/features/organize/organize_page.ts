@@ -17,6 +17,7 @@ import {
   canApply, choiceFor, clampPage, createOrganizeState, isReady, needsReplaceNote, reloadFailedMessage, selectGroup, selectionLimitMessage,
   selectionSummary, setValues, withPage, type OrganizeState,
 } from "./organize_state";
+import { createSavedTerms } from "./saved_terms";
 
 type Schemas = components["schemas"];
 type Taxonomy = Schemas["TaxonomyResponse"];
@@ -128,7 +129,18 @@ export function createOrganizePage(client: ApiClient = apiClient) {
   limitNote.setAttribute("role", "status");
   panel.append(panelHeading, selectedCount, form.element, draftList.element, summary, issues, replaceNote, limitNote, check, apply, reload);
 
-  controls.append(search, scrollRegion(table), pager, panel);
+  const savedTerms = createSavedTerms({
+    client,
+    say: (text, tone) => {
+      say(text, tone);
+      // The message sits above a long list, so a refusal could go unseen.
+      if (tone === "warn") message.scrollIntoView?.({ block: "center" });
+    },
+    setBusy: (on) => { busy = on; renderControls(); },
+    // The workbook changed, so the last check no longer describes it.
+    reload: (done) => { clearCheckResult(); return load(done); },
+  });
+  controls.append(savedTerms.element, search, scrollRegion(table), pager, panel);
   element.append(heading, note, message, unidentified, controls);
 
   let state: OrganizeState | null = null;
@@ -260,6 +272,7 @@ export function createOrganizePage(client: ApiClient = apiClient) {
       const before = JSON.stringify(form.values());
       form.setValues(form.values());
       if (JSON.stringify(form.values()) !== before) state = setValues(state, form.values());
+      savedTerms.sync(result.source_fingerprint);
       renderRows(result.items);
       table.hidden = result.items.length === 0;
       const pages = Math.max(1, Math.ceil(result.total / result.page_size));

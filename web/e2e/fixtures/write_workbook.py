@@ -43,7 +43,7 @@ def create_import_review_workbook(path: Path) -> Path:
 
 
 def create_organize_workbook(path: Path) -> Path:
-    """The supported workbook (3 description groups, IDs on every row, no labels) plus Food > Groceries."""
+    """The supported workbook (3 description groups, IDs on every row, no labels) plus Food > Groceries and an unused Flow."""
     from openpyxl import load_workbook
 
     create_supported_workbook(path)
@@ -52,9 +52,10 @@ def create_organize_workbook(path: Path) -> Path:
     for row in (
         ["purpose_food", "purpose", "Food", None, True],
         ["purpose_groceries", "purpose", "Groceries", "purpose_food", True],
+        ["flow_typo", "flow", "Expnse", None, True],
     ):
         taxonomy.append(row)
-    taxonomy.tables["TaxonomyTable"].ref = "A1:E3"
+    taxonomy.tables["TaxonomyTable"].ref = "A1:E4"
     book.save(path)
     book.close()
     return path

@@ -146,5 +146,5 @@ export function applyErrorMessage(error: unknown): string {
 
 /** The apply succeeded even when the follow-up reload fails, so keep the success and add the next step. */
 export function reloadFailedMessage(done: string): string {
-  return `${done} The labels were saved, but the groups could not be reloaded. Use Reload groups.`;
+  return `${done} The change was saved, but the groups could not be reloaded. Use Reload groups.`;
 }
