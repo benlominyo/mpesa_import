@@ -453,6 +453,12 @@ export interface components {
             severity: "info" | "warning" | "error";
             message: string;
         };
+        PreviewBlocker: {
+            transaction_id: string | null;
+            /** @enum {string} */
+            code: "no_rows" | "duplicate_undecided" | "not_approved" | "nothing_to_import" | "error_issue";
+            message: string;
+        };
         ImportPreview: {
             /** Format: uuid */
             preview_id: string;
@@ -463,6 +469,7 @@ export interface components {
             source_fingerprint: string;
             taxonomy_fingerprint: string;
             can_apply: boolean;
+            blockers: components["schemas"]["PreviewBlocker"][];
             new_entries: components["schemas"]["NewEntry"][];
         };
         DecisionRequest: {
