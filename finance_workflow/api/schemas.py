@@ -165,6 +165,12 @@ class PreviewIssue(ApiModel):
     message: constr(max_length=300)
 
 
+class PreviewBlocker(ApiModel):
+    transaction_id: Optional[constr(min_length=1, max_length=128)] = Field(...)
+    code: Literal["no_rows", "duplicate_undecided", "not_approved", "nothing_to_import", "error_issue"]
+    message: constr(max_length=300)
+
+
 class ImportPreview(ApiModel):
     preview_id: UUID
     expires_at: str
@@ -173,6 +179,7 @@ class ImportPreview(ApiModel):
     source_fingerprint: str
     taxonomy_fingerprint: str
     can_apply: bool
+    blockers: List[PreviewBlocker]
     new_entries: List[NewEntry]
 
 

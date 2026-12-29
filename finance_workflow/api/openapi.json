@@ -625,9 +625,19 @@
         },
         "additionalProperties": false
       },
+      "PreviewBlocker": {
+        "type": "object",
+        "required": ["transaction_id", "code", "message"],
+        "properties": {
+          "transaction_id": {"type": ["string", "null"], "minLength": 1, "maxLength": 128},
+          "code": {"type": "string", "enum": ["no_rows", "duplicate_undecided", "not_approved", "nothing_to_import", "error_issue"]},
+          "message": {"type": "string", "maxLength": 300}
+        },
+        "additionalProperties": false
+      },
       "ImportPreview": {
         "type": "object",
-        "required": ["preview_id", "expires_at", "rows", "issues", "source_fingerprint", "taxonomy_fingerprint", "can_apply", "new_entries"],
+        "required": ["preview_id", "expires_at", "rows", "issues", "source_fingerprint", "taxonomy_fingerprint", "can_apply", "blockers", "new_entries"],
         "properties": {
           "preview_id": {"type": "string", "format": "uuid"},
           "expires_at": {"type": "string", "format": "date-time"},
@@ -636,6 +646,7 @@
           "source_fingerprint": {"type": "string"},
           "taxonomy_fingerprint": {"type": "string"},
           "can_apply": {"type": "boolean"},
+          "blockers": {"type": "array", "items": {"$ref": "#/components/schemas/PreviewBlocker"}},
           "new_entries": {"type": "array", "items": {"$ref": "#/components/schemas/NewEntry"}}
         },
         "additionalProperties": false

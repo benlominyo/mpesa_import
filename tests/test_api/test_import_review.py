@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 from finance_workflow.api.app import create_app
-from finance_workflow.models import ChangePreview, DuplicateCandidate, RowProposal
+from finance_workflow.models import ChangePreview, DuplicateCandidate, RowProposal, ValidationIssue
 from finance_workflow.taxonomy import taxonomy_fingerprint
 from finance_workflow.workbook import read_snapshot
 from tests.fixtures.workbooks import create_supported_workbook
@@ -462,3 +463,61 @@ def test_withdrawn_approval_is_not_applied(tmp_path: Path, monkeypatch) -> None:
     assert r.status_code == 200
     assert r.json()["can_apply"] is False
     assert not (r.json()["rows"][1]["decision"] or {}).get("owner_approved")
+
+
+def _approved(tx: str, **patch) -> dict:
+    return _row(tx, purpose_leaf_id="purpose_food", owner_approved=True, **patch)
+
+
+def test_blockers_empty_when_can_apply(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    r = _decide(client, body, [_approved("import-row-1", duplicate_decision="import"), _approved("import-row-2")])
+    assert r.json()["can_apply"] is True
+    assert r.json()["blockers"] == []
+
+
+def test_unapproved_row_is_listed_as_blocker(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    r = _decide(client, body, [_row("import-row-1", duplicate_decision="skip"), _row("import-row-2")])
+    blockers = r.json()["blockers"]
+    assert [(b["transaction_id"], b["code"]) for b in blockers] == [("import-row-2", "not_approved")]
+    assert r.json()["can_apply"] is False
+
+
+def test_undecided_duplicate_is_listed_as_blocker(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    r = _decide(client, body, [_approved("import-row-1"), _approved("import-row-2")])
+    blockers = r.json()["blockers"]
+    assert [(b["transaction_id"], b["code"]) for b in blockers] == [("import-row-1", "duplicate_undecided")]
+
+
+def test_row_with_both_reasons_is_listed_once_per_reason(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    r = _decide(client, body, [_row("import-row-1"), _approved("import-row-2")])
+    codes = sorted(b["code"] for b in r.json()["blockers"] if b["transaction_id"] == "import-row-1")
+    assert codes == ["duplicate_undecided", "not_approved"]
+
+
+def test_all_rows_left_out_gives_single_nothing_to_import(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    body = _create_preview(client)
+    r = _decide(client, body, [_row("import-row-1", left_out=True), _row("import-row-2", left_out=True)])
+    assert [(b["transaction_id"], b["code"]) for b in r.json()["blockers"]] == [(None, "nothing_to_import")]
+
+
+def test_error_issue_is_listed_without_a_row(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    real = _preview
+
+    def with_issue(path: Path) -> ChangePreview:
+        return replace(real(path), issues=(ValidationIssue("bad_total", "Statement total does not match."),))
+
+    monkeypatch.setattr("finance_workflow.api.services.preview_import", lambda _pdf, path: with_issue(path))
+    body = _create_preview(client)
+    r = _decide(client, body, [_approved("import-row-1", duplicate_decision="import"), _approved("import-row-2")])
+    assert [(b["transaction_id"], b["code"]) for b in r.json()["blockers"]] == [(None, "error_issue")]
+    assert r.json()["can_apply"] is False

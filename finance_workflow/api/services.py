@@ -53,6 +53,7 @@ from .schemas import (
     TrendsResponse,
     UnusualExpenseResponse,
     NewEntry,
+    PreviewBlocker,
     PreviewIssue,
     SavedTermList,
     SavedTermOut,
@@ -429,26 +430,39 @@ class FinanceApiService:
         return self.preview_response(session)
 
     def _is_can_apply(self, preview: ChangePreview) -> bool:
+        return not self._blockers(preview)
+
+    def _blockers(self, preview: ChangePreview) -> list[PreviewBlocker]:
+        """Every reason Apply is off, so the list and can_apply cannot disagree."""
         if not preview.row_proposals:
-            return False
-        if any(item.decision not in {"import", "skip"} for item in preview.duplicate_candidates if item.proposal_index not in preview.left_out_indexes):
-            return False
+            return [PreviewBlocker(transaction_id=None, code="no_rows", message="This statement has no rows to import.")]
         left_out = preview.left_out_indexes
-        decisions_by_index = {item.proposal_index: item.decision for item in preview.duplicate_candidates if item.proposal_index not in left_out}
-        skipped = {index for index, decision in decisions_by_index.items() if decision == "skip"} | left_out
-        if any(index not in decisions_by_index and index not in left_out for index, item in enumerate(preview.row_proposals) if item.duplicate_candidate):
-            return False
-        applicable = [item for index, item in enumerate(preview.row_proposals) if index not in skipped]
-        if not applicable:
-            return False
-        for item in applicable:
+        decisions = {item.proposal_index: item.decision for item in preview.duplicate_candidates if item.proposal_index not in left_out}
+        skipped = {index for index, decision in decisions.items() if decision == "skip"} | left_out
+        blockers: list[PreviewBlocker] = []
+        for index, item in enumerate(preview.row_proposals):
+            if index in left_out:
+                continue
+            tx_id = str(item.after.get("Transaction ID") or "")[:128] or None
+            undecided = decisions.get(index) not in {"import", "skip"} if index in decisions else bool(item.duplicate_candidate)
+            if undecided:
+                blockers.append(PreviewBlocker(transaction_id=tx_id, code="duplicate_undecided", message="Choose Import or Skip for this possible duplicate."))
+            if index in skipped:
+                continue
             assignment = item.classification
             if not isinstance(assignment, ClassificationAssignment) or assignment.review_status != "owner-approved" or not assignment.purpose_leaf_id:
-                return False
-        return not any(issue.severity == "error" and issue.code != "duplicate_review_required" for issue in preview.issues)
+                blockers.append(PreviewBlocker(transaction_id=tx_id, code="not_approved", message="Approve a Purpose for this row, or leave it out."))
+        if len(skipped) >= len(preview.row_proposals):
+            blockers.append(PreviewBlocker(transaction_id=None, code="nothing_to_import", message="Every row is skipped or left out, so there is nothing to import."))
+        blockers.extend(
+            PreviewBlocker(transaction_id=None, code="error_issue", message="This preview contains an item that needs correction before apply.")
+            for issue in preview.issues if issue.severity == "error" and issue.code != "duplicate_review_required"
+        )
+        return blockers
 
     def preview_response(self, session: PreviewSession) -> ImportPreview:
         preview = session.preview
+        blockers = self._blockers(preview)
         duplicate_by_index = {item.proposal_index: item for item in preview.duplicate_candidates}
         rows: list[ImportRow] = []
         for index, proposal in enumerate(preview.row_proposals):
@@ -493,7 +507,8 @@ class FinanceApiService:
             issues=[_safe_issue(issue) for issue in preview.issues],
             source_fingerprint=preview.source_fingerprint,
             taxonomy_fingerprint=preview.taxonomy_fingerprint,
-            can_apply=self._is_can_apply(preview),
+            can_apply=not blockers,
+            blockers=blockers,
             new_entries=_entries_from_additions(preview.taxonomy_additions),
         )
 
