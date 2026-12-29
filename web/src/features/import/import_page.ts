@@ -9,6 +9,7 @@ import { createClassificationForm } from "../review/classification_form";
 import { activePurposeLeaves } from "../review/review_state";
 import { createDraftList } from "../../components/draft_list";
 import { confirmAction } from "./apply_confirmation";
+import { renderBlockingPanel } from "./blocking_panel";
 import { batchSummary, filterRows, groupBySuggestion, monthCounts, reviewCounts, suggestionValues, type RowFilter } from "./bulk_review";
 import { describeValues, createImportTable, type Labels } from "./import_table";
 import {
@@ -145,7 +146,8 @@ export function createImportPage(client: ApiClient = apiClient) {
     const applyNote = el("p", "help-text");
     const continueRound = button("Continue");
     continueRound.hidden = true;
-    summary.append(summaryHeading, counts, stage, apply, applyNote, continueRound);
+    const blocking = el("div");
+    summary.append(summaryHeading, counts, stage, apply, applyNote, blocking, continueRound);
 
     // Batch tools
     const batch = el("section", "batch");
@@ -240,8 +242,22 @@ export function createImportPage(client: ApiClient = apiClient) {
       applyNote.textContent = state.phase === "editing"
         ? "Save decisions first. The server then checks that every row is ready."
         : state.phase === "staged" && !state.canApply
-          ? c.included === 0 ? NOTHING_TO_IMPORT : "Apply stays off until every included row has an approved Purpose and every duplicate has Import or Skip. Leave out rows you want to do later."
+          ? c.included === 0 ? NOTHING_TO_IMPORT : state.preview.blockers.length > 0 ? "" : "Apply stays off until every included row has an approved Purpose and every duplicate has Import or Skip. Leave out rows you want to do later."
           : "";
+      const rowsById = new Map(state.preview.rows.map((r) => [r.transaction_id, r]));
+      blocking.replaceChildren(...(state.phase === "staged" && !state.canApply && state.preview.blockers.length > 0
+        ? [renderBlockingPanel(state.preview.blockers, (id) => {
+            const r = rowsById.get(id);
+            return r ? `${r.date_iso} ${r.description}` : id;
+          }, (id) => {
+            const r = rowsById.get(id);
+            if (!r) return;
+            filter = "all";
+            month = r.date_iso.slice(0, 7);
+            render?.();
+            [...table.element.tBodies[0]!.rows].find((tr) => tr.dataset.transactionId === id)?.scrollIntoView?.({ block: "center" });
+          })]
+        : []));
       const left = state.phase === "applied" ? state.leftOutAfterApply : 0;
       continueRound.hidden = left === 0;
       continueRound.textContent = `Continue with the ${left} left-out ${left === 1 ? "row" : "rows"}`;

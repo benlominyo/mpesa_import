@@ -183,3 +183,36 @@ describe("import page", () => {
     });
 });
 
+
+describe("blocking rows panel on the import page", () => {
+  const load = async (blockers: unknown[], canApply: boolean) => {
+    const client = {
+      taxonomy: vi.fn(async () => taxonomy),
+      createPreview: vi.fn(async () => preview([row("a")])),
+      saveDecisions: vi.fn(async () => preview([row("a")], { can_apply: canApply, blockers } as never)),
+    } as unknown as ApiClient;
+    const page = createImportPage(client);
+    document.body.replaceChildren(page.element);
+    const input = page.element.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { value: [new File(["%PDF"], "s.pdf")], configurable: true });
+    page.element.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flush();
+    return page;
+  };
+  const save = (page: { element: HTMLElement }) => [...page.element.querySelectorAll("button")].find((b) => b.textContent === "Save decisions")!;
+
+  test("appears after Save decisions when Apply stays off", async () => {
+    const page = await load([{ transaction_id: "a", code: "not_approved", message: "Approve a Purpose for this row, or leave it out." }], false);
+    expect(page.element.querySelector(".blocking-panel")).toBeNull();
+    save(page).click();
+    await flush();
+    expect(page.element.querySelector(".blocking-panel")!.textContent).toContain("Approve a Purpose");
+  });
+
+  test("is absent when Apply is allowed", async () => {
+    const page = await load([], true);
+    save(page).click();
+    await flush();
+    expect(page.element.querySelector(".blocking-panel")).toBeNull();
+  });
+});
